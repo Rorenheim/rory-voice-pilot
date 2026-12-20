@@ -313,11 +313,11 @@ class Pill(Gtk.Window):
             for col in range(COLS):
                 self._dot(cr, gx + col * pitch, gy + row * pitch, 2.1, accent, grid[row][col], glow=True)
         lx = left + x0
-        self._dot_text(cr, self._label(), lx, top + h / 2 - 15, 2.3, 1.0,
+        self._dot_text(cr, self._label(), lx, top + h / 2 - 18, 2.3, 1.0,
                        accent if stage in ACCENT else (0.88, 0.88, 0.88), since / 0.5)
         self._font(cr)
         cr.set_source_rgba(1, 1, 1, 0.95 * _ease(since / 0.25 + 0.3))
-        cr.move_to(lx, top + h / 2 + 15)
+        cr.move_to(lx, top + h / 2 + 17)
         cr.show_text(text)
         cr.pop_group_to_source()
         cr.paint_with_alpha(content)
