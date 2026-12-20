@@ -59,10 +59,10 @@ def normalize(data: dict, text: str = "", running: str = "") -> dict:
     return data
 
 
-def parse(text: str, running: str, use_gpu: bool) -> dict:
+def parse(text: str, running: str, use_gpu: bool, model: str | None = None) -> dict:
     prompt, schema = _prompt()
     data = llm.chat(
-        llm.action_model(),
+        model or llm.action_model(),
         [
             {"role": "system", "content": prompt},
             {"role": "user", "content": f"Running game: {running or 'none'}\nCommand: {text}"},

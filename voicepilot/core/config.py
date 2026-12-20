@@ -27,6 +27,8 @@ DEFAULTS = {
     # Follow-up commands within this window skip the 2-4 s model load.
     "llm_keep_alive": "3m",
     "vision_model": "qwen3-vl:8b",
+    # Plans multi-step requests, fixes misheard names and drives the screen (sees screenshots).
+    "agent_model": "qwen3-vl:8b",
     "ollama_url": "http://127.0.0.1:11434",
     # Store installs put a static whisper-cli in ROOT/bin; source checkouts build it in vendor/.
     "whisper_bin": next((p for p in (os.path.join(ROOT, "bin", "whisper-cli"),

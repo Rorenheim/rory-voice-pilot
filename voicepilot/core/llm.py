@@ -129,6 +129,8 @@ def chat(model: str, messages: list[dict], schema: dict, use_gpu: bool, timeout:
         "keep_alive": keep_alive_for(model) if keep_alive is None else keep_alive,
         "options": _options(model, use_gpu, num_ctx),
     }
+    if model != action_model():
+        num_predict = max(int(num_predict), 1024)  # qwen3-vl thinks first even with think=false
     body["options"]["num_predict"] = int(num_predict)  # some models still "think" first; keep that bounded
     log.info("llm: model=%s gpu=%s keep_alive=%s", model, use_gpu, body["keep_alive"])
     content = ""
@@ -197,6 +199,23 @@ def constrained() -> bool:
         return session.session() == "gamescope"
     except Exception:
         return False
+
+
+def agent_model() -> str:
+    """Multi-step, screen and repair work: the stronger (vision) model the user picked."""
+    cfg = config.load()
+    return str(cfg.get("agent_model") or cfg.get("vision_model") or action_model())
+
+
+def installed_models() -> list[str]:
+    import json as _json
+    import urllib.request as _url
+
+    try:
+        with _url.urlopen(config.load()["ollama_url"].rstrip("/") + "/api/tags", timeout=3) as response:
+            return sorted(m["name"] for m in _json.load(response).get("models") or [])
+    except Exception:  # noqa: BLE001
+        return []
 
 
 def action_model() -> str:

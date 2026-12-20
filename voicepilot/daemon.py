@@ -17,7 +17,7 @@ from voicepilot.core import config, events, llm
 from voicepilot.core import requests as request_log
 from voicepilot.core.progress import Progress, bind
 from voicepilot.core.tasks import TaskManager
-from voicepilot.router import registry, router
+from voicepilot.router import registry, repair, router
 from voicepilot.router.registry import Context
 from voicepilot.skills import games, messengers, watch
 from voicepilot.skills.common import use_gpu
@@ -189,7 +189,7 @@ class Pilot:
             return True, f'Saved "{saved["command"]}". Next time I hear something similar I will follow how you did it.'
         return self._handle(task, trace, progress, text)
 
-    def _handle(self, task, trace, progress, text: str):
+    def _handle(self, task, trace, progress, text: str, repaired: bool = False):
         trace["text"] = text
         progress.set_title(text)
         progress.stage("thinking")
@@ -213,6 +213,12 @@ class Pilot:
         progress.stage(skill.stage)
         ok, message = skill.run(ctx)
         task.token.check()
+        if not ok and not repaired and repair.DEAD_END.search(message or ""):
+            fixed = repair.fix(text, gpu)
+            if fixed:
+                trace["repaired"] = {"from": text, "to": fixed, "first_result": message}
+                progress.set_title(fixed)
+                return self._handle(task, trace, progress, fixed, repaired=True)
         if not ok and found.kind in ("llm", "rule") and found.skill in _EXPLORABLE:
             # The ready-made path didn't work: work it out on the screen instead of stopping.
             from voicepilot.router import planner

@@ -56,11 +56,15 @@ Work it out like a person would: look at what is on screen, pick the control tha
 closer, then check the result next turn. If something did not work, try a different way
 (another control, a keyboard shortcut, the app's menu, search inside the app) instead of repeating it.
 Actions (JSON, one per reply):
-- click / double_click / right_click: item "id" from the list.{point}
+- click / double_click / right_click: locate the control in the screenshot and give x, y in 0..1000
+  (id -1); or use an item "id" from the text list when it names the control exactly.
 - scroll: "text" = up or down, over item "id" (or the screen centre with id -1).
 - key: "key" = a key or shortcut: enter, esc, tab, up, down, left, right, pageup, pagedown, backspace,
   ctrl+l (browser address bar), ctrl+t (new tab), ctrl+f (find), alt+tab, alt+f4 is NOT allowed.
-- pad: controller button "key" = a, b, x, y, start, select, lb, rb, dup, ddown, dleft, dright.
+- pad: controller button "key" = a, b, x, y, start, select, lb, rb, dup, ddown, dleft, dright;
+  "text" = how many presses (e.g. "4" to move down 4 rows or a slider 4 notches). In Steam Game Mode
+  and console-style menus prefer pad: dpad to move, a to select, b to go back, lb/rb to switch tabs,
+  dleft/dright to change a value or slider.
 - type: "text" into the focused field (click the field first). Press key enter next if needed.
 - open_app: "text" = an installed app to start (Firefox, Discord, Dolphin, System Settings...).
 - open_url: "text" = a website or URL to open in the browser.
@@ -71,8 +75,7 @@ Actions (JSON, one per reply):
 Never click Quit, Exit, Delete, Uninstall, Shut Down, Reset, Sign out, Buy or Purchase, and never
 type passwords. Unused fields: id -1, x -1, y -1, key "", text ""."""
 
-POINT = ("\n  When the control has no text item, give its point instead: id -1 and x, y in 0..1000 "
-         "of the screenshot.")
+POINT = ""
 
 _FORBIDDEN = {"quit", "exit", "exit game", "exit to desktop", "delete", "uninstall", "new game", "load game",
               "shut down", "shutdown", "power off", "reboot", "restart", "reset", "reset to default",
@@ -149,7 +152,7 @@ def _decide(obs: Observation, prompt: str, see: bool, use_gpu: bool) -> dict:
     message = {"role": "user", "content": prompt}
     if see:
         message["images"] = [obs.png_b64()]
-        model = config.load()["vision_model"]
+        model = llm.agent_model()
         kwargs = dict(keep_alive="2m", num_ctx=8192, num_predict=220)
     else:
         model = llm.action_model()
@@ -163,20 +166,47 @@ def _decide(obs: Observation, prompt: str, see: bool, use_gpu: bool) -> dict:
 
 
 def _vision_ok(use_gpu: bool) -> bool:
-    return bool(config.load().get("vision_model")) and config.load().get("agent_vision", True) is not False
+    return bool(llm.agent_model()) and config.load().get("agent_vision", True) is not False
 
 
 # ---- the loop --------------------------------------------------------------------------
 def run(goal: str, game: dict | None, use_gpu: bool, pause_first: bool = False, hints: str = "",
         request: str = "", done: list[str] | None = None, researched: bool = False) -> tuple[bool, str]:
     """Reach goal on screen. request = the user's whole request; done = earlier steps of it."""
+    see_always = _vision_ok(use_gpu)                 # always look at the screenshot (locate visually)
+    in_game = not use_gpu
+    if in_game and config.load().get("vision_gpu_in_game", True):
+        use_gpu = True                               # the game sits in a menu; model unloads after
+    web_notes: list[str] = []
+    if not researched and not hints:
+        import threading
+
+        def _lookup():
+            from voicepilot.skills import research as how
+            try:
+                found = how.how_to(request or goal)
+            except Exception:  # noqa: BLE001
+                return
+            if found.get("steps"):
+                web_notes.append("How-to from the web (menus may differ):\n"
+                                 + "\n".join(f"- {s}" for s in found["steps"]))
+
+        threading.Thread(target=_lookup, daemon=True, name="agent-howto").start()
+        researched = True
+    try:
+        return _loop(goal, game, use_gpu, pause_first, hints, request, done, researched, see_always, web_notes)
+    finally:
+        if in_game:
+            llm.unload(llm.agent_model())            # give VRAM back to the game
+
+
+def _loop(goal, game, use_gpu, pause_first, hints, request, done, researched, see_always, web_notes):
     from voicepilot.skills import vision
 
     token = current_token()
     progress = current_progress()
     appid = (game or {}).get("appid", "screen")
     max_steps = int(config.load().get("agent_max_steps") or MAX_STEPS)
-    see_always = use_gpu and _vision_ok(use_gpu)     # desktop, no game: look at every screen
     notes = [n for n in (vision._hint_text(appid), hints) if n]
     history: list[str] = [f"(earlier) {d}" for d in (done or [])]
     route: list[str] = []
@@ -238,6 +268,8 @@ def run(goal: str, game: dict | None, use_gpu: bool, pause_first: bool = False, 
             parts.append("Open windows (* = focused):\n" + obs.windows)
         if obs.steam_page:
             parts.append(f"Steam Big Picture page: {obs.steam_page}")
+        while web_notes:
+            notes.append(web_notes.pop(0))
         if notes:
             parts.append("Notes:\n" + "\n".join(notes))
         parts.append(f"Done so far:\n{recent}")
@@ -341,11 +373,18 @@ def run(goal: str, game: dict | None, use_gpu: bool, pause_first: bool = False, 
             route.append(f"[{key}]")
         elif action == "pad":
             button = str(step.get("key") or "")
-            show(f"Pressing {button} on the controller")
+            try:
+                times = max(1, min(20, int(str(step.get("text") or "1").strip() or 1)))
+            except ValueError:
+                times = 1
+            show(f"Pressing {button} on the controller" + (f" ×{times}" if times > 1 else ""))
             if not devices.pad_button(button):
                 history.append(f"pad {button} -> unknown button")
                 continue
-            history.append(f"pad {button}")
+            for _ in range(times - 1):
+                token.sleep(0.12)
+                devices.pad_button(button)
+            history.append(f"pad {button}" + (f" x{times}" if times > 1 else ""))
             route.append(f"pad {button}")
         elif action == "type":
             text = str(step.get("text") or "")

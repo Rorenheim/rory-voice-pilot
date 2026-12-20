@@ -84,7 +84,7 @@ def redirect(found: dict, text: str) -> str:
     return _redirect(found, text)
 
 
-def route(text: str, running: str, use_gpu: bool, allow_plan: bool = True) -> Route:
+def route(text: str, running: str, use_gpu: bool, allow_plan: bool = True, allow_repair: bool = True) -> Route:
     from voicepilot.skills import answers, htpc, messengers, watch
 
     blocked = htpc.blocked(text)
@@ -120,7 +120,18 @@ def route(text: str, running: str, use_gpu: bool, allow_plan: bool = True) -> Ro
         question = answers.question_text(text)
         return Route("question", "answer_me", blank("answer_me", text, text=question, goal=""))
 
-    found = intent_model.parse(text, running, use_gpu)
+    from voicepilot.core import llm
+
+    # Steps of a multi-step request use the stronger agent model; single commands stay fast.
+    found = intent_model.parse(text, running, use_gpu, model=None if allow_plan else llm.agent_model())
+    if found["action"] == "unknown" and allow_repair:
+        from voicepilot.router import repair
+
+        fixed = repair.fix(text, use_gpu)
+        if fixed:
+            again = route(fixed, running, use_gpu, allow_plan=allow_plan, allow_repair=False)
+            again.intent["repaired_from"] = text
+            return again
     skill = _redirect(found, text)
     found["action"] = skill
     return Route("llm" if skill != "research" else "research", skill, found)

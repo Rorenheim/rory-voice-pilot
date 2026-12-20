@@ -7,7 +7,7 @@ import secrets
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from voicepilot.hud import client as hud_client
-from voicepilot.core import config, events
+from voicepilot.core import llm, config, events
 from voicepilot.core import requests as request_log
 from voicepilot.skills import games, messengers, watch
 from voicepilot.skills.common import use_gpu
@@ -17,7 +17,7 @@ log = logging.getLogger("voicepilot")
 _MAX_BODY = 64 * 1024
 _TOKEN = secrets.token_urlsafe(24)
 _CONFIG_KEYS = {
-    "inference", "vision_gpu_in_game", "mic", "llm_model", "vision_model", "cpu_threads_in_game",
+    "inference", "vision_gpu_in_game", "mic", "llm_model", "vision_model", "agent_model", "cpu_threads_in_game",
     "whisper_threads", "max_record_s", "vision_max_steps", "ptt", "wake_word", "sound_cues", "voiceover",
     "end_silence_s", "start_silence_s", "debug", "whisper_model", "stt_quality", "enabled", "llm_keep_alive", "hud",
 }
@@ -123,6 +123,9 @@ def _api(method: str, params: dict) -> dict:
         config.update({"ptt": {"device": result["device"], "codes": result["codes"]}})
         events.emit("info", f"Push-to-talk set to {' + '.join(result['names'])} on {result['device']}.")
         return {"learned": result}
+    if method == "models":
+        cfg = config.load()
+        return {"installed": llm.installed_models(), "llm_model": cfg["llm_model"], "agent_model": cfg["agent_model"]}
     if method == "say":
         text = str(params.get("text") or "").strip()
         if not text:

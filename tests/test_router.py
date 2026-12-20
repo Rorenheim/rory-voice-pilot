@@ -49,7 +49,8 @@ class RouterOrderTest(unittest.TestCase):
 
     def test_llm_unknown_goes_to_research_not_the_screen(self):
         self.no_llm.stop()
-        with mock.patch.object(intent_model, "parse", return_value=_llm("unknown")):
+        with mock.patch.object(intent_model, "parse", return_value=_llm("unknown")), \
+                mock.patch("voicepilot.router.repair.fix", return_value=None):
             found = router.route("frobnicate the wibble", "", False)
         self.assertEqual((found.kind, found.skill), ("research", "research"))
 

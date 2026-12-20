@@ -47,7 +47,7 @@ def how_to(text: str, where: str = "") -> dict:
     page_text = websearch.fetch_context(hits, pages=3)
     if not page_text:
         return {"steps": [], "summary": "", "doable": True, "sources": []}
-    data = llm.chat(llm.action_model(), [
+    data = llm.chat(llm.agent_model(), [
         {"role": "system", "content": SYSTEM},
         {"role": "user", "content": f"Request: {text}\nWhere: {where}\n\nWeb pages:\n{page_text[:3500]}"},
     ], SCHEMA, use_gpu(), timeout=60, num_predict=300)

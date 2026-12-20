@@ -156,6 +156,9 @@ class Plugin:
     async def cancel(self):
         return await _relay("cancel")
 
+    async def models(self):
+        return await _relay("models")
+
     async def say(self, text: str = ""):
         return await _relay("say", {"text": str(text or "")})
 

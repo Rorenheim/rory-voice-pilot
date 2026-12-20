@@ -155,6 +155,16 @@ def run_plan(ctx: Context):
             except Exception as error:  # Cancelled is a BaseException, so a cancel still passes through
                 log.exception("plan step %d failed", i + 1)
                 ok, message = False, f"{type(error).__name__}: {error}"
+        if not ok and found.kind != "plan" and target is not None:
+            from voicepilot.router import repair
+
+            fixed = repair.fix(text, use_gpu()) if repair.DEAD_END.search(message or "") else None
+            again = router.route(fixed, running, use_gpu(), allow_plan=False, allow_repair=False) if fixed else None
+            again_skill = registry.get(again.skill) if again else None
+            if again_skill is not None and again.skill not in ("research", "screen_task") and again.kind != "blocked":
+                entry["repaired"] = {"from": text, "to": fixed}
+                text = fixed
+                ok, message = again_skill.run(Context(text, again.intent, ctx.token, ctx.progress, ctx.trace))
         if not ok:
             # No ready-made skill, or it didn't work: work this step out on the screen.
             entry["fallback"] = {"skill": found.skill, "result": message}

@@ -112,3 +112,28 @@ class WebTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RepairTest(unittest.TestCase):
+    def test_misheard_name_is_fixed_and_rerouted(self):
+        from voicepilot.router import repair
+
+        with mock.patch.object(repair, "_names", return_value="Games: Deadlock"), \
+                mock.patch("voicepilot.core.llm.chat", return_value={"meant": "open Deadlock", "changed": True}):
+            self.assertEqual(repair.fix("open the lock", False), "open Deadlock")
+        with mock.patch.object(repair, "_names", return_value="Games: Deadlock"), \
+                mock.patch("voicepilot.core.llm.chat", return_value={"meant": "open cuphead", "changed": False}):
+            self.assertIsNone(repair.fix("open cuphead", False))
+
+    def test_dead_end_messages(self):
+        from voicepilot.router import repair
+
+        self.assertTrue(repair.DEAD_END.search('No installed game matches "the lock".'))
+        self.assertFalse(repair.DEAD_END.search("Started Cuphead."))
+
+    def test_agent_model_setting(self):
+        from voicepilot.core import llm
+
+        with mock.patch("voicepilot.core.config.load", return_value={"agent_model": "x-vl", "llm_model": "small"}):
+            self.assertEqual(llm.agent_model(), "x-vl")
+            self.assertEqual(llm.action_model(), "small")

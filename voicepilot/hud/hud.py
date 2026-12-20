@@ -172,9 +172,16 @@ class Pill(Gtk.Window):
         geo = monitor.get_geometry()
         self.scale = min(2.0, max(1.0, geo.height / 1440))  # 1.5 on 4K, 1.0 up to 1440p
         width, height = int(WIDTH * self.scale), int(HEIGHT * self.scale)
+        top = max(12, geo.height // 45)
+        self.offset = (0.0, 0.0)
+        if self.gamescope:
+            # gamescope draws overlay windows at the origin and ignores move(): span the whole
+            # width and draw the pill centred inside the window instead.
+            self.offset = ((geo.width - width) / 2, float(top))
+            width, height = geo.width, height + top
         self.set_size_request(width, height)
         self.resize(width, height)
-        self.move(geo.x + (geo.width - width) // 2, geo.y + max(12, geo.height // 45))
+        self.move(geo.x + (geo.width - width) // 2, geo.y + (0 if self.gamescope else top))
 
     def _realized(self, *_args) -> None:
         self.get_window().input_shape_combine_region(cairo.Region(), 0, 0)  # click-through
@@ -246,6 +253,7 @@ class Pill(Gtk.Window):
         cr.set_source_rgba(0, 0, 0, 0)
         cr.paint()
         cr.set_operator(cairo.OPERATOR_OVER)
+        cr.translate(*getattr(self, "offset", (0.0, 0.0)))
         cr.scale(self.scale, self.scale)
 
         now = time.monotonic()
@@ -334,6 +342,9 @@ class Pill(Gtk.Window):
             self.appear, self.width_now = 0.0, float(PILL_H)
             self._place()
             self.show_all()
+        window = self.get_window()
+        if window is not None:
+            window.raise_()  # stay above windows that appeared since the last update
         if not self.tick_source:
             self.tick_source = GLib.timeout_add(33, self._tick)
         if state.get("finished") or state.get("stage") in ("done", "failed"):
