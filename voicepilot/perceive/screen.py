@@ -10,8 +10,8 @@ import time
 
 from PIL import Image
 
-from . import config
-from . import session as live_session
+from voicepilot.core import config
+from voicepilot.control import session as live_session
 
 log = logging.getLogger("voicepilot")
 

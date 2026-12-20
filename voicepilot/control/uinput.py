@@ -11,8 +11,8 @@ import time
 from evdev import AbsInfo, UInput
 from evdev import ecodes as e
 
-from . import session as live_session
-from .ei import gamescope_input
+from voicepilot.control import session as live_session
+from voicepilot.control.ei import gamescope_input
 
 log = logging.getLogger("voicepilot")
 

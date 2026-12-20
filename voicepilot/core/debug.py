@@ -10,7 +10,7 @@ import shutil
 import threading
 import time
 
-from . import config
+from voicepilot.core import config
 
 DIR = os.path.join(config.HOME, ".local", "share", "voice-pilot", "debug")
 LOG = os.path.join(DIR, "requests.jsonl")

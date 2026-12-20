@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 
-from . import steamui
+from voicepilot.skills import steamui
 
 _VOLUME = re.compile(r"\b(volume|mute|unmute|louder|quieter)\b", re.I)
 _SCREENSHOT = re.compile(r"\b(screenshot|screen shot|capture the screen)\b", re.I)

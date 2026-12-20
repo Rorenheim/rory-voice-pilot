@@ -7,8 +7,10 @@ import re
 import threading
 import time
 
-from . import config, events, games, llm, screen
-from .uinput import devices
+from voicepilot.core import config, events, llm
+from voicepilot.skills import games
+from voicepilot.perceive import screen
+from voicepilot.control.uinput import devices
 
 log = logging.getLogger("voicepilot")
 

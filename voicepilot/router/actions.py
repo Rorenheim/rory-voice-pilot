@@ -4,8 +4,11 @@ import logging
 import re
 import threading
 
-from . import answers, config, desktop, discordctl, events, games, htpc, llm, messengers, rules, screen, steamui, vision, watch
-from .uinput import devices, typeable
+from voicepilot.skills import answers, desktop, discordctl, games, htpc, messengers, steamui, vision, watch
+from voicepilot.core import config, events, llm
+from voicepilot.router import rules
+from voicepilot.perceive import screen
+from voicepilot.control.uinput import devices, typeable
 
 log = logging.getLogger("voicepilot")
 
@@ -197,7 +200,7 @@ def _planned_screen(goal: str, game: dict | None, cancel: threading.Event, gpu: 
 
 
 def handle(text: str, cancel: threading.Event, trace: dict | None = None) -> tuple[bool, str]:
-    from . import session as live_session
+    from voicepilot.control import session as live_session
 
     live_session.apply()
     blocked = htpc.blocked(text)

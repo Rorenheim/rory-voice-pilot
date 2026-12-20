@@ -8,7 +8,7 @@ import subprocess
 import sys
 import time
 
-from . import config
+from voicepilot.core import config
 
 _HTPC = os.path.join(config.HOME, ".local", "share", "htpc-control")
 if os.path.isdir(os.path.join(_HTPC, "htpc_core")) and _HTPC not in sys.path:
@@ -99,7 +99,7 @@ def game_running() -> bool:
 
 
 def launch(appid: str) -> None:
-    from . import session
+    from voicepilot.control import session
 
     session.popen(["steam", f"steam://rungameid/{appid}"])
 

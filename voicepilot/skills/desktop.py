@@ -13,7 +13,8 @@ import tempfile
 import threading
 import time
 
-from . import config, session
+from voicepilot.core import config
+from voicepilot.control import session
 
 log = logging.getLogger("voicepilot")
 
@@ -432,7 +433,7 @@ def find_window(app: str) -> dict | None:
 
 def click_window(app: str, fx: float, fy: float) -> bool:
     """Click a point inside an app window. fx/fy are 0..1 of that window."""
-    from .uinput import devices
+    from voicepilot.control.uinput import devices
 
     window = find_window(app)
     if not window or window.get("minimized"):

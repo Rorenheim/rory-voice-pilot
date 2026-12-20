@@ -8,8 +8,8 @@ import re
 import threading
 import time
 
-from . import config
-from .mic import RATE, mic
+from voicepilot.core import config
+from voicepilot.voice.mic import RATE, mic
 
 log = logging.getLogger("voicepilot")
 

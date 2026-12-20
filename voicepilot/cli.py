@@ -13,7 +13,10 @@ import sys
 import threading
 import urllib.request
 
-from . import actions, config, games, llm, stt, tts
+from voicepilot.router import actions
+from voicepilot.core import config, llm
+from voicepilot.skills import games
+from voicepilot.voice import stt, tts
 
 
 def _api(method: str, params: dict) -> dict:
@@ -29,7 +32,7 @@ def _api(method: str, params: dict) -> dict:
 
 
 def _debug(count: int) -> int:
-    from . import debug
+    from voicepilot.core import debug
     try:
         with open(debug.LOG, "r", encoding="utf-8") as handle:
             lines = handle.readlines()[-count:]

@@ -6,7 +6,7 @@ import os
 import subprocess
 import wave
 
-from . import config
+from voicepilot.core import config
 
 _RATE = 48000
 _TONES = {

@@ -7,8 +7,8 @@ import re
 import threading
 import time
 
-from . import desktop
-from .uinput import devices, typeable
+from voicepilot.skills import desktop
+from voicepilot.control.uinput import devices, typeable
 
 log = logging.getLogger("voicepilot")
 
@@ -48,7 +48,7 @@ def _type(text: str) -> None:
     if typeable(text):
         devices.type_text(text)
         return
-    from . import games  # noqa: F401
+    from voicepilot.skills import games  # noqa: F401
     from htpc_core import clipboard
 
     result = clipboard.set_text({"text": text, "confirm": "do-it"})

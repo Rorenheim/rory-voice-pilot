@@ -8,11 +8,15 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import actions, audio, config, debug, events, games, llm, messengers, session, sounds, stt, tts, watch
-from .barge import BargeIn
-from .ptt import Listener
-from .uinput import devices
-from .wake import WakeWord, strip_wake
+from voicepilot.router import actions
+from voicepilot.voice import audio, sounds, stt, tts
+from voicepilot.core import config, debug, events, llm
+from voicepilot.skills import games, messengers, watch
+from voicepilot.control import session
+from voicepilot.voice.barge import BargeIn
+from voicepilot.voice.ptt import Listener
+from voicepilot.control.uinput import devices
+from voicepilot.voice.wake import WakeWord, strip_wake
 
 log = logging.getLogger("voicepilot")
 _MAX_BODY = 64 * 1024
@@ -359,7 +363,7 @@ def main() -> None:
     global pilot
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     session.apply()
-    from .mic import mic
+    from voicepilot.voice.mic import mic
     mic.wait_for_pipewire()
     pilot = Pilot()
     pilot.listener.start()

@@ -5,7 +5,9 @@ import logging
 import re
 import urllib.request
 
-from . import config, games, session
+from voicepilot.core import config
+from voicepilot.skills import games
+from voicepilot.control import session
 
 log = logging.getLogger("voicepilot")
 

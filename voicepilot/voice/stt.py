@@ -6,7 +6,7 @@ import re
 import subprocess
 import wave
 
-from . import config
+from voicepilot.core import config
 
 log = logging.getLogger("voicepilot")
 
@@ -16,7 +16,7 @@ _NOISE = re.compile(r"^\s*[\[(].*?[\])]\s*$")
 
 def vocabulary() -> str:
     """Words whisper should expect: the wake phrase, installed games, common apps."""
-    from . import games
+    from voicepilot.skills import games
     try:
         names = [g["name"] for g in games.installed()]
     except Exception:

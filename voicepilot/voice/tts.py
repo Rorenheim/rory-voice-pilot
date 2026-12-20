@@ -9,7 +9,7 @@ import tempfile
 import threading
 import time
 
-from . import config
+from voicepilot.core import config
 
 log = logging.getLogger("voicepilot")
 

@@ -6,8 +6,8 @@ import os
 import threading
 import wave
 
-from . import config
-from .mic import CHUNK_S, RATE, mic
+from voicepilot.core import config
+from voicepilot.voice.mic import CHUNK_S, RATE, mic
 
 _NO_SPEECH_S = 5.0       # nothing said this long after the cue = give up
 _IGNORE_FIRST_S = 0.25   # the start chime may leak into the mic

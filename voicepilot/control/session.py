@@ -7,7 +7,7 @@ import os
 import stat
 import subprocess
 
-from . import config
+from voicepilot.core import config
 
 log = logging.getLogger("voicepilot")
 

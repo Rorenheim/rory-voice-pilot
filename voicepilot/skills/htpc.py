@@ -9,8 +9,11 @@ import subprocess
 import time
 from datetime import datetime
 
-from . import config, desktop, games, screen, session
-from .uinput import devices
+from voicepilot.core import config
+from voicepilot.skills import desktop, games
+from voicepilot.perceive import screen
+from voicepilot.control import session
+from voicepilot.control.uinput import devices
 
 log = logging.getLogger("voicepilot")
 
@@ -19,7 +22,7 @@ _WATTS = re.compile(r"(\d+)\s*w?", re.I)
 
 
 def _htpc():
-    from . import games as _games  # noqa: F401  # puts htpc_core on sys.path
+    from voicepilot.skills import games as _games  # noqa: F401  # puts htpc_core on sys.path
     import htpc_core
     return htpc_core
 

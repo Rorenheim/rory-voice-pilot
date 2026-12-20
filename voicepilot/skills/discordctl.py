@@ -9,7 +9,8 @@ import subprocess
 import threading
 import time
 
-from . import desktop, session, vision
+from voicepilot.skills import desktop, vision
+from voicepilot.control import session
 
 log = logging.getLogger("voicepilot")
 

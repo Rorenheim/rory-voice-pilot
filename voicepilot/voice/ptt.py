@@ -8,7 +8,7 @@ import time
 import evdev
 from evdev import ecodes as e
 
-from . import config
+from voicepilot.core import config
 
 log = logging.getLogger("voicepilot")
 

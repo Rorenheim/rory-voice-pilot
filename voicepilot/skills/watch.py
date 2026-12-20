@@ -16,7 +16,9 @@ import time
 import evdev
 from evdev import ecodes as e
 
-from . import config, desktop, events, games, llm, screen
+from voicepilot.core import config, events, llm
+from voicepilot.skills import desktop, games
+from voicepilot.perceive import screen
 
 log = logging.getLogger("voicepilot")
 
@@ -555,7 +557,7 @@ def match(text: str, use_gpu: bool = False) -> dict | None:
 
 
 def follow(demo: dict, text: str, cancel: threading.Event, use_gpu: bool) -> tuple[bool, str]:
-    from . import vision
+    from voicepilot.skills import vision
 
     events.emit("working", f'Following how you did "{demo.get("command")}"…')
     now = games.running()

@@ -9,8 +9,9 @@ import re
 import time
 import urllib.request
 
-from . import desktop, session
-from .uinput import devices
+from voicepilot.skills import desktop
+from voicepilot.control import session
+from voicepilot.control.uinput import devices
 
 log = logging.getLogger("voicepilot")
 

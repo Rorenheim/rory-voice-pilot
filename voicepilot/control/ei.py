@@ -9,8 +9,8 @@ import select
 import threading
 import time
 
-from . import session as live_session
-from .screen import last_size
+from voicepilot.control import session as live_session
+from voicepilot.perceive.screen import last_size
 
 log = logging.getLogger("voicepilot")
 

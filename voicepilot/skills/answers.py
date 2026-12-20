@@ -5,7 +5,9 @@ from __future__ import annotations
 import logging
 import re
 
-from . import config, events, llm, tts, websearch
+from voicepilot.core import config, events, llm
+from voicepilot.voice import tts
+from voicepilot.skills import websearch
 
 log = logging.getLogger("voicepilot")
 
