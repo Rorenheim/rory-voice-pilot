@@ -1,0 +1,8 @@
+{
+  "name": "voice-pilot",
+  "version": "0.1.0",
+  "description": "Local voice commands for Steam and games",
+  "type": "module",
+  "author": "nobara-user",
+  "license": "BSD-3-Clause"
+}

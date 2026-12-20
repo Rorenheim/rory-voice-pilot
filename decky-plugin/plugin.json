@@ -1,0 +1,10 @@
+{
+  "name": "Rory",
+  "author": "nobara-user",
+  "flags": [],
+  "api_version": 1,
+  "publish": {
+    "tags": ["utility", "voice"],
+    "description": "Local voice commands for Steam and games: type, open, close, change settings. Push-to-talk; models load only while a command runs."
+  }
+}

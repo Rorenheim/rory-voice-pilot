@@ -1,0 +1,99 @@
+"""Settings in ~/.config/voice-pilot/config.json, with defaults for anything missing."""
+
+import json
+import os
+import threading
+
+HOME = os.environ.get("VP_HOME") or os.path.expanduser("~")
+CONFIG_DIR = os.path.join(HOME, ".config", "voice-pilot")
+CONFIG_FILE = os.path.join(CONFIG_DIR, "config.json")
+HINTS_DIR = os.path.join(CONFIG_DIR, "hints")
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+RUNTIME_DIR = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
+STATE_FILE = os.path.join(RUNTIME_DIR, "voice-pilot.json")
+HOST = "127.0.0.1"
+PORT = 39242
+
+DEFAULTS = {
+    # Push-to-talk: every key code in "codes" held at once on the device named "device".
+    # device "" means any device. Empty codes means push-to-talk is off until learned.
+    "ptt": {"device": "", "codes": []},
+    # auto: GPU when no game runs, CPU while one does. Or "gpu" / "cpu" always.
+    "inference": "auto",
+    # The vision agent runs while the game sits in a menu, so it may use the GPU in-game.
+    "vision_gpu_in_game": True,
+    "llm_model": "qwen3:4b",
+    # Stronger action model on the desktop. The smaller llm_model is used while a game runs.
+    "llm_fallback_model": "qwen3.8:27b",
+    "vision_model": "qwen3-vl:8b",
+    "ollama_url": "http://127.0.0.1:11434",
+    # Store installs put a static whisper-cli in ROOT/bin; source checkouts build it in vendor/.
+    "whisper_bin": next((p for p in (os.path.join(ROOT, "bin", "whisper-cli"),
+                                     os.path.join(ROOT, "vendor", "whisper.cpp", "build", "bin", "whisper-cli"))
+                         if os.path.isfile(p)), os.path.join(ROOT, "bin", "whisper-cli")),
+    "whisper_model": os.path.join(ROOT, "models", "ggml-large-v3-turbo-q5_0.bin"),
+    "whisper_model_fast": os.path.join(ROOT, "models", "ggml-small.en-q5_1.bin"),
+    # accurate = large-v3-turbo (~3-4 s per command on CPU), fast = small.en (~1 s)
+    "stt_quality": "accurate",
+    "whisper_threads": 8,
+    # CPU threads for whisper and Ollama while a game runs, so the game keeps some cores.
+    "cpu_threads_in_game": 6,
+    "mic": "",  # PipeWire node name; "" is the default source
+    "max_record_s": 15,
+    # Seconds of quiet after speech that end a command (1.3 s rides over normal pauses).
+    "end_silence_s": 1.3,
+    # Master switch. Off stops the mic, wake word, and unloads every model.
+    "enabled": True,
+    # "Hey Rory" wake word (always-on mic + small Vosk model while switched on).
+    "wake_word": False,
+    "vosk_model": os.path.join(ROOT, "models", "vosk-model-small-en-us-0.15"),
+    # Chime when listening starts and stops.
+    "sound_cues": True,
+    # Speak Answer me and game-info replies with the local English Piper voice.
+    "voiceover": True,
+    # Keep audio + transcript + intent of every request in ~/.local/share/voice-pilot/debug.
+    "debug": False,
+    "vision_max_steps": 8,
+}
+
+_lock = threading.Lock()
+_cache: dict | None = None
+
+
+def _merge(base: dict, extra: dict) -> dict:
+    out = dict(base)
+    for key, value in extra.items():
+        if key in out and isinstance(out[key], dict) and isinstance(value, dict):
+            out[key] = _merge(out[key], value)
+        elif key in base:
+            out[key] = value
+    return out
+
+
+def load() -> dict:
+    global _cache
+    with _lock:
+        if _cache is None:
+            try:
+                with open(CONFIG_FILE, "r", encoding="utf-8") as handle:
+                    data = json.load(handle)
+                _cache = _merge(DEFAULTS, data if isinstance(data, dict) else {})
+            except (OSError, json.JSONDecodeError):
+                _cache = _merge(DEFAULTS, {})
+        return json.loads(json.dumps(_cache))
+
+
+def update(changes: dict) -> dict:
+    global _cache
+    current = load()
+    merged = _merge(current, changes or {})
+    os.makedirs(CONFIG_DIR, exist_ok=True)
+    tmp = CONFIG_FILE + ".tmp"
+    # Save only what differs from the defaults, so improved defaults reach existing setups.
+    changed = {k: v for k, v in merged.items() if v != DEFAULTS.get(k)}
+    with open(tmp, "w", encoding="utf-8") as handle:
+        json.dump(changed, handle, indent=2)
+    os.replace(tmp, CONFIG_FILE)
+    with _lock:
+        _cache = merged
+    return load()

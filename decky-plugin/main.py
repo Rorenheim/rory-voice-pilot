@@ -1,0 +1,184 @@
+"""Rory Decky backend: a thin relay to the voice-pilot user service on 127.0.0.1."""
+
+import asyncio
+import json
+import os
+import pwd
+import urllib.error
+import urllib.request
+
+
+def _log(message: str) -> None:
+    try:
+        import decky
+        decky.logger.info(message)
+    except Exception:
+        pass
+
+
+def _uid() -> int:
+    home = os.environ.get("DECKY_USER_HOME") or ""
+    for entry in pwd.getpwall():
+        if home and entry.pw_dir == home:
+            return entry.pw_uid
+    return os.getuid() if os.getuid() != 0 else 1000
+
+
+def _state() -> dict:
+    with open(f"/run/user/{_uid()}/voice-pilot.json", "r", encoding="utf-8") as handle:
+        return json.load(handle)
+
+
+def _call(method: str, params: dict | None = None, timeout: float = 5) -> dict:
+    try:
+        state = _state()
+    except (OSError, json.JSONDecodeError):
+        return {"ok": False, "error": "The Rory service is not running.", "data": None}
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{int(state['port'])}/api/{method}",
+        data=json.dumps(params or {}).encode("utf-8"),
+        headers={"Content-Type": "application/json", "X-VP-Token": str(state["token"])},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            return json.loads(response.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        try:
+            return json.loads(exc.read().decode("utf-8"))
+        except Exception:
+            return {"ok": False, "error": f"Service error {exc.code}.", "data": None}
+    except (OSError, ValueError):
+        return {"ok": False, "error": "The Rory service did not answer.", "data": None}
+
+
+async def _relay(method: str, params: dict | None = None, timeout: float = 5) -> dict:
+    try:
+        return await asyncio.to_thread(_call, method, params, timeout)
+    except Exception:
+        return {"ok": False, "error": "Rory hit an error. Decky is still running.", "data": None}
+
+
+# ---------------------------------------------------------------- first-run setup
+# The Setup button runs setup/vp_setup.py with the system python3, as the desktop
+# user, in its own session so it keeps going if the panel closes or Decky reloads.
+
+_HERE = os.path.dirname(os.path.abspath(__file__))
+_SETUP_SCRIPT = os.path.join(_HERE, "setup", "vp_setup.py")
+
+
+def _home() -> str:
+    return os.environ.get("DECKY_USER_HOME") or os.path.expanduser("~")
+
+
+def _setup_file() -> str:
+    return os.path.join(_home(), ".local", "share", "ror-voice-pilot", "setup.json")
+
+
+def _pid_alive(pid) -> bool:
+    try:
+        os.kill(int(pid), 0)
+        return True
+    except (OSError, TypeError, ValueError):
+        return False
+
+
+def _setup_state() -> dict:
+    try:
+        with open(_setup_file(), "r", encoding="utf-8") as handle:
+            data = json.load(handle)
+    except (OSError, ValueError):
+        return {"running": False, "done": False, "error": "", "started": False}
+    if data.get("running") and not _pid_alive(data.get("pid")):
+        data.update(running=False, error=data.get("error") or "Setup stopped before it finished. Press Setup to continue.")
+    data["started"] = True
+    return data
+
+
+def _clean_env() -> dict:
+    """Undo Decky's PyInstaller environment so the system python3 uses system libraries."""
+    env = dict(os.environ)
+    original = env.pop("LD_LIBRARY_PATH_ORIG", None)
+    env.pop("LD_LIBRARY_PATH", None)
+    if original:
+        env["LD_LIBRARY_PATH"] = original
+    for key in ("PYTHONHOME", "PYTHONPATH", "SSL_CERT_FILE", "_MEIPASS2", "_PYI_APPLICATION_HOME_DIR",
+                "_PYI_ARCHIVE_FILE", "_PYI_PARENT_PROCESS_LEVEL"):
+        env.pop(key, None)
+    env["HOME"] = _home()
+    env.setdefault("XDG_RUNTIME_DIR", f"/run/user/{_uid()}")
+    return env
+
+
+def _start_setup() -> dict:
+    import subprocess
+    if os.getuid() == 0:
+        return {"ok": False, "error": "Decky runs this plugin as root, so setup would install for the wrong user.", "data": None}
+    state = _setup_state()
+    if state.get("running"):
+        return {"ok": True, "error": None, "data": state}
+    python = "/usr/bin/python3" if os.path.exists("/usr/bin/python3") else "python3"
+    os.makedirs(os.path.dirname(_setup_file()), exist_ok=True)
+    log = open(os.path.join(os.path.dirname(_setup_file()), "setup.log"), "ab")
+    try:
+        subprocess.Popen([python, "-I", _SETUP_SCRIPT, _HERE, _setup_file()], env=_clean_env(),
+                         stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
+    finally:
+        log.close()
+    return {"ok": True, "error": None, "data": {"running": True, "started": True, "label": "Starting", "detail": ""}}
+
+
+class Plugin:
+    async def _main(self):
+        _log("voice pilot plugin started")
+
+    async def _unload(self):
+        _log("voice pilot plugin stopped")
+
+    async def _uninstall(self):
+        _log("voice pilot plugin removed")
+
+    async def status(self):
+        return await _relay("status")
+
+    async def next_events(self, since: int = 0):
+        return await _relay("events", {"since": int(since or 0), "timeout": 20}, timeout=25)
+
+    async def set_config(self, changes: dict | None = None):
+        return await _relay("config_set", changes if isinstance(changes, dict) else {})
+
+    async def learn_ptt(self):
+        return await _relay("learn_ptt", {"timeout": 10}, timeout=14)
+
+    async def listen(self):
+        return await _relay("listen")
+
+    async def cancel(self):
+        return await _relay("cancel")
+
+    async def say(self, text: str = ""):
+        return await _relay("say", {"text": str(text or "")})
+
+    async def watch_start(self):
+        return await _relay("watch_start", timeout=8)
+
+    async def watch_end(self):
+        return await _relay("watch_end", timeout=20)
+
+    async def watch_explain(self, text: str = ""):
+        return await _relay("watch_explain", {"text": str(text or "")}, timeout=8)
+
+    async def watch_clear(self):
+        return await _relay("watch_clear", timeout=8)
+
+    async def setup_status(self):
+        try:
+            return {"ok": True, "error": None, "data": await asyncio.to_thread(_setup_state)}
+        except Exception:
+            return {"ok": False, "error": "Could not read the setup progress.", "data": None}
+
+    async def setup_start(self):
+        try:
+            return await asyncio.to_thread(_start_setup)
+        except Exception as exc:
+            return {"ok": False, "error": f"Setup could not start ({type(exc).__name__}).", "data": None}

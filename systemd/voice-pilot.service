@@ -1,0 +1,23 @@
+[Unit]
+Description=Rory (voice control for Steam and games)
+After=default.target pipewire.service pipewire-pulse.service
+Wants=pipewire.service
+
+[Service]
+Type=simple
+ExecStartPre=/bin/sh -c 'for i in $(seq 1 40); do [ -S "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/pipewire-0" ] && exit 0; sleep 0.5; done; exit 0'
+ExecStart=/usr/bin/python3 -m voicepilot
+WorkingDirectory=%h/voice-pilot
+Environment=PYTHONUNBUFFERED=1
+Environment=VP_HOME=%h
+# Stay out of the game's way: lower CPU priority, idle-class I/O, a ceiling that still fits whisper-cli (turbo model peaks ~900 MB; it runs inside this cgroup).
+# (whisper-cli inherits these; Ollama is its own service.)
+Nice=10
+IOSchedulingClass=idle
+MemoryHigh=2G
+MemoryMax=3G
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=default.target
