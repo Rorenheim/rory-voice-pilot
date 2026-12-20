@@ -217,6 +217,7 @@ def list_windows() -> list[dict]:
             cls: String(w.resourceClass || ""),
             caption: String(w.caption || ""),
             minimized: !!w.minimized,
+            active: w === workspace.activeWindow,
             minimizable: !!w.minimizable,
             x: Number(g.x || 0),
             y: Number(g.y || 0),

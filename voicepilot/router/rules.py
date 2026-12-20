@@ -23,6 +23,8 @@ _CHANGE = re.compile(r"\b(change|set|turn|enable|disable|switch|pick|choose|togg
 _NOT_STEAM = re.compile(r"\b(game|graphics|resolution|fps|discord|telegram|windows|kde|system settings)\b", re.I)
 _WEBSITE = re.compile(r"^(?:please\s+)?(?:open|go to|visit|navigate to|take me to|load|bring up)\s+(?P<target>.+?)[.!?]?$",
                       re.I)
+_LAUNCH = re.compile(r"^(?:please\s+)?(?:open|launch|start|run|play|fire up)\s+(?:the\s+|my\s+)?(?P<name>[\w' :.-]{2,40}?)"
+                     r"(?:\s+app|\s+game)?[.!?]?$", re.I)
 _BROWSER = re.compile(r"\b(browser|internet)\b", re.I)
 _PAGE = re.compile(
     r"\b(open|show|go to)\b.+\b(library|friends|downloads|store|big picture|screenshots|news)\b",
@@ -68,6 +70,9 @@ def match(text: str) -> dict | None:
     if _IN_GAME.search(said):
         return None
 
+    if re.fullmatch(r"(?:please\s+)?(?:open|launch|start|show)\s+(?:the\s+|my\s+)?(?:kde\s+)?system settings[.!?]?", low):
+        return _intent("open_app", said, app="System Settings")
+
     if _SETTINGS.search(said) and _CHANGE.search(said) and not _NOT_STEAM.search(said):
         return _intent("steam_setting", said, goal=said)
 
@@ -98,9 +103,20 @@ def match(text: str) -> dict | None:
         return _intent("steam_settings", said, target=tab, goal=f"open {tab} settings")
 
     page = _PAGE.search(said)
-    if page:
+    if page and not re.search(r"\b(folder|file|files|directory|dolphin|explorer)\b", said, re.I):
         target = page.group(2).lower()
         return _intent("open_steam", said, target=target, goal=said)
+
+    launch = _LAUNCH.match(said)
+    if launch:
+        from voicepilot.skills import desktop, games
+
+        name = re.sub(r"\s+(there|in there|in it|for me|now|please)$", "", launch.group("name"), flags=re.I)
+        options = games.candidates(name)
+        if options and options[0]["score"] >= 1.0:
+            return _intent("open_game", said, game=options[0]["name"])
+        if desktop.resolve_app(name) is not None:
+            return _intent("open_app", said, app=name)
 
     if re.fullmatch(r"(open|show)\s+(steam\s+)?settings\.?", low):
         return _intent("steam_settings", said, target="settings", goal="open settings")

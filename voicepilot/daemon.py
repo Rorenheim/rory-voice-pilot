@@ -213,6 +213,15 @@ class Pilot:
         progress.stage(skill.stage)
         ok, message = skill.run(ctx)
         task.token.check()
+        if not ok and found.kind in ("llm", "rule") and found.skill in _EXPLORABLE:
+            # The ready-made path didn't work: work it out on the screen instead of stopping.
+            from voicepilot.router import planner
+
+            trace["fallback"] = {"skill": found.skill, "result": message}
+            trace["skill"] = "explore"
+            progress.stage("acting", "Working it out on screen")
+            ok, message = planner.explore(text, text, [])
+            task.token.check()
         if ok and message and (skill.speak or trace.get("speak")) and tts.enabled():
             progress.stage("speaking", message)
             tts.speak(message, cancel=task.token)
@@ -223,6 +232,12 @@ class Pilot:
         if not self.enabled():
             raise ValueError("Rory is off.")
         return self.submit(lambda task, trace, progress: self._handle(task, trace, progress, text), "text", title=text)
+
+
+# Skills whose failure can still be worked out by clicking through the UI.
+_EXPLORABLE = {"open_app", "screen_task", "change_setting", "change_controls", "steam_ui", "open_steam",
+               "steam_settings", "steam_setting", "steam_page", "window", "send_message", "discord_join",
+               "open_website", "open_game_page", "steam_input"}
 
 
 def main() -> None:

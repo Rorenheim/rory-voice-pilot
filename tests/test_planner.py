@@ -59,13 +59,21 @@ class RunPlanTest(unittest.TestCase):
         progress = mock.Mock()
         trace = {}
         ctx = Context("a then fail then c", {"steps": ["a", "fail", "c"]}, CancelToken(), progress, trace)
+        explored = []
+
+        def fake_explore(goal, request, finished):
+            explored.append((goal, request, list(finished)))
+            return False, "explorer could not either"
+
         with mock.patch.object(router, "route", fake_route), mock.patch.object(registry, "get", fake.get), \
+                mock.patch.object(planner, "explore", fake_explore), \
                 mock.patch("voicepilot.skills.games.running", return_value=[]), \
                 mock.patch("voicepilot.skills.common.use_gpu", return_value=False):
             ok, message = planner.run_plan(ctx)
         self.assertFalse(ok)
         self.assertEqual(ran, ["a", "fail"])
         self.assertIn("Step 2", message)
+        self.assertEqual(explored, [("fail", "a then fail then c", ["a -> did a"])])  # failed step was explored
         self.assertEqual([e["status"] for e in trace["plan"]], ["done", "failed", "pending"])
         progress.step.assert_any_call(2, 3, "fail")
 

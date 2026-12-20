@@ -28,6 +28,13 @@ _SETTINGS = re.compile(r"\bsettings?\b", re.I)
 _STEAM_PAGE = re.compile(r"\b(steam|settings?|controllers?|friends|library|downloads|store|big picture)\b", re.I)
 
 
+_STEAM_SKILLS = {"steam_settings", "steam_setting", "open_steam", "steam_page", "steam_ui", "steam_input",
+                 "steam_client"}
+_MENTIONS_STEAM = re.compile(r"\b(steam|settings?|big picture|library|store|friends list|game mode|startup movie|"
+                             r"boot (?:screen|video|movie)|steam input|controller layout|screensaver)\b|"
+                             r"\bdownloads?\b(?!\s+(?:folder|directory|dir))", re.I)
+
+
 @dataclass
 class Route:
     kind: str            # blocked | confirm | rule | macro | question | llm | research
@@ -62,6 +69,8 @@ def _redirect(found: dict, text: str) -> str:
     action = found["action"]
     if action == "unknown":
         return "research"
+    if action in _STEAM_SKILLS and not _MENTIONS_STEAM.search(text):
+        return "screen_task"  # "go to the Downloads folder" is not Steam's downloads page
     if action in ("change_setting", "screen_task", "open_steam") and steam_settings_request(text, found):
         return "steam_settings"
     if _system_volume(found, text):

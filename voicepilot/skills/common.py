@@ -32,6 +32,8 @@ def resolve_game(said: str, gpu: bool) -> dict | None:
     # A clear winner needs no LLM call.
     if best["score"] >= 1.0 and best["score"] - runner_up >= 0.2:
         return best
+    if best["score"] < 0.5:
+        return None  # nothing close ("Dolphin" is not "Paladins"); never let the model force a pick
     index = llm.pick_game(said, options, gpu)
     if index >= 0:
         return options[index]

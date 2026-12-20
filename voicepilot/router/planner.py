@@ -132,6 +132,7 @@ def run_plan(ctx: Context):
     ctx.trace["plan"] = record
     log.info("plan: %s", steps)
     said: list[str] = []
+    finished: list[str] = []
     for i, text in enumerate(steps):
         ctx.token.check()
         entry = record[i]
@@ -142,25 +143,42 @@ def run_plan(ctx: Context):
         found = router.route(text, running, use_gpu(), allow_plan=False)
         entry.update(route=found.kind, skill=found.skill,
                      fields={k: v for k, v in found.intent.items() if v and k != "action"})
+        if found.kind == "blocked":
+            entry.update(status="failed", result=found.message)
+            return False, _summary(i, steps, found.message)
         target = registry.get(found.skill)
-        if found.kind == "blocked" or target is None:
-            message = found.message or f"no skill for \"{text}\""
-            entry.update(status="failed", result=message)
-            return False, _summary(i, steps, message)
-        ctx.token.check()
-        try:
-            ok, message = target.run(Context(text, found.intent, ctx.token, ctx.progress, ctx.trace))
-        except Exception as error:  # Cancelled is a BaseException, so a cancel still passes through
-            log.exception("plan step %d failed", i + 1)
-            ok, message = False, f"{type(error).__name__}: {error}"
+        ok, message = False, f'no skill for "{text}"'
+        if target is not None and found.skill not in ("research", "screen_task"):
+            ctx.token.check()
+            try:
+                ok, message = target.run(Context(text, found.intent, ctx.token, ctx.progress, ctx.trace))
+            except Exception as error:  # Cancelled is a BaseException, so a cancel still passes through
+                log.exception("plan step %d failed", i + 1)
+                ok, message = False, f"{type(error).__name__}: {error}"
+        if not ok:
+            # No ready-made skill, or it didn't work: work this step out on the screen.
+            entry["fallback"] = {"skill": found.skill, "result": message}
+            entry["skill"] = "explore"
+            ctx.progress.step(i + 1, len(steps), f"Working out: {text}")
+            ok, message = explore(text, ctx.text, finished)
         entry.update(status="done" if ok else "failed", result=message, seconds=round(time.monotonic() - started, 2))
         if not ok:
             return False, _summary(i, steps, message)
+        finished.append(f"{text} -> {message}")
         if message:
             said.append(message)
         if i + 1 < len(steps) and ctx.token.wait(_SETTLE.get(found.skill, 0.35)):
             ctx.token.check()
     return True, " ".join(said) or f"Done, {len(steps)} steps."
+
+
+def explore(goal: str, request: str, finished: list[str]) -> tuple[bool, str]:
+    """Hand one step to the screen explorer, with the whole request and what is already done."""
+    from voicepilot.skills import agent, games
+    from voicepilot.skills.common import use_gpu
+
+    running = games.running()
+    return agent.run(goal, running[0] if running else None, use_gpu(), request=request, done=finished)
 
 
 def _summary(i: int, steps: list[str], message: str) -> str:

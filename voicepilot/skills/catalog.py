@@ -15,7 +15,11 @@ _APP_VOLUME = re.compile(r"\b(game|app|discord|spotify|firefox|steam)\b.{0,20}\b
 # ---- games -----------------------------------------------------------------
 @skill("open_game", 'start a game. "game" = the game name as said.')
 def open_game(ctx: Context):
-    game = resolve_game(ctx.intent.get("game") or "", use_gpu())
+    name = ctx.field("game", "app", "target")
+    options = games.candidates(name) if name else []
+    if desktop.resolve_app(name) is not None and (not options or options[0]["score"] < 1.0):
+        return desktop.open_app(name)  # an installed app by that name, not a close-sounding game
+    game = resolve_game(name, use_gpu())
     if game is None:
         return False, f'No installed game matches "{ctx.intent.get("game")}".'
     games.launch(game["appid"])
@@ -84,14 +88,16 @@ def change_controls(ctx: Context):
     return change_setting(ctx)
 
 
-@skill("screen_task", 'look at the current screen and use mouse, keyboard, or gamepad. For in-game menus, '
-       'Discord, and unlabeled screens: "go back", "apply", "click join", "turn motion blur off". Not for "open '
-       'settings", Steam settings tabs, volume, screenshots, or pressing a named controller button. "goal" = the '
-       'instruction.', stage="looking")
+@skill("screen_task", 'do something in the app or game on screen by looking at it and using mouse, keyboard or '
+       'gamepad: navigate inside an app (a folder in Dolphin, a page in a program), in-game menus, Discord, '
+       'any task without a dedicated action. "goal" = the whole instruction.', stage="looking")
 def screen_task(ctx: Context):
+    from voicepilot.skills import agent
+
     gpu = use_gpu()
     game = target_running(ctx.intent.get("game") or "", gpu)
-    return planned_screen(ctx.field("goal") or ctx.text, game, ctx.token, gpu, pause_first=bool(game))
+    in_menu = bool(game) and not re.search(r"\b(steam|discord|desktop|browser|dolphin)\b", ctx.text, re.I)
+    return agent.run(ctx.text, game, gpu, pause_first=in_menu, request=ctx.trace.get("text") or ctx.text)
 
 
 # ---- input -------------------------------------------------------------------
@@ -162,7 +168,7 @@ def open_app(ctx: Context):
     if web.BROWSER_WORDS.match(web.site_name(app)) and desktop.resolve_app(app) is None:
         return web.open_browser()
     ok, message = desktop.open_app(app)
-    if not ok and desktop.resolve_app(app) is None:
+    if not ok and desktop.resolve_app(app) is None and web.looks_like_site(app):
         return web.open_site(app)  # not an installed app: treat it as a website ("open LinkedIn")
     return ok, message
 

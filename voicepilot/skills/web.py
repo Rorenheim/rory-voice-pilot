@@ -37,7 +37,7 @@ _DOMAIN = re.compile(r"\b([a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|org|net|io|tv|gg|d
                      r"(/\S*)?\b", re.I)
 _FILLER = re.compile(r"^(please\s+)?(open|go to|navigate to|visit|show|launch|load|bring up|take me to)\s+"
                      r"(the\s+|my\s+)?|\s+(website|web site|site|page|web page|in (the )?browser|in chrome|"
-                     r"in firefox|please)$", re.I)
+                     r"in firefox|please|there|in there|in it|on it|for me|now)$", re.I)
 
 
 def site_name(said: str) -> str:
@@ -62,6 +62,21 @@ def url_for(said: str) -> str | None:
     if squashed in SITES:
         return SITES[squashed]
     return None
+
+
+_UI_NOUNS = re.compile(r"\b(folder|file|files|settings?|tab|window|menu|page|panel|directory|drive|disk|app|"
+                       r"application|program|game|library|downloads|documents|desktop|terminal|control|options?|"
+                       r"preferences|properties|dialog)\b", re.I)
+
+
+def looks_like_site(said: str) -> bool:
+    """A known site, a domain, or a short brand-like name that isn't a folder, setting or window."""
+    name = site_name(said)
+    if not name:
+        return False
+    if url_for(said):
+        return True
+    return len(name.split()) <= 2 and not _UI_NOUNS.search(name)
 
 
 def lucky(name: str) -> str:
