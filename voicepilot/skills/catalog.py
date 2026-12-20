@@ -272,8 +272,10 @@ def learned(ctx: Context):
 
 @skill("research", "nothing else fits: find out how, then do it.", in_prompt=False, stage="thinking")
 def research(ctx: Context):
-    """Unknown request. For now: questions get an answer, anything else is reported, never a blind screen run."""
+    """Unknown request: answer questions; otherwise look up how on the web and do it on screen."""
     if answers.looks_like_question(ctx.text):
         ctx.trace["speak"] = True
         return answers.answer(answers.question_text(ctx.text) or ctx.text, use_gpu(), speak=True)
-    return False, f'I don\'t know how to do "{ctx.text}" yet.'
+    from voicepilot.skills import research as how
+
+    return how.run(ctx.text, ctx)

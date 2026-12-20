@@ -112,9 +112,12 @@ def open_steam_settings(text: str, intent: dict, cancel) -> tuple[bool, str]:
 
 def screen_goal(goal: str, game: dict | None, cancel, pause_first: bool = False) -> tuple[bool, str]:
     """Hand one goal to the screen agent. The warm text model stays loaded."""
-    from voicepilot.skills import vision
+    from voicepilot.perceive import ocr
+    from voicepilot.skills import agent, vision
 
     events.emit("working", goal)
+    if ocr.available():
+        return agent.run(goal, game, use_gpu(), pause_first=pause_first)
     return vision.run(goal, game, use_gpu(for_vision=True), cancel, pause_first=pause_first)
 
 
