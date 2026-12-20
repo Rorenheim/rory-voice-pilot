@@ -32,10 +32,13 @@ DEFAULTS = {
     "whisper_bin": next((p for p in (os.path.join(ROOT, "bin", "whisper-cli"),
                                      os.path.join(ROOT, "vendor", "whisper.cpp", "build", "bin", "whisper-cli"))
                          if os.path.isfile(p)), os.path.join(ROOT, "bin", "whisper-cli")),
+    "whisper_server_bin": os.path.join(ROOT, "vendor", "whisper.cpp", "build", "bin", "whisper-server"),
     "whisper_model": os.path.join(ROOT, "models", "ggml-large-v3-turbo-q5_0.bin"),
     "whisper_model_fast": os.path.join(ROOT, "models", "ggml-small.en-q5_1.bin"),
     # accurate = large-v3-turbo (~3-4 s per command on CPU), fast = small.en (~1 s)
-    "stt_quality": "accurate",
+    # "fast" = small.en (resident ~300 MB, ~1 s); "accurate" = large-v3-turbo (~650 MB, ~3x slower).
+    # small.en with the vocabulary prompt matched turbo on the saved recordings.
+    "stt_quality": "fast",
     "whisper_threads": 8,
     # CPU threads for whisper and Ollama while a game runs, so the game keeps some cores.
     "cpu_threads_in_game": 6,

@@ -92,17 +92,18 @@ def _summarize(question: str, context: str, use_gpu: bool) -> str:
         cfg["llm_model"],
         [
             {"role": "system", "content":
-             "Return JSON with one field, summary. summary is the spoken answer only. "
-             "Start with the fact that answers the question. Use the web page context. "
-             "Write 1 to 3 short sentences, under 500 characters. "
-             "Do not describe the pages, the question, or your reasoning. "
-             "If the web pages do not answer the question, say you could not find a reliable answer."},
+             "Answer the question from the web pages. Return JSON {\"summary\": \"...\"}. "
+             "summary is the answer itself, read aloud to the user: one short sentence, "
+             "under 160 characters, with rounded numbers. "
+             "Example: {\"summary\": \"The Eiffel Tower is about 330 meters tall.\"} for "
+             "'how tall is the eiffel tower'. "
+             "If the pages do not contain the answer: {\"summary\": \"I could not find a reliable answer.\"}"},
             {"role": "user", "content": f"Question: {question}\n\nWeb pages:\n{(context or '(none)')[:3500]}"},
         ],
         SUMMARY_SCHEMA,
         use_gpu,
         timeout=90,
-        num_predict=400,
+        num_predict=160,
     )
     return clean_reply(str(data.get("summary") or ""))
 

@@ -87,6 +87,37 @@ def keep_alive_for(model: str) -> str | int:
     return cfg.get("llm_keep_alive", "3m")
 
 
+TEXT_CTX = 4096  # one context size for the text model: Ollama reloads it if this changes
+
+
+def _options(model: str, use_gpu: bool, num_ctx: int) -> dict:
+    """Load-relevant options. They must match between calls or Ollama reloads the model."""
+    if model == action_model():
+        num_ctx = TEXT_CTX
+    options = {"temperature": 0, "num_ctx": int(num_ctx)}
+    if not use_gpu:
+        options["num_gpu"] = 0  # every layer on the CPU; VRAM untouched
+        options["num_thread"] = int(config.load()["cpu_threads_in_game"])
+    return options
+
+
+def prewarm(use_gpu: bool) -> None:
+    """Load the text model in the background while the user is still speaking."""
+    import threading
+
+    model = action_model()
+    body = {"model": model, "keep_alive": keep_alive_for(model),
+            "options": _options(model, use_gpu, TEXT_CTX)}
+
+    def run():
+        try:
+            _post("/api/generate", body, 60)
+        except Exception as exc:  # warming is best effort
+            log.debug("llm prewarm failed: %s", exc)
+
+    threading.Thread(target=run, daemon=True, name="llm-prewarm").start()
+
+
 def chat(model: str, messages: list[dict], schema: dict, use_gpu: bool, timeout: float = 120,
          keep_alive: int | str | None = None, num_ctx: int = 2048, num_predict: int = 1536,
          attempts: int = 2) -> dict:
@@ -96,11 +127,8 @@ def chat(model: str, messages: list[dict], schema: dict, use_gpu: bool, timeout:
         "format": schema,
         "think": False,
         "keep_alive": keep_alive_for(model) if keep_alive is None else keep_alive,
-        "options": {"temperature": 0, "num_ctx": num_ctx},
+        "options": _options(model, use_gpu, num_ctx),
     }
-    if not use_gpu:
-        body["options"]["num_gpu"] = 0  # every layer on the CPU; VRAM untouched
-        body["options"]["num_thread"] = int(config.load()["cpu_threads_in_game"])
     body["options"]["num_predict"] = int(num_predict)  # some models still "think" first; keep that bounded
     log.info("llm: model=%s gpu=%s keep_alive=%s", model, use_gpu, body["keep_alive"])
     content = ""

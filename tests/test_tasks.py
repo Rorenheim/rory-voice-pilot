@@ -95,12 +95,14 @@ class AbandonableTest(unittest.TestCase):
         import time
         from voicepilot.core.tasks import TaskManager, abandonable
         manager = TaskManager()
-        task = manager.submit(lambda: abandonable(time.sleep, 5), title="slow io")
+        task = manager.submit(lambda t: (True, abandonable(time.sleep, 5)), title="slow io")
         time.sleep(0.1)
+        self.assertFalse(task.done.is_set())
         start = time.monotonic()
         manager.cancel("test")
         self.assertTrue(task.done.wait(1.0))
         self.assertLess(time.monotonic() - start, 0.3)
+        self.assertEqual(task.result, (False, "Stopped."))
 
     def test_outside_task_passes_through(self):
         from voicepilot.core.tasks import abandonable

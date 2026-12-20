@@ -141,8 +141,8 @@ def search(query: str, limit: int = 6) -> list[dict]:
     if not query:
         return []
     engines = (
-        ("Bing", "https://www.bing.com/search?" + urllib.parse.urlencode({"q": query, "setlang": "en"}), _parse_bing),
-        ("DuckDuckGo", "https://html.duckduckgo.com/html/?" + urllib.parse.urlencode({"q": query}), _parse_ddg),
+        ("Bing", "https://www.bing.com/search?" + urllib.parse.urlencode({"q": query, "setlang": "en", "cc": "US", "mkt": "en-US"}), _parse_bing),
+        ("DuckDuckGo", "https://html.duckduckgo.com/html/?" + urllib.parse.urlencode({"q": query, "kl": "us-en"}), _parse_ddg),
         ("Startpage", "https://www.startpage.com/do/search?" + urllib.parse.urlencode({"q": query}), _parse_startpage),
     )
     found: list[dict] = []

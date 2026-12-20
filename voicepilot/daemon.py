@@ -111,6 +111,7 @@ class Pilot:
             events.emit("error", "Could not open the microphone.")
             return
         sounds.play("start")
+        llm.prewarm(use_gpu())  # loads during speech; a no-op if it is already warm
         events.set_state("listening")
         events.emit("listening", "Listening…")
 
