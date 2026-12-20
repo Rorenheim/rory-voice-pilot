@@ -7,11 +7,16 @@ import threading
 import wave
 
 from voicepilot.core import config
+from voicepilot.voice import vad
 from voicepilot.voice.mic import CHUNK_S, RATE, mic
 
 _NO_SPEECH_S = 5.0       # nothing said this long after the cue = give up
 _IGNORE_FIRST_S = 0.25   # the start chime may leak into the mic
 _SPEECH_CHUNKS = 2       # loud chunks in a row that count as speech
+# Silero: speech starts at p >= _VAD_ON and continues while p >= _VAD_OFF (hysteresis).
+_VAD_ON, _VAD_OFF = 0.5, 0.35
+_COMMAND_SPEECH_S = 0.9  # after this much speech, a short silence ends the command
+_ENERGY_END_S = 1.3      # end silence for the energy fallback (it cannot tell pauses from noise)
 
 
 def _rms(chunk: bytes) -> float:
@@ -51,7 +56,14 @@ class Capture:
             self._hold = bool(hold)
             cfg = config.load()
             self._max_s = float(cfg["max_record_s"])
-            self._end_s = float(cfg["end_silence_s"])  # quiet this long after speech = done
+            self._end_s = float(cfg["end_silence_s"])      # quiet this long after a command = done
+            self._wait_s = float(cfg["start_silence_s"])   # pause allowed after "Hey Rory" alone
+            self._speech_s = 0.0
+            self._speaking = False
+            try:
+                self._vad = vad.Stream() if vad.available() else None
+            except Exception:  # noqa: BLE001 - fall back to energy
+                self._vad = None
         # Words said together with the wake phrase are already in the ring buffer.
         self._pre = mic.recent(prebuffer_s) if prebuffer_s else b""
         mic.hold("capture", self._feed)
@@ -73,13 +85,23 @@ class Capture:
                 return
             self._frames.append(chunk)
             self._elapsed += CHUNK_S
-            level = _rms(chunk)
-            if self._elapsed < _IGNORE_FIRST_S:
-                return
-            # Noise floor follows the quietest recent level; speech is well above it.
-            self._floor = level if self._floor is None else min(self._floor * 1.03 + 1, max(level, 1.0))
-            loud = level > max(self._floor * 3.0, 350.0)
+            if self._vad is not None:
+                prob = self._vad.prob(chunk)  # always fed, so its state follows the audio
+                if self._elapsed < _IGNORE_FIRST_S:
+                    return
+                loud = prob >= _VAD_ON or (self._speaking and prob >= _VAD_OFF)
+                self._speaking = loud
+                end_s = self._end_s if self._speech_s >= _COMMAND_SPEECH_S else self._wait_s
+            else:
+                level = _rms(chunk)
+                if self._elapsed < _IGNORE_FIRST_S:
+                    return
+                # Noise floor follows the quietest recent level; speech is well above it.
+                self._floor = level if self._floor is None else min(self._floor * 1.03 + 1, max(level, 1.0))
+                loud = level > max(self._floor * 3.0, 350.0)
+                end_s = max(self._end_s, _ENERGY_END_S)
             if loud:
+                self._speech_s += CHUNK_S
                 self._speech_run += 1
                 self._quiet = 0.0
                 if self._speech_run >= _SPEECH_CHUNKS:
@@ -91,7 +113,7 @@ class Capture:
             if self._hold:
                 if self._elapsed >= self._max_s:
                     done = "limit"
-            elif self._heard and self._quiet >= self._end_s:
+            elif self._heard and self._quiet >= end_s:
                 done = "silence"
             elif not self._heard and self._elapsed >= _NO_SPEECH_S:
                 done = "nothing"

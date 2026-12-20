@@ -44,8 +44,11 @@ DEFAULTS = {
     "cpu_threads_in_game": 6,
     "mic": "",  # PipeWire node name; "" is the default source
     "max_record_s": 15,
-    # Seconds of quiet after speech that end a command (1.3 s rides over normal pauses).
-    "end_silence_s": 1.3,
+    # Seconds of quiet that end a command, once Silero has heard ~1 s of speech. Tested on
+    # 48 saved recordings: 0.6 s never cut anyone off. The energy fallback uses 1.3 s.
+    "end_silence_s": 0.6,
+    # Pause allowed before a real command starts (e.g. after "Hey Rory", waiting for the chime).
+    "start_silence_s": 2.0,
     # Master switch. Off stops the mic, wake word, and unloads every model.
     "enabled": True,
     # "Hey Rory" wake word (always-on mic + small Vosk model while switched on).

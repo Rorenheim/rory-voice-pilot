@@ -28,3 +28,12 @@ class DedupeTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class VadTest(unittest.TestCase):
+    def test_silence_is_not_speech(self):
+        from voicepilot.voice import vad
+        if not vad.available():
+            self.skipTest("onnxruntime or the Silero model is missing")
+        stream = vad.Stream()
+        self.assertLess(max(stream.prob(b"\0" * 1600) for _ in range(20)), 0.1)

@@ -19,7 +19,7 @@ _TOKEN = secrets.token_urlsafe(24)
 _CONFIG_KEYS = {
     "inference", "vision_gpu_in_game", "mic", "llm_model", "vision_model", "cpu_threads_in_game",
     "whisper_threads", "max_record_s", "vision_max_steps", "ptt", "wake_word", "sound_cues", "voiceover",
-    "end_silence_s", "debug", "whisper_model", "stt_quality", "enabled", "llm_keep_alive", "hud",
+    "end_silence_s", "start_silence_s", "debug", "whisper_model", "stt_quality", "enabled", "llm_keep_alive", "hud",
 }
 pilot = None
 
