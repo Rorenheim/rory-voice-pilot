@@ -18,6 +18,12 @@ _STEAM = re.compile(r"\bsteam\b", re.I)
 _CONTROLLER = re.compile(r"\bcontrollers?\b", re.I)
 _SHOW = re.compile(r"\b(show|list|display|see|select|open|go to)\b", re.I)
 _IN_GAME = re.compile(r"\b(in[- ]game|game settings|pause menu)\b", re.I)
+_CHANGE = re.compile(r"\b(change|set|turn|enable|disable|switch|pick|choose|toggle|make|select|use|increase|"
+                     r"decrease|raise|lower|different|another)\b", re.I)
+_NOT_STEAM = re.compile(r"\b(game|graphics|resolution|fps|discord|telegram|windows|kde|system settings)\b", re.I)
+_WEBSITE = re.compile(r"^(?:please\s+)?(?:open|go to|visit|navigate to|take me to|load|bring up)\s+(?P<target>.+?)[.!?]?$",
+                      re.I)
+_BROWSER = re.compile(r"\b(browser|internet)\b", re.I)
 _PAGE = re.compile(
     r"\b(open|show|go to)\b.+\b(library|friends|downloads|store|big picture|screenshots|news)\b",
     re.I,
@@ -61,6 +67,22 @@ def match(text: str) -> dict | None:
 
     if _IN_GAME.search(said):
         return None
+
+    if _SETTINGS.search(said) and _CHANGE.search(said) and not _NOT_STEAM.search(said):
+        return _intent("steam_setting", said, goal=said)
+
+    from voicepilot.skills import web as _web
+
+    if _web.SEARCH.match(said) and not _SETTINGS.search(said):
+        return _intent("open_website", said, text=_web.SEARCH.match(said).group("query"), goal=said)
+
+    site = _WEBSITE.match(said)
+    if site:
+        from voicepilot.skills import web
+
+        target = site.group("target")
+        if web.url_for(target) or web.BROWSER_WORDS.match(web.site_name(target)) and _BROWSER.search(target):
+            return _intent("open_website", said, target=target)
 
     tab = steamui.tab_key(said)
     asked_settings = bool(_SETTINGS.search(said) or _STEAM.search(said) and tab)

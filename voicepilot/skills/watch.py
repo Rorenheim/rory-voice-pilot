@@ -530,9 +530,23 @@ def save_command(text: str) -> dict:
     return entry
 
 
+_STOP = {"the", "my", "a", "an", "to", "on", "in", "of", "for", "and", "please", "now", "me", "up", "it", "this"}
+
+
+def _words_agree(a: str, b: str) -> bool:
+    """Every content word on each side has a near twin on the other ("store" is not "settings")."""
+    aw = [w for w in a.split() if w not in _STOP]
+    bw = [w for w in b.split() if w not in _STOP]
+
+    def covered(words, other):
+        return all(any(difflib.SequenceMatcher(None, w, o).ratio() >= 0.8 for o in other) for w in words)
+
+    return bool(aw and bw) and covered(aw, bw) and covered(bw, aw)
+
+
 def _score(said: str, phrase: str) -> float:
     a, b = _norm(said), _norm(phrase)
-    if not a or not b:
+    if not a or not b or not _words_agree(a, b):
         return 0.0
     if a == b or a in b or b in a:
         return 1.0

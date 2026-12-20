@@ -5,6 +5,8 @@ Order (first hit wins):
   2. a pending messenger confirmation ("send it" / "cancel")
   3. learned macros: fuzzy match only, no model call. The user's own commands win over
      the built-in rules.
+  3b. several commands joined by "and" / "then" / "after that" / "->": a plan that routes each
+     part through this same function, in order (router/planner.py)
   4. rules: regex, a few milliseconds
   5. question shapes (game facts, "what is ...")
   6. one LLM call that picks the skill and its fields
@@ -69,7 +71,11 @@ def _redirect(found: dict, text: str) -> str:
     return action
 
 
-def route(text: str, running: str, use_gpu: bool) -> Route:
+def redirect(found: dict, text: str) -> str:
+    return _redirect(found, text)
+
+
+def route(text: str, running: str, use_gpu: bool, allow_plan: bool = True) -> Route:
     from voicepilot.skills import answers, htpc, messengers, watch
 
     blocked = htpc.blocked(text)
@@ -87,6 +93,13 @@ def route(text: str, running: str, use_gpu: bool) -> Route:
     if learned:
         return Route("macro", "learned", blank("learned", text, text=text, goal=learned.get("command") or ""),
                      macro=learned)
+
+    if allow_plan:
+        from voicepilot.router import planner
+
+        steps = planner.split(text)
+        if len(steps) >= 2:
+            return Route("plan", "plan", blank("plan", text, steps=steps))
 
     ruled = rules.match(text)
     if ruled:

@@ -157,7 +157,14 @@ def open_app(ctx: Context):
     app = ctx.field("app", "target", "game")
     if not app:
         return False, "Say which app to open."
-    return desktop.open_app(app)
+    from voicepilot.skills import web
+
+    if web.BROWSER_WORDS.match(web.site_name(app)) and desktop.resolve_app(app) is None:
+        return web.open_browser()
+    ok, message = desktop.open_app(app)
+    if not ok and desktop.resolve_app(app) is None:
+        return web.open_site(app)  # not an installed app: treat it as a website ("open LinkedIn")
+    return ok, message
 
 
 @skill("hdr", 'turn HDR on or off, or report HDR. "goal" = on, off, or status.')
@@ -199,6 +206,11 @@ def open_steam(ctx: Context):
        'downloads, account, friends, interface, or another tab. "goal" = the short request, e.g. "show connected '
        'controllers".')
 def steam_settings(ctx: Context):
+    if re.search(r"\b(change|set|turn|enable|disable|switch|pick|choose|toggle|make|different|another)\b",
+                 ctx.text, re.I):
+        from voicepilot.skills import steam_settings as settings_change
+
+        return settings_change.change(ctx.text, use_gpu())  # asked for a change, not just the page
     return open_steam_settings(ctx.text, ctx.intent, ctx.token)
 
 
@@ -278,3 +290,7 @@ def research(ctx: Context):
     from voicepilot.skills import research as how
 
     return how.run(ctx.text, ctx)
+
+
+from voicepilot.skills import steam_skills, web  # noqa: E402,F401  (registers the Steam and web skills)
+from voicepilot.router import planner  # noqa: E402,F401  (registers the plan skill)

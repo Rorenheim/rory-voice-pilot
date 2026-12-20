@@ -16,7 +16,9 @@ _HEAD = """You turn one spoken command into JSON for a gaming PC voice assistant
 Be decisive. Choose the closest matching action and fill the fields needed to carry it out.
 Keep every field short. goal and text are a brief instruction, not an explanation.
 Choose unknown only if the words are not a command or question at all.
-Opening Steam settings or a Steam settings tab is open_steam or steam_settings, never screen_task.
+Opening Steam settings or a Steam settings tab is steam_settings, never screen_task.
+Changing a value in Steam settings is steam_setting with "goal" = the whole request.
+A website or online service (LinkedIn, YouTube, reddit.com) is open_website; "the browser" is open_website.
 Speech recognition is imperfect; guess the intended game, app, contact, room, or setting.
 Leave "game" empty unless the user named a game or a game is running.
 For change_setting, change_controls, and screen_task, "game" is the game named, or "" for the running game.
