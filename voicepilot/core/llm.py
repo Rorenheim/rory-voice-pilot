@@ -1,4 +1,8 @@
-"""Ollama calls. keep_alive=0 on every call, so the model unloads right after it answers."""
+"""Ollama client. Streams every answer so a cancelled task stops generation at once.
+
+Memory policy: the text model stays loaded for config "llm_keep_alive" (3 min) after the
+last call, so follow-up commands skip the load. The vision model is loaded only by the
+screen agent and unloaded when its task ends. release_all() drops everything."""
 
 import json
 import logging
@@ -10,81 +14,6 @@ from voicepilot.skills import games
 from voicepilot.control import session
 
 log = logging.getLogger("voicepilot")
-
-ACTIONS = [
-    "type_text", "open_game", "close_game", "change_setting", "change_controls",
-    "set_volume", "window", "open_steam", "open_app", "steam_settings",
-    "discord_join", "discord_leave", "discord_mute", "discord_deafen",
-    "send_message", "confirm_send",
-    "screen_task", "answer_me", "game_info", "open_game_page",
-    "steam_input", "hdr", "power_limit", "screenshot", "game_status",
-    "pause_game", "resume_game", "plugin_status",
-    "gamepad", "mouse",
-    "unknown",
-]
-
-INTENT_FIELDS = ("game", "text", "goal", "app", "target", "contact")
-
-INTENT_SCHEMA = {
-    "type": "object",
-    "properties": {
-        "action": {"type": "string", "enum": ACTIONS},
-        "game": {"type": "string"},
-        "text": {"type": "string"},
-        "goal": {"type": "string"},
-        "app": {"type": "string"},
-        "target": {"type": "string"},
-        "contact": {"type": "string"},
-    },
-    "required": ["action", "game", "text", "goal", "app", "target", "contact"],
-}
-
-INTENT_PROMPT = """You turn one spoken command into JSON for a gaming PC voice assistant.
-Be decisive. Always choose the closest matching action and fill the fields needed to carry it out.
-Keep every field short. goal and text must be a brief instruction, not an explanation.
-Do not choose unknown unless the words are empty or not a command at all.
-If the user wants something done in a game, Discord, or an unlabeled screen, use screen_task or the matching device action and act.
-Opening Steam settings or a Steam settings tab is open_steam or steam_settings, never screen_task.
-Speech recognition is imperfect; guess the intended game, app, contact, room, or setting and proceed.
-Leave "game" empty unless the user named a game or a game is running.
-Actions:
-- type_text: the user wants text typed. "text" = exactly the words to type, without the command words ("type", "write", "say in chat").
-- open_game: start a game. "game" = the game name as said.
-- close_game: quit a game. "game" = the name, or "" for the game running now.
-- change_setting: change an in-game setting (resolution, graphics, fps, in-game audio...). "goal" = a short, precise instruction, e.g. "set resolution to 1920x1080". Use this for volume only when the user names a game or says in-game.
-- change_controls: change key or button bindings. "goal" = a short instruction, e.g. "bind jump to space".
-- set_volume: change the PC/system volume. "goal" = "increase", "decrease", "mute", "unmute", or "set". "text" = the amount if said, e.g. "5%" or "40". Bare "increase volume" is system volume. If the user asked to open Settings or change Steam settings, do not use set_volume.
-- window: minimize, maximize, restore, focus, or close a desktop window. "goal" = the verb. "app" = the app name, or "" / "all" for every window.
-- open_steam: open a Steam page. "target" = settings, friends, library, downloads, store, big picture, screenshots, news, or a settings tab such as controller, audio, display, or downloads. "Open settings" is open_steam with target settings. "Show my controllers" is the Controller settings tab, not a game page. If the user also asks to change or show something on that page, put that request in "goal".
-- steam_settings: open Steam settings or one settings tab. "target" = settings, controller, audio, display, downloads, account, friends, interface, or another settings tab. "goal" = the short request, e.g. "show connected controllers".
-- open_app: start a desktop app that is not a game. "app" = Discord, Telegram, Firefox, Steam, Spotify, etc.
-- discord_join: start Discord and join a voice room. "target" = the room as said, e.g. "Deadlock", "lock room", "lobby".
-- discord_leave: leave the current Discord voice room.
-- discord_mute: mute or unmute the Discord microphone. "goal" = mute or unmute.
-- discord_deafen: deafen or undeafen Discord. "goal" = deafen or undeafen.
-- send_message: open a messenger, find a contact, and draft a message. Do not treat this as already sent. "app" = Telegram or Discord. "contact" = the person. "text" = the message body.
-- confirm_send: the user is confirming a drafted message, e.g. "send it", "yes send", "confirm".
-- screen_task: look at the current screen and use mouse, keyboard, or gamepad. Use this for in-game menus, Discord, and unlabeled screens: "go back", "apply", "click join", "turn motion blur off". Do not use this for "open settings", Steam settings tabs, volume, screenshots, or pressing a named controller button. "goal" = the instruction.
-- gamepad: press a controller button or move a stick right now, without looking at the screen. "goal" = press a, press start, dpad up, left stick up, hold b.
-- mouse: move or click the mouse. "goal" = click, right click, or move. "text" = optional target name. Use screen_task if the target must be found on screen.
-- answer_me: a general question that is not a device command. "text" = the user's question copied briefly, never the answer itself. Triggered by "answer me", "what is", "who is", "how do I" when it is not about controlling this PC.
-- game_info: ProtonDB, HowLongToBeat, "will this run", patch notes. "game" = the game or "" for the running game. "goal" = protondb, hltb, will it run, or patch notes.
-- open_game_page: open ProtonDB, SteamGridDB, or the current game's Steam page/properties/controller layout. "target" = protondb, steamgriddb, steam, properties, or controller. "game" = the game or "". Do not use this for Steam Settings or "show my controllers".
-- steam_input: open Steam Input / controller layout. "game" = the game or "" for the running game. "goal" = apply if the user wants the layout applied.
-- hdr: turn HDR on or off, or report HDR. "goal" = on, off, or status.
-- power_limit: GPU power limit in watts, or report it. "text" = watts if said. "goal" = set or status.
-- screenshot: take a screenshot.
-- game_status: what is running, FPS overlay, Gamescope status.
-- pause_game: pause the current game.
-- resume_game: resume the current game.
-- plugin_status: LSFG/Framegen installed, or a Deck plugin the user asked about. "target" = lsfg, framegen, css loader, storage cleaner, etc.
-- unknown: only if there is no usable command.
-For change_setting, change_controls, and screen_task, "game" is the game named, or "" for the running game or current Steam/desktop UI.
-Do not use answer_me for volume, windows, Steam, Discord, screenshots, HDR, or other device commands.
-Leave unused fields as "".
-"lock room" or "lock lobby" means the Deadlock Discord room.
-Running game: {running}"""
-
 
 def _post(path: str, body: dict, timeout: float) -> dict:
     cfg = config.load()
@@ -113,35 +42,77 @@ def _json_from_text(text: str) -> str:
     return candidate if isinstance(data, dict) else ""
 
 
+def _stream(body: dict, timeout: float) -> tuple[str, str, str]:
+    """POST /api/chat with stream=true. Returns (content, thinking, done_reason).
+    Closing the response (on cancel) makes Ollama stop generating."""
+    from voicepilot.core.tasks import current_token
+
+    token = current_token()
+    token.check()
+    cfg = config.load()
+    request = urllib.request.Request(
+        cfg["ollama_url"].rstrip("/") + "/api/chat",
+        data=json.dumps(dict(body, stream=True)).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    content, thinking, reason = [], [], ""
+    response = urllib.request.urlopen(request, timeout=timeout)
+    remove = token.on_cancel(response.close)
+    try:
+        for line in response:
+            token.check()
+            if not line.strip():
+                continue
+            part = json.loads(line)
+            message = part.get("message") or {}
+            content.append(message.get("content") or "")
+            thinking.append(message.get("thinking") or "")
+            if part.get("done"):
+                reason = part.get("done_reason") or ""
+                break
+    except (OSError, ValueError):
+        token.check()  # a cancel closed the stream: raise Cancelled, not a network error
+        raise
+    finally:
+        remove()
+        response.close()
+    return "".join(content), "".join(thinking), reason
+
+
+def keep_alive_for(model: str) -> str | int:
+    cfg = config.load()
+    if model and model == str(cfg.get("vision_model") or ""):
+        return "2m"  # between screen-agent steps; the agent unloads it when the task ends
+    return cfg.get("llm_keep_alive", "3m")
+
+
 def chat(model: str, messages: list[dict], schema: dict, use_gpu: bool, timeout: float = 120,
-         keep_alive: int | str = 0, num_ctx: int = 2048, num_predict: int = 1536,
-         attempts: int = 3) -> dict:
+         keep_alive: int | str | None = None, num_ctx: int = 2048, num_predict: int = 1536,
+         attempts: int = 2) -> dict:
     body = {
         "model": model,
         "messages": messages,
         "format": schema,
-        "stream": False,
         "think": False,
-        "keep_alive": keep_alive,
+        "keep_alive": keep_alive_for(model) if keep_alive is None else keep_alive,
         "options": {"temperature": 0, "num_ctx": num_ctx},
     }
     if not use_gpu:
         body["options"]["num_gpu"] = 0  # every layer on the CPU; VRAM untouched
         body["options"]["num_thread"] = int(config.load()["cpu_threads_in_game"])
     body["options"]["num_predict"] = int(num_predict)  # some models still "think" first; keep that bounded
-    log.info("llm: model=%s gpu=%s keep_alive=%s", model, use_gpu, keep_alive)
+    log.info("llm: model=%s gpu=%s keep_alive=%s", model, use_gpu, body["keep_alive"])
     content = ""
     for _attempt in range(max(1, int(attempts))):
-        reply = _post("/api/chat", body, timeout)
-        message = reply.get("message") or {}
-        raw = (message.get("content") or "").strip()
-        thinking = (message.get("thinking") or "").strip()
+        raw, thinking, reason = _stream(body, timeout)
+        raw, thinking = raw.strip(), thinking.strip()
         content = re.sub(r"<think>.*?</think>", "", raw, flags=re.S | re.I).strip()
         if not content or content == "{}":
             content = _json_from_text(raw) or _json_from_text(thinking) or _json_from_text(raw + "\n" + thinking)
         if content and content != "{}":
             break
-        log.warning("llm gave an empty answer (%s); retrying", reply.get("done_reason"))
+        log.warning("llm gave an empty answer (%s); retrying", reason)
     if not content or content == "{}":
         raise RuntimeError("the language model gave an empty answer")
     try:
@@ -180,11 +151,14 @@ def unload(model: str) -> None:
         pass
 
 
-def unload_all() -> None:
-    """Drop every Voice Pilot Ollama model so Game Mode VRAM is free."""
+def release_all() -> None:
+    """Drop every model Rory uses (Rory switched off, or a game needs the memory)."""
     cfg = config.load()
-    for model in (cfg.get("llm_model"), cfg.get("llm_fallback_model"), cfg.get("vision_model")):
+    for model in (cfg.get("llm_model"), cfg.get("vision_model")):
         unload(str(model or "").strip())
+
+
+unload_all = release_all
 
 
 def constrained() -> bool:
@@ -197,64 +171,10 @@ def constrained() -> bool:
         return False
 
 
-def _normalize(data: dict, text: str = "", running: str = "") -> dict:
-    if data.get("action") not in ACTIONS:
-        data["action"] = "unknown"
-    for key in INTENT_FIELDS:
-        data[key] = str(data.get(key) or "").strip()
-    game = data["game"]
-    if game and not running:
-        said = (text or "").lower()
-        name = game.lower()
-        mentioned = name in said or any(token in said for token in name.split() if len(token) > 3)
-        if not mentioned:
-            data["game"] = ""
-    return data
-
-
 def action_model() -> str:
     """Intent and planning stay on the small model."""
     cfg = config.load()
     return str(cfg.get("llm_model") or "qwen3:4b")
-
-
-def _parse(model: str, text: str, running: str, use_gpu: bool) -> dict:
-    keep = 0  # unload after the answer so idle Game Mode keeps VRAM free
-    data = chat(
-        model,
-        [
-            {"role": "system", "content": INTENT_PROMPT.replace("{running}", running or "none")},
-            {"role": "user", "content": text},
-        ],
-        INTENT_SCHEMA,
-        use_gpu,
-        timeout=120,
-        keep_alive=keep,
-        num_ctx=4096,
-        num_predict=400,
-    )
-    return _normalize(data, text, running)
-
-
-def intent(text: str, running: str, use_gpu: bool) -> dict:
-    cfg = config.load()
-    primary = action_model()
-    stronger = str(cfg.get("llm_fallback_model") or "").strip()
-    if constrained() and stronger and stronger != primary:
-        unload(stronger)
-    data = _parse(primary, text, running, use_gpu)
-    if data["action"] == "unknown" and stronger and stronger != primary and not constrained():
-        log.info("intent unknown from %s; retrying with %s", primary, stronger)
-        try:
-            retry = _parse(stronger, text, running, use_gpu)
-        except Exception:
-            log.exception("backup intent model failed")
-            unload(stronger)
-            return data
-        unload(stronger)
-        if retry["action"] != "unknown":
-            return retry
-    return data
 
 
 PLAN_SCHEMA = {
@@ -283,10 +203,8 @@ def plan(goal: str, running: str, use_gpu: bool) -> list[str]:
         PLAN_SCHEMA,
         use_gpu,
         timeout=45,
-        keep_alive=0,
         num_ctx=2048,
         num_predict=200,
-        attempts=2,
     )
     steps = []
     for item in data.get("steps") or []:

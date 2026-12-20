@@ -130,10 +130,6 @@ def run(goal: str, game: dict | None, use_gpu: bool, cancel: threading.Event,
     empty_looks = 0
     max_steps = max(1, min(8, int(cfg.get("vision_max_steps") or 8)))
     try:
-        llm.unload(llm.action_model())
-        stronger = str(cfg.get("llm_fallback_model") or "").strip()
-        if stronger:
-            llm.unload(stronger)
         if pause_first:
             devices.key("esc")
             history.append("key esc -> opened a menu if gameplay was showing")
@@ -261,8 +257,4 @@ def run(goal: str, game: dict | None, use_gpu: bool, cancel: threading.Event,
             time.sleep(0.9 if action != "wait" else 1.5)  # let the menu animate
         return False, "Ran out of steps."
     finally:
-        llm.unload(model)
-        llm.unload(config.load().get("llm_model") or "")
-        stronger = str(config.load().get("llm_fallback_model") or "").strip()
-        if stronger:
-            llm.unload(stronger)
+        llm.unload(model)  # the vision model only; the text model stays warm

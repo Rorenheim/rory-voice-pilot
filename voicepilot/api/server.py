@@ -1,0 +1,199 @@
+"""Local JSON API on 127.0.0.1 with a per-start token (written to the runtime state file)."""
+
+import json
+import logging
+import os
+import secrets
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+from voicepilot.core import config, events
+from voicepilot.core import requests as request_log
+from voicepilot.skills import games, messengers, watch
+from voicepilot.skills.common import use_gpu
+from voicepilot.voice import tts
+
+log = logging.getLogger("voicepilot")
+_MAX_BODY = 64 * 1024
+_TOKEN = secrets.token_urlsafe(24)
+_CONFIG_KEYS = {
+    "inference", "vision_gpu_in_game", "mic", "llm_model", "vision_model", "cpu_threads_in_game",
+    "whisper_threads", "max_record_s", "vision_max_steps", "ptt", "wake_word", "sound_cues", "voiceover",
+    "end_silence_s", "debug", "whisper_model", "stt_quality", "enabled", "llm_keep_alive",
+}
+pilot = None
+
+
+def _status() -> dict:
+    cfg = config.load()
+    return {
+        **events.status(),
+        "busy": pilot.busy,
+        "ptt": cfg["ptt"],
+        "inference": cfg["inference"],
+        "vision_gpu_in_game": cfg["vision_gpu_in_game"],
+        "enabled": bool(cfg.get("enabled", True)),
+        "wake_word": pilot.wake.enabled,
+        "wake_error": pilot.wake.error,
+        "sound_cues": cfg["sound_cues"],
+        "voiceover": cfg["voiceover"],
+        "debug": cfg["debug"],
+        "stt_quality": cfg["stt_quality"],
+        "listening": pilot.capture.active,
+        "explaining": bool(pilot._explain and pilot.capture.active),
+        "running": games.running(),
+        "gpu_now": use_gpu(),
+        "watch": watch.status(),
+    }
+
+
+def _watch_explain(params: dict) -> dict:
+    text = str(params.get("text") or "").strip()
+    if text:
+        if not watch.pending():
+            raise ValueError("Record a demonstration first with Start command and End command.")
+        return watch.save_command(text)
+    if pilot._explain and pilot.capture.active:
+        pilot.capture.stop("stopped")
+        return {"listening": False, "stopped": True}
+    if not watch.pending():
+        raise ValueError("Record a demonstration first with Start command and End command.")
+    if pilot.capture.active:
+        raise ValueError("Rory is listening already.")
+    pilot._explain = True
+    pilot._listen(via_wake=False, hold=True)
+    return {"listening": True}
+
+
+def _api(method: str, params: dict) -> dict:
+    if method == "status":
+        return _status()
+    if method == "events":
+        events.mark_reader()
+        return {"events": events.since(int(params.get("since") or 0), float(params.get("timeout") or 20))}
+    if method == "requests":
+        return request_log.recent(int(params.get("limit") or 50), int(params.get("offset") or 0))
+    if method == "request":
+        found = request_log.get(str(params.get("id") or ""))
+        if found is None:
+            raise ValueError("No request with that id.")
+        return found
+    if method == "config_get":
+        return config.load()
+    if method == "config_set":
+        changes = {k: v for k, v in (params or {}).items() if k in _CONFIG_KEYS}
+        if "stt_quality" in changes and changes["stt_quality"] not in ("accurate", "fast"):
+            raise ValueError("stt_quality must be accurate or fast")
+        if "inference" in changes and changes["inference"] not in ("auto", "gpu", "cpu"):
+            raise ValueError("inference must be auto, gpu or cpu")
+        result = config.update(changes)
+        pilot.apply_config()
+        return result
+    if method == "learn_ptt":
+        result = pilot.listener.learn(float(params.get("timeout") or 10))
+        if result is None:
+            return {"learned": None}
+        config.update({"ptt": {"device": result["device"], "codes": result["codes"]}})
+        events.emit("info", f"Push-to-talk set to {' + '.join(result['names'])} on {result['device']}.")
+        return {"learned": result}
+    if method == "say":
+        text = str(params.get("text") or "").strip()
+        if not text:
+            raise ValueError("text is empty")
+        task = pilot.say(text)
+        return {"started": True, "task": task.id}
+    if method == "listen":  # same as one button press (panel button)
+        if not pilot.enabled():
+            raise ValueError("Rory is off.")
+        pilot.on_press()
+        return {"listening": pilot.capture.active}
+    if method == "cancel":
+        cancelled = pilot.tasks.cancel("stopped")
+        tts.stop()
+        messengers.clear()
+        return {"cancelled": cancelled}
+    if method == "watch_start":
+        if not pilot.enabled():
+            raise ValueError("Rory is off.")
+        if watch.status()["state"] == "recording":
+            raise ValueError("Already recording.")
+        return watch.start()
+    if method == "watch_end":
+        return watch.stop()
+    if method == "watch_explain":
+        return _watch_explain(params)
+    if method == "watch_status":
+        return watch.status()
+    if method == "watch_clear":
+        return watch.clear()
+    if method == "devices":
+        return {"devices": pilot.listener.device_names()}
+    if method == "games":
+        return {"installed": games.installed(), "running": games.running()}
+    raise KeyError(method)
+
+
+class _Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, fmt: str, *args) -> None:
+        log.debug(fmt, *args)
+
+    def do_POST(self) -> None:
+        if not self.path.startswith("/api/"):
+            return self._send(404, {"ok": False, "error": "Not found."})
+        if not secrets.compare_digest(self.headers.get("X-VP-Token", ""), _TOKEN):
+            return self._send(403, {"ok": False, "error": "Bad token."})
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+            if length > _MAX_BODY:
+                return self._send(413, {"ok": False, "error": "Too large."})
+            params = json.loads(self.rfile.read(length) or b"{}")
+            if not isinstance(params, dict):
+                params = {}
+        except (ValueError, json.JSONDecodeError):
+            return self._send(400, {"ok": False, "error": "Bad JSON."})
+        method = self.path[len("/api/"):].split("?", 1)[0]
+        try:
+            self._send(200, {"ok": True, "error": None, "data": _api(method, params)})
+        except KeyError:
+            self._send(404, {"ok": False, "error": "Unknown request."})
+        except ValueError as exc:
+            self._send(400, {"ok": False, "error": str(exc)})
+        except Exception:
+            log.exception("api %s failed", method)
+            self._send(500, {"ok": False, "error": "That request failed. Rory is still running."})
+
+    def _send(self, code: int, body: dict) -> None:
+        payload = json.dumps(body).encode("utf-8")
+        try:
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+        except (BrokenPipeError, ConnectionResetError):
+            pass  # the panel gave up on a long-poll (e.g. Decky reloaded); nothing to do
+
+
+def _write_state() -> None:
+    tmp = config.STATE_FILE + ".tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as handle:
+        json.dump({"port": config.PORT, "token": _TOKEN, "pid": os.getpid()}, handle)
+    os.replace(tmp, config.STATE_FILE)
+
+
+def remove_state() -> None:
+    try:
+        os.remove(config.STATE_FILE)
+    except OSError:
+        pass
+
+
+def serve(the_pilot) -> ThreadingHTTPServer:
+    global pilot
+    pilot = the_pilot
+    server = ThreadingHTTPServer((config.HOST, config.PORT), _Handler)
+    server.daemon_threads = True
+    _write_state()
+    return server

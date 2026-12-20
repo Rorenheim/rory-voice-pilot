@@ -57,11 +57,20 @@ def transcribe(wav: str, use_gpu: bool) -> str:
         "--prompt", vocabulary(),
     ]
     log.info("stt: model=%s threads=%s", os.path.basename(model), threads)
-    proc = subprocess.run(argv, capture_output=True, text=True, timeout=60)
+    from voicepilot.core.tasks import current_token
+
+    token = current_token()
+    proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    remove = token.on_cancel(proc.kill)
+    try:
+        out, err = proc.communicate(timeout=60)
+    finally:
+        remove()
+    token.check()
     if proc.returncode != 0:
-        log.warning("whisper failed: %s", proc.stderr[-500:])
+        log.warning("whisper failed: %s", err[-500:])
         raise RuntimeError("speech recognition failed")
-    lines = [line.strip() for line in proc.stdout.splitlines() if line.strip()]
+    lines = [line.strip() for line in out.splitlines() if line.strip()]
     lines = [line for line in lines if not _NOISE.match(line)]
     return dedupe(" ".join(lines).strip())
 
@@ -79,3 +88,15 @@ def dedupe(text: str) -> str:
         seen.add(key)
         out.append(sentence)
     return " ".join(out).strip()
+
+
+def model_name() -> str:
+    return os.path.basename(model_path(config.load()))
+
+
+def warm() -> None:
+    """Keep the speech model ready (resident server). whisper-cli needs nothing."""
+
+
+def release() -> None:
+    """Free the speech model."""

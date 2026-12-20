@@ -31,7 +31,6 @@ _SHOT_EVERY_S = 1.2
 _MAX_SHOTS = 40
 _MAX_EVENTS = 4000
 _MATCH = 0.74
-_MAYBE = 0.48
 
 _lock = threading.Lock()
 _recorder: "Recorder | None" = None
@@ -523,37 +522,13 @@ def _score(said: str, phrase: str) -> float:
 
 
 def match(text: str, use_gpu: bool = False) -> dict | None:
+    """Learned command for these words, by fuzzy match only: never a model call, so it can
+    run before every command without adding latency."""
     commands = load_commands()
     if not commands:
         return None
-    ranked = sorted(((_score(text, c.get("command") or ""), c) for c in commands), key=lambda p: p[0], reverse=True)
-    best_score, best = ranked[0]
-    if best_score >= _MATCH:
-        return best
-    if best_score < _MAYBE:
-        return None
-    listing = "\n".join(f"{i}: {c.get('command')}" for i, c in enumerate(commands))
-    try:
-        data = llm.chat(
-            llm.action_model(),
-            [
-                {"role": "system", "content":
-                 "The user spoke a command. Pick the learned command that means the same thing. "
-                 "Answer with JSON {\"index\": N} or {\"index\": -1} if none match."},
-                {"role": "user", "content": f"Spoken: {text}\n\n{listing}"},
-            ],
-            {"type": "object", "properties": {"index": {"type": "integer"}}, "required": ["index"]},
-            use_gpu,
-            timeout=60,
-            num_predict=40,
-        )
-        index = int(data.get("index", -1))
-    except Exception:
-        log.exception("learned-command match failed")
-        return None
-    if 0 <= index < len(commands):
-        return commands[index]
-    return None
+    best_score, best = max(((_score(text, c.get("command") or ""), c) for c in commands), key=lambda p: p[0])
+    return best if best_score >= _MATCH else None
 
 
 def follow(demo: dict, text: str, cancel: threading.Event, use_gpu: bool) -> tuple[bool, str]:

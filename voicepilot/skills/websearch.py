@@ -11,6 +11,8 @@ import urllib.parse
 import urllib.request
 from html.parser import HTMLParser
 
+from voicepilot.core.tasks import abandonable
+
 log = logging.getLogger("voicepilot")
 
 UA = ("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
@@ -23,6 +25,10 @@ _CAPTCHA = (
 
 
 def _get(url: str, timeout: float = 12.0) -> str:
+    return abandonable(_fetch, url, timeout)
+
+
+def _fetch(url: str, timeout: float) -> str:
     request = urllib.request.Request(url, headers={
         "User-Agent": UA,
         "Accept": "text/html,application/xhtml+xml",

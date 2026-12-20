@@ -23,8 +23,9 @@ DEFAULTS = {
     # The vision agent runs while the game sits in a menu, so it may use the GPU in-game.
     "vision_gpu_in_game": True,
     "llm_model": "qwen3:4b",
-    # Stronger action model on the desktop. The smaller llm_model is used while a game runs.
-    "llm_fallback_model": "qwen3.8:27b",
+    # How long the text model stays loaded after the last command (Ollama keep_alive).
+    # Follow-up commands within this window skip the 2-4 s model load.
+    "llm_keep_alive": "3m",
     "vision_model": "qwen3-vl:8b",
     "ollama_url": "http://127.0.0.1:11434",
     # Store installs put a static whisper-cli in ROOT/bin; source checkouts build it in vendor/.
