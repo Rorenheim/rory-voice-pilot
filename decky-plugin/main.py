@@ -159,6 +159,21 @@ class Plugin:
     async def say(self, text: str = ""):
         return await _relay("say", {"text": str(text or "")})
 
+    async def requests(self, limit: int = 30, offset: int = 0):
+        return await _relay("requests", {"limit": int(limit or 30), "offset": int(offset or 0)})
+
+    async def request(self, id: str = ""):  # noqa: A002 - matches the API field
+        return await _relay("request", {"id": str(id or "")})
+
+    async def learned(self):
+        return await _relay("learned")
+
+    async def learned_delete(self, id: str = ""):  # noqa: A002
+        return await _relay("learned_delete", {"id": str(id or "")})
+
+    async def learned_run(self, id: str = ""):  # noqa: A002
+        return await _relay("learned_run", {"id": str(id or "")})
+
     async def watch_start(self):
         return await _relay("watch_start", timeout=8)
 

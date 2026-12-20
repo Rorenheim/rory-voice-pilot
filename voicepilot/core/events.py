@@ -66,6 +66,8 @@ def task(state: dict) -> None:
             _status["last_text"] = state["title"]
         _status["updated"] = event["time"]
         _cond.notify_all()
+    from voicepilot.hud import client as _hud
+    _hud.update(state)
     if state.get("finished") and _desktop_notify_wanted("done"):
         _notify(f"{state.get('title') or 'Done'} — {state.get('detail') or ''}".strip(" —"),
                 "done" if state.get("stage") == "done" else "error")
@@ -73,8 +75,16 @@ def task(state: dict) -> None:
 
 def set_state(state: str) -> None:
     with _cond:
+        previous = _status.get("state")
         _status["state"] = state
         _cond.notify_all()
+    from voicepilot.hud import client as _hud
+    if state == "listening":
+        _hud.listening()
+    elif state == "idle" and previous == "listening":
+        _hud.hide()  # listening ended without a command
+    elif state == "off":
+        _hud.stop()
 
 
 def status() -> dict:

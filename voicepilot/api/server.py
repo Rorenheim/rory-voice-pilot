@@ -6,6 +6,7 @@ import os
 import secrets
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+from voicepilot.hud import client as hud_client
 from voicepilot.core import config, events
 from voicepilot.core import requests as request_log
 from voicepilot.skills import games, messengers, watch
@@ -18,7 +19,7 @@ _TOKEN = secrets.token_urlsafe(24)
 _CONFIG_KEYS = {
     "inference", "vision_gpu_in_game", "mic", "llm_model", "vision_model", "cpu_threads_in_game",
     "whisper_threads", "max_record_s", "vision_max_steps", "ptt", "wake_word", "sound_cues", "voiceover",
-    "end_silence_s", "debug", "whisper_model", "stt_quality", "enabled", "llm_keep_alive",
+    "end_silence_s", "debug", "whisper_model", "stt_quality", "enabled", "llm_keep_alive", "hud",
 }
 pilot = None
 
@@ -43,7 +44,24 @@ def _status() -> dict:
         "running": games.running(),
         "gpu_now": use_gpu(),
         "watch": watch.status(),
+        "hud": bool(cfg.get("hud", True)),
+        "hud_visible": hud_client.visible(),
+        "llm_keep_alive": cfg.get("llm_keep_alive", "3m"),
     }
+
+
+def _learned() -> list[dict]:
+    return [{"id": c.get("id"), "command": c.get("command", ""), "time": c.get("time"),
+             "screens": len(c.get("screens") or [])} for c in watch.load_commands()]
+
+
+def _learned_delete(command_id: str) -> dict:
+    commands = watch.load_commands()
+    kept = [c for c in commands if str(c.get("id")) != command_id]
+    if len(kept) == len(commands):
+        raise ValueError("No learned command with that id.")
+    watch._save_commands(kept)
+    return {"learned": _learned()}
 
 
 def _watch_explain(params: dict) -> dict:
@@ -77,6 +95,16 @@ def _api(method: str, params: dict) -> dict:
         if found is None:
             raise ValueError("No request with that id.")
         return found
+    if method == "learned":
+        return {"learned": _learned()}
+    if method == "learned_delete":
+        return _learned_delete(str(params.get("id") or ""))
+    if method == "learned_run":
+        found = next((c for c in watch.load_commands() if str(c.get("id")) == str(params.get("id"))), None)
+        if found is None:
+            raise ValueError("No learned command with that id.")
+        task = pilot.say(found["command"])
+        return {"task": task.id if task else None}
     if method == "config_get":
         return config.load()
     if method == "config_set":

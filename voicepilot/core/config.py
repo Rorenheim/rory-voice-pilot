@@ -55,6 +55,8 @@ DEFAULTS = {
     "sound_cues": True,
     # Speak Answer me and game-info replies with the local English Piper voice.
     "voiceover": True,
+    # Progress pill over games and the desktop (hud/hud.py). Off: toasts and notifications.
+    "hud": True,
     # Keep audio + transcript + intent of every request in ~/.local/share/voice-pilot/debug.
     "debug": False,
     "vision_max_steps": 8,
