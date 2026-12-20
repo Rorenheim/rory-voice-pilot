@@ -264,10 +264,9 @@ def answer_me(ctx: Context):
 # ---- learned macros and the fallback -------------------------------------------------------
 @skill("learned", "replay a command the user demonstrated.", in_prompt=False, stage="acting")
 def learned(ctx: Context):
-    from voicepilot.skills import watch
+    from voicepilot.skills import macros
 
-    demo = ctx.trace.get("_macro")
-    return watch.follow(demo, ctx.text, ctx.token, use_gpu(for_vision=True))
+    return macros.replay(ctx.trace.get("_macro") or {}, use_gpu())
 
 
 @skill("research", "nothing else fits: find out how, then do it.", in_prompt=False, stage="thinking")

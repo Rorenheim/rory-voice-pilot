@@ -70,6 +70,8 @@ class Pilot:
         devices.close()
         stt.release()
         llm.release_all()
+        from voicepilot.perceive import ocr
+        ocr.release()
         events.set_state("off")
         events.emit("info", "Rory is off. Models and the microphone are released.")
 

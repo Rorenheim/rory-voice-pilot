@@ -182,6 +182,28 @@ def evaluate(expression: str, timeout: float = 4.0) -> list:
             loop.close()
 
 
+_ROUTE_JS = """(() => { try {
+  const w = SteamUIStore.WindowStore.GamepadUIMainWindowInstance;
+  return (w && w.m_history && w.m_history.location.pathname) || null;
+} catch (e) { return null; } })()"""
+
+
+def current_route(timeout: float = 1.5) -> str | None:
+    """Big Picture / Game Mode route, e.g. /library/home or /settings/controller (one page only)."""
+    page = next((p for p in _pages() if p.get("title") == "SharedJSContext"), None)
+    if page is None:
+        return None
+
+    async def run():
+        return await _eval(page["webSocketDebuggerUrl"], _ROUTE_JS, timeout=timeout)
+
+    try:
+        value = asyncio.run(run())
+    except Exception:  # noqa: BLE001 - Steam not up, or the debugger busy
+        return None
+    return value if isinstance(value, str) and value.startswith("/") else None
+
+
 def available() -> bool:
     return bool(_pages())
 

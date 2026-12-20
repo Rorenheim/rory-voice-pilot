@@ -188,6 +188,7 @@ class Recorder:
         self._last_rel = 0.0
         self._rel = [0, 0, 0]
         self._abs_last: dict[tuple[str, int], int] = {}
+        self._routes: list[dict] = []
 
     def start(self) -> dict:
         os.makedirs(self.dir, exist_ok=True)
@@ -199,6 +200,7 @@ class Recorder:
         self._threads = [
             threading.Thread(target=self._shot_loop, name="watch-shots", daemon=True),
             threading.Thread(target=self._input_loop, name="watch-input", daemon=True),
+            threading.Thread(target=self._route_loop, name="watch-routes", daemon=True),
         ]
         for thread in self._threads:
             thread.start()
@@ -209,7 +211,7 @@ class Recorder:
         self._stop.set()
         self.active = False
         for thread in self._threads:
-            thread.join(timeout=12)
+            thread.join(timeout=1.0)  # loops wait on _stop; a screenshot in flight is left to finish
         ended = time.time()
         end = _system_snapshot()
         logs = _journal(self.started, ended)
@@ -223,6 +225,7 @@ class Recorder:
             "start": self._read_json("start.json"),
             "end": end,
             "inputs": self._events,
+            "routes": self._routes,
             "screens": self._shot_meta,
             "logs": logs,
             "how": how,
@@ -276,6 +279,18 @@ class Recorder:
         if time.time() - self.started >= _MAX_RECORD_S:
             events.emit("info", "Watch recording reached two minutes and will stop.")
             self._stop.set()
+
+    def _route_loop(self) -> None:
+        """Steam UI pages visited (Game Mode navigation is invisible to evdev)."""
+        from voicepilot.skills import steamui
+
+        last = None
+        while not self._stop.is_set():
+            route = steamui.current_route()
+            if route and route != last:
+                self._routes.append({"route": route, "t": round(time.time() - self.started, 3)})
+                last = route
+            self._stop.wait(0.3)
 
     def _input_loop(self) -> None:
         sel = selectors.DefaultSelector()
@@ -501,6 +516,13 @@ def save_command(text: str) -> dict:
         "screens": demo.get("screens") or [],
         "time": int(time.time()),
     }
+    try:
+        from voicepilot.skills import macros
+
+        with open(os.path.join(demo["dir"], "session.json"), "r", encoding="utf-8") as handle:
+            entry["macro"] = macros.compile_session(demo["dir"], json.load(handle))
+    except Exception:  # noqa: BLE001 - compiled on first use instead
+        log.exception("macro compile failed")
     commands.append(entry)
     _save_commands(commands)
     with _lock:
