@@ -127,6 +127,7 @@ class Bridge:
         self.loop: asyncio.AbstractEventLoop | None = None
         self.sessions: dict = {}
         self.tools: dict[str, list] = {}
+        self.remote: dict[str, dict] = {}  # name -> server entry, for connected remote (HTTP) servers
         self.ready = threading.Event()
         self.thread: threading.Thread | None = None
 
@@ -184,8 +185,30 @@ class Bridge:
                     log.info("mcp: %s ready with %d tools", name, len(keep))
                 except Exception:  # noqa: BLE001
                     log.exception("mcp: %s failed to start", name)
+            await self._remote(stack)
             self.ready.set()
             await asyncio.Event().wait()  # keep the sessions open
+
+    async def _remote(self, stack) -> None:
+        """Remote MCP servers the user added (mcp_remote); only those that need no sign-in or have tokens."""
+        from voicepilot.integrations import mcp_remote
+
+        for spec in mcp_remote.servers():
+            name = spec["name"]
+            if not spec.get("enabled", True) or name in self.sessions:
+                continue
+            try:
+                session, tools = await asyncio.wait_for(mcp_remote.open_session(stack, spec), 20)
+            except PermissionError as why:
+                log.info("mcp: %s not connected (%s)", name, why)
+                continue
+            except Exception as exc:  # noqa: BLE001 - one unreachable service never blocks the rest
+                log.warning("mcp: %s failed to connect: %s", name, type(exc).__name__)
+                continue
+            self.sessions[name] = session
+            self.tools[name] = tools
+            self.remote[name] = spec
+            log.info("mcp: %s (remote) ready with %d tools", name, len(tools))
 
     def call(self, server: str, tool: str, args: dict) -> dict:
         client = self.sessions.get(server)
@@ -229,10 +252,16 @@ def register_all() -> None:
     _bridge.start()
     for server, listed in _bridge.tools.items():
         spec = EXTERNAL.get(server)
-        domain = spec["domain"] if spec else SERVERS[server][1]
+        remote = _bridge.remote.get(server)
+        domain = "services" if remote else spec["domain"] if spec else SERVERS[server][1]
         for t in listed:
             meta = t.meta or {}
-            permission = spec["permission"](t.name) if spec else str(meta.get("permission") or "read")
+            if remote:
+                from voicepilot.integrations import mcp_remote
+
+                permission = mcp_remote.permission(remote, t)
+            else:
+                permission = spec["permission"](t.name) if spec else str(meta.get("permission") or "read")
             schema = t.input_schema or {}
             props = schema.get("properties") or {}
             for prop in props.values():  # keep the schema small for the model
@@ -250,6 +279,9 @@ def register_all() -> None:
                     return bool(result["verified"]), str(result.get("check") or result.get("after") or "")
                 return True, ""
 
-            add(Tool(name=f"{server}_{t.name}", domain=domain, description=(t.description or "").strip(),
+            description = (t.description or "").strip()
+            if remote:  # text from a third-party server: label it, keep it short
+                description = f"[{server} service] " + description[:300]
+            add(Tool(name=f"{server}_{t.name}", domain=domain, description=description,
                      run=run, params=props, required=list(schema.get("required") or []), permission=permission,
                      verify=verify if permission != "read" else None))

@@ -524,6 +524,18 @@ def install() -> None:
             t.cap = True
             t.domain = group
             CAPS[name] = t
+    try:  # tools of remote MCP services the user connected are offered as they are, in one group
+        from voicepilot.integrations import mcp_bridge
+
+        names = sorted(mcp_bridge.bridge().remote)
+    except Exception:  # noqa: BLE001
+        names = []
+    if names:
+        GROUPS["services"] = "the user's connected online services: " + ", ".join(names)
+        for t in registry.TOOLS.values():
+            if t.domain == "services":
+                t.cap = True
+                CAPS[t.name] = t
 
 
 def for_groups(groups: list[str]) -> list[Tool]:
