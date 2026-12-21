@@ -527,7 +527,13 @@ async def _downloads() -> dict:
 @guarded
 async def get_downloads() -> dict:
     """The download queue: what's downloading, paused, queued or done, with percent and time left."""
-    return {"ok": True, **await _downloads()}
+    from voicepilot.skills import games
+
+    found = await _downloads()
+    names = {str(g["appid"]): g["name"] for g in games.installed()}
+    for item in found["items"]:
+        item["game"] = names.get(str(item["appid"]), f"app {item['appid']}")
+    return {"ok": True, **found}
 
 
 @server.tool(meta=REV)

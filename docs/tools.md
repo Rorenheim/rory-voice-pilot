@@ -2,7 +2,7 @@
 
 Written from the code by `rory tools > docs/tools.md`. Don't edit it by hand.
 
-These are the 78 tools the model is offered, in 12 groups. For each request, code narrows them to the ones that can matter and
+These are the 79 tools the model is offered, in 12 groups. For each request, code narrows them to the ones that can matter and
 that work in the current session, and the model plans with those.
 
 - **looks**: changes nothing.
@@ -35,6 +35,7 @@ Your own tools appear under "plugins" on your PC ([write-a-tool.md](write-a-tool
 | `game_info` | looks | Facts about a game: will it run (ProtonDB), how long to beat, patch notes, status. |
 | `game_launch` | changes | Start an installed game. |
 | `game_menu` | changes | Open or leave the running game's own menu with the keys its controller layout uses (not Steam's). action = open (the pause/main menu), back (one level up) or close. Looks at the screen afterwards and reports whether it changed. Menus only: it never presses gameplay buttons. |
+| `game_profile` | changes; only looks for: list | Settings one game always gets while it runs: fps_limit (Game Mode), hdr, output (sound device). Set when it starts, put back when it ends. No game = the running one. |
 | `game_progress` | looks | The user's own progress in a game: hours played, last played, achievements. |
 | `game_rebind` | changes | Change a key or button binding in a game. goal = e.g. 'bind jump to B'. |
 | `game_setting` | changes | Change a setting inside a game (graphics, resolution, in-game audio, fps...). |
@@ -137,7 +138,7 @@ Your own tools appear under "plugins" on your PC ([write-a-tool.md](write-a-tool
 |---|---|---|
 | `network` | changes; only looks for: status; asks for: connect, wifi_on, wifi_off | Internet and Wi-Fi: status (online? which network?), connect to a known network, wifi_on, wifi_off. |
 | `performance` | looks | Why the PC or a game is slow, stutters or is hot: checks load, temperatures, memory and busy programs and names the likely cause. |
-| `power` | asks | Put the PC to sleep, restart it or shut it down. |
+| `power` | changes; only looks for: status; asks for: sleep, restart, shutdown | Put the PC to sleep, restart it or shut it down. when = later, as said ('in 30 minutes', 'at 11 pm', 'downloads finished'); empty = now. status = is a sleep timer set, cancel_timer = call it off. |
 | `session_mode` | asks | Switch the PC to Game Mode or to the desktop (closes all apps). |
 | `system_info` | looks | Facts about this PC: free disk space, memory, uptime, hardware, OS, drivers. |
 

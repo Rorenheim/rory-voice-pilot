@@ -45,7 +45,7 @@ TRY = {
     "web_open": "open {site}", "search_web": "search for {query}", "ui_click": "click {target}",
     "web_click": "click {target}", "type_text": "type that", "note": "{action} the note",
     "reminder": "{action} the reminder", "calendar_create": "add {title}", "mail_send": "send the email",
-    "mail_draft": "write the email", "power": "{action} the PC", "media": "{action} the music", "undo": "undo that", "performance": "check the performance", "screen_task": "{goal}",
+    "mail_draft": "write the email", "power": "{action} the PC", "media": "{action} the music", "undo": "undo that", "game_profile": "change {game}'s settings", "performance": "check the performance", "screen_task": "{goal}",
 }
 
 
@@ -146,6 +146,10 @@ def _special(name: str, a: dict, result: dict) -> str:
     if name == "game_setting":
         value = str(a.get("value") or "").strip()
         return f"{str(a.get('setting') or 'The setting').capitalize()} is " + (f"set to {value}." if value else "changed.")
+    if name == "power" and result.get("message"):
+        return result["message"]
+    if name == "game_profile" and a.get("action") != "list":
+        return result.get("message") or ""
     if name == "power":
         return {"restart": "The PC is restarting.", "sleep": "Good night."}.get(str(a.get("action")), "The PC is shutting down.")
     if name == "steam_client":

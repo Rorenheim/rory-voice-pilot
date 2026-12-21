@@ -52,6 +52,9 @@ def warm_in_background(pilot=None) -> None:
             from voicepilot import reminders
 
             reminders.start()
+            from voicepilot.core import watchers
+
+            watchers.start()
         except Exception:  # noqa: BLE001
             log.exception("reminders failed to start")
         from voicepilot.agent import engine
@@ -115,7 +118,7 @@ def use_engine(text: str) -> bool:
     from voicepilot.skills import htpc, messengers
 
     text = planner.strip_crumbs(text)
-    if htpc.blocked(text) or messengers.pending():
+    if htpc.blocked(text, engine=True) or messengers.pending():
         return False
     return True  # one path: the guards above, then the planner decides everything else
 

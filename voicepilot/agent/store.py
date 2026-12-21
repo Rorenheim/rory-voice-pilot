@@ -53,6 +53,12 @@ CREATE TABLE IF NOT EXISTS reminders (
   id INTEGER PRIMARY KEY, text TEXT NOT NULL, due REAL NOT NULL, created REAL, fired REAL, dismissed REAL);
 CREATE TABLE IF NOT EXISTS undo_log (
   id INTEGER PRIMARY KEY, task_id INTEGER NOT NULL, tool TEXT NOT NULL, args TEXT, back TEXT, t REAL, undone REAL);
+CREATE TABLE IF NOT EXISTS power_timers (
+  id INTEGER PRIMARY KEY, action TEXT NOT NULL, due REAL, created REAL, done REAL, note TEXT);
+CREATE TABLE IF NOT EXISTS game_profiles (
+  appid TEXT PRIMARY KEY, game TEXT NOT NULL, settings TEXT, updated REAL);
+CREATE TABLE IF NOT EXISTS profile_active (
+  id INTEGER PRIMARY KEY, appid TEXT NOT NULL, old TEXT, applied TEXT);
 CREATE INDEX IF NOT EXISTS steps_task ON steps(task_id, idx);
 CREATE INDEX IF NOT EXISTS events_task ON events(task_id);
 """

@@ -289,6 +289,10 @@ _APPROVALS = {
 
 def _approval_text(t, args: dict) -> str:
     """The question for a sensitive action, saying exactly what will happen."""
+    if t.name == "power":
+        from voicepilot.core import watchers
+
+        return watchers.question(str(args.get("action") or ""), str(args.get("when") or ""))
     template = _APPROVALS.get(t.name)
     if template:
         def fill(match):

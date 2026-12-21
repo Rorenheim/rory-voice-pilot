@@ -203,7 +203,9 @@ class SimWorld:
         return self._ok("off", request, message=f"Changed: {request}.")
 
     def steam_get_downloads(self):
-        return {"ok": True, "downloads": [{"game": g, "state": s} for g, s in self.downloads.items()]}
+        return {"ok": True, "active": "downloading" in self.downloads.values(),
+                "items": [{"game": g, "active": s == "downloading", "paused": s == "paused", "completed": s == "done",
+                           "percent": 100 if s == "done" else 40} for g, s in self.downloads.items()]}
 
     def _download(self, game, state):
         name = self._game(game)

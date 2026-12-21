@@ -91,7 +91,12 @@ class Pilot:
             self.capture.stop("stopped")
             return
         from voicepilot import notes
+        from voicepilot.core import watchers
 
+        if watchers.warning():
+            watchers.cancel_timer()
+            events.emit("info", "Sleep timer cancelled.")
+            return
         if not self.busy and notes.shown() is not None:
             notes.hide()  # the first press only takes the note card off the screen
             return
@@ -377,6 +382,12 @@ class Pilot:
             return True, "Okay, starting fresh."
         from voicepilot.voice import recovery
 
+        from voicepilot.core import watchers
+
+        if watchers.warning() and (recovery.is_stop(text) or entry.answer_for(text) is False):
+            watchers.cancel_timer()
+            trace.update(route="stop", skill="stop")
+            return True, "Okay, the PC stays on."
         if recovery.is_stop(text):
             trace.update(route="stop", skill="stop")  # the running task was already replaced (cancelled)
             from voicepilot.agent import engine

@@ -19,7 +19,7 @@ log = logging.getLogger("voicepilot.capabilities")
 
 GROUPS = {
     "apps": "open, close, focus or minimize desktop apps and windows (browsers, Discord, file manager...)",
-    "games": "launch or close a game, its in-game settings, controls, pause menu, game info",
+    "games": "launch or close a game, its in-game settings, controls, pause menu, game info, settings kept per game",
     "steam": "Steam client: library, store, downloads, friends list, chat messages, Steam settings, installs",
     "screen": "look at the screen and click, type, scroll or press keys on what is visible (buttons, popups, "
               "banners, menus, web pages), or work out a task on screen step by step",
@@ -30,7 +30,7 @@ GROUPS = {
     "notes": "notes shown on screen, reminders and timers",
     "audio": "volume, mute, sound output device, Bluetooth headphones and devices, their battery, pairing",
     "display": "resolution, refresh rate, HDR, scaling, fps limit, VRR, night mode, performance overlay",
-    "system": "PC facts (hardware, OS), why it is slow or hot, restart or shut down the PC",
+    "system": "PC facts (hardware, OS), why it is slow or hot, restart or shut down the PC, sleep timer",
     "assistant": "what Rory can do, what it just did, what it remembers, remember a preference",
 }
 CORE = ["ui_look", "ui_click", "assistant_what_happened", "memory_search"]
@@ -781,10 +781,55 @@ def _performance():
     return call("performance_check")
 
 
-@cap("power", "system", "Put the PC to sleep, restart it or shut it down.", {"action": enum("sleep", "restart", "shutdown")},
-     ["action"], "sensitive")
-def _power(action):
-    return call({"sleep": "steam_suspend", "restart": "steam_restart_pc"}.get(action, "steam_shutdown_pc"))
+@cap("power", "system", "Put the PC to sleep, restart it or shut it down. when = later, as said ('in 30 minutes', 'at 11 pm', "
+     "'downloads finished'); empty = now. status = is a sleep timer set, cancel_timer = call it off.",
+     {"action": enum("sleep", "restart", "shutdown", "status", "cancel_timer"), "when": S}, ["action"], "reversible",
+     reads=("status",), asks=("sleep", "restart", "shutdown"))
+def _power(action, when=""):
+    from voicepilot.core import watchers
+
+    if action == "status":
+        return watchers.status()
+    if action == "cancel_timer":
+        had = watchers.cancel_timer()
+        return {"ok": True, "message": "The sleep timer is off." if had else "No sleep timer was set."}
+    if when and str(when).strip().lower() not in ("now", "right now", "immediately"):
+        return watchers.set_timer(action, str(when))
+    return call(watchers.TOOL[action])
+
+
+@cap("game_profile", "games", "Settings one game always gets while it runs: fps_limit (Game Mode), hdr, output (sound device). "
+     "Set when it starts, put back when it ends. No game = the running one.",
+     {"action": enum("set", "list", "delete"), "game": S, "fps_limit": I, "hdr": B, "output": S}, ["action"], "reversible",
+     reads=("list",))
+def _game_profile(action, game="", fps_limit=None, hdr=None, output=""):
+    from voicepilot.core import watchers
+    from voicepilot.skills import games
+
+    if action == "list":
+        return {"ok": True, "profiles": [{k: v for k, v in p.items() if k != "appid"} for p in watchers.profiles()]}
+    if game:
+        found = games.resolve(game).get("game")
+    else:
+        found = next(iter(games.running()), None)
+    if not found:
+        return {"ok": False, "error": "which game? none is running"}
+    appid, name = str(found["appid"]), found["name"]
+    if action == "delete":
+        had = watchers.delete_profile(appid)
+        return {"ok": had, **({"message": f"{name} has no settings of its own any more."} if had else
+                              {"error": f"{name} has no settings of its own"})}
+    want = {k: v for k, v in (("fps_limit", fps_limit), ("hdr", hdr), ("output", output)) if v not in (None, "")}
+    if not want:
+        return {"ok": False, "error": "say an FPS limit, HDR on or off, or a sound output"}
+    if want.get("fps_limit", 0) < 0:
+        return {"ok": False, "error": "the FPS limit can't be negative"}
+    now = watchers.set_profile(appid, name, want)
+    parts = [f"an FPS limit of {now['fps_limit']}" if now.get("fps_limit") else "no FPS limit"] if "fps_limit" in now else []
+    parts += [f"HDR {'on' if now['hdr'] else 'off'}"] if "hdr" in now else []
+    parts += [f"sound on {now['output']}"] if now.get("output") else []
+    note = " The FPS limit works in Game Mode only." if "fps_limit" in want and _session() != "gamescope" else ""
+    return {"ok": True, "message": f"From now on {name} runs with {', '.join(parts)}.{note}"}
 
 
 # ---- registry hooks

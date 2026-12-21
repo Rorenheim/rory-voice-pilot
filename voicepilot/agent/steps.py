@@ -186,7 +186,7 @@ def _narrow_services(request: str, tools: list) -> list:
 
 
 _ONLY_IF_ASKED = {
-    "power": re.compile(r"\b(restart|reboot|shut|power|turn (it |everything |the (pc|computer|machine) )?off|sleep|suspend|"
+    "power": re.compile(r"\b(restart|reboot|shut|shut ?down|power|turn (it |everything |the (pc|computer|machine) )?off|sleep|suspend|"
                         r"good ?night|switch off)\b", re.I),
     "steam_install": re.compile(r"\b(install|download|reinstall|get)\b", re.I),
     "steam_launch_options": re.compile(r"\b(options?|arguments?|args|parameters?|flags?|command)\b|(^|\s)-\w|%command%", re.I),
@@ -339,6 +339,11 @@ def _as_said(name: str, args: dict, request: str) -> dict:
         said, planned = re.findall(r"\d+", request), re.findall(r"\d+", str(args.get("value") or ""))
         if len(said) == 1 and planned and planned != said:
             return {**args, "value": said[0]}
+    if name == "power" and args.get("action") in ("sleep", "restart", "shutdown") and not args.get("when"):
+        from voicepilot.core import watchers
+
+        later = watchers.said_when(request)
+        return {**args, "when": later} if later else args
     if name == "bluetooth" and args.get("action") == "pair" and not args.get("device"):
         return {**args, "action": "scan"}  # nothing to ask a yes for yet
     if name == "app_open" and re.search(r"\b(the|my|a) (web )?browser\b", request, re.I) \

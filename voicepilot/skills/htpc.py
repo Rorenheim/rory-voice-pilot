@@ -260,9 +260,10 @@ def open_site(kind: str, said: str, resolve) -> tuple[bool, str]:
     return True, f"Opening {label} for {game['name']}."
 
 
-def blocked(text: str) -> str | None:
+def blocked(text: str, engine: bool = False) -> str | None:
+    """engine: the request goes to the tools, which ask before power off, restart and uninstall."""
     said = (text or "").lower()
-    if re.search(r"\b(power off|shut ?down|reboot|restart the (pc|computer|system)|uninstall)\b", said):
+    if not engine and re.search(r"\b(power off|shut ?down|reboot|restart the (pc|computer|system)|uninstall)\b", said):
         return "That action is blocked."
     if re.search(r"\b(quit to desktop|exit to desktop)\b", said):
         return "That action is blocked."

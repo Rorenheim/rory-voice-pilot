@@ -25,6 +25,7 @@ FEATURES = [
         ("Facts about a game: hours, achievements, size, Proton version", "Which Proton version does {game} use?",
          ("steam_get_game",)),
         ("Start, close, pause and resume games", "Open {game2}", ("do_open_game", "steam_launch")),
+        ("Settings a game always gets while it runs: FPS limit, HDR, sound output", "Always run {game} with HDR on", ()),
         ("Tell you what it can do with a game", "What can you do with {game}?", ()),
         ("Change in-game settings through the game's menus", "Set the resolution in Hades to 1440p",
          ("do_change_setting",)),
@@ -44,7 +45,8 @@ FEATURES = [
         ("Go offline, check for updates, restart Steam", "Check for Steam updates",
          ("steam_check_for_updates", "steam_set_offline")),
         ("Cloud saves and sync conflicts", "Is {game} synced to the cloud?", ("steam_get_cloud_state",)),
-        ("Sleep, restart or shut down the PC (asks first)", "Put the PC to sleep", ("steam_suspend",)),
+        ("Sleep, restart or shut down the PC, now, later or when downloads finish (asks first, warns a minute before)",
+         "Shut down when the downloads are finished", ("power",)),
     ]),
     ("Game Mode display", ("gamescope", "game mode", "fps", "hdr", "vrr", "scaling", "display", "refresh"), [
         ("FPS limit, HDR, VRR, tearing and upscaling while in Game Mode", "Limit the FPS to 60",
