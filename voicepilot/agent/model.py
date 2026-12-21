@@ -38,6 +38,9 @@ def chat(messages: list[dict], tools: list[dict] | None = None, schema: dict | N
         body["format"] = schema
     data = abandonable(_post, body, timeout)
     message = data.get("message") or {}
+    from voicepilot.train import record
+
+    record.write(body, message)
     calls = []
     for call in message.get("tool_calls") or []:
         fn = call.get("function") or {}

@@ -1,0 +1,7 @@
+# Rory's tuned agent model for Ollama. Copy to "Modelfile", set the base, then:
+#   ollama create rory-agent -f Modelfile
+# FROM the same model the LoRA was trained on (its Ollama tag): the template, the parameters and the
+# vision projector come from it; only the adapter is added.
+FROM {base}
+ADAPTER ./adapter.gguf
+PARAMETER temperature 0
