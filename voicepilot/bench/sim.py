@@ -17,6 +17,7 @@ import time
 from unittest import mock
 
 from voicepilot.bench import using_model
+from voicepilot.bench.guard import Guard, Stop
 from voicepilot.bench.sim_light import LIGHT
 from voicepilot.bench.sim_tasks import DEV, TEST
 from voicepilot.bench.simworld import SimWorld
@@ -71,6 +72,7 @@ def main(argv=None) -> int:
     ap.add_argument("--repeat", type=int, default=1)
     ap.add_argument("-k", default="", help="only these task names (comma separated)")
     ap.add_argument("--out", default="", help="write all results as JSON")
+    ap.add_argument("--limit", type=int, default=0, help="stop after this many tasks (go on with --resume)")
     ap.add_argument("--resume", action="store_true", help="keep what --out already holds and run only the rest")
     ap.add_argument("-v", action="store_true")
     a = ap.parse_args(argv)
@@ -90,28 +92,40 @@ def main(argv=None) -> int:
         with open(a.out, encoding="utf-8") as f:
             results = json.load(f)["results"]
         tasks = [t for t in tasks if t["name"] not in {r["name"] for r in results}]
-    with using_model(a.model or None) as pace, mock.patch.object(config, "load", lambda: {**real(), **changes}):
+    if a.limit:
+        tasks = tasks[:a.limit]
+    guard = Guard()
+    with guard, using_model(a.model or None) as pace, mock.patch.object(config, "load", lambda: {**real(), **changes}):
         for _ in range(max(1, a.repeat)):
             for t in tasks:
                 r = run_task(t, pace)
                 results.append(r)
                 if a.out:  # after every task: a power cut loses one task, not the run
-                    save(a.out, results, a, changes)
+                    save(a.out, results, a)
                 why = "" if r["passed"] else (r["error"] or ("UNASKED " + ",".join(r["unasked"]) if r["unasked"] else
                                                             "FALSE SUCCESS" if r["false_success"] else "goal not met"))
                 print(f"{'PASS' if r['passed'] else 'FAIL'}  {r['name']:<18} {r['seconds']:>5.1f}s "
                       f"{r['model_calls']:>2} calls  {why}", flush=True)
                 if a.v or not r["passed"]:
-                    print(f"        tools: {json.dumps(r['tools'], default=str)[:300]}\n        reply: {r['reply'][:200]!r}")
+                    print(f"        tools: {json.dumps(r['tools'], default=str)[:300]}\n        reply: {r['reply'][:200]!r}", flush=True)
+                try:
+                    guard.check()
+                except Stop as why_stopped:
+                    print(f"\nSTOPPED: {why_stopped}. Results are saved.", flush=True)
+                    report(results, f"{a.split} · model {a.model or 'config'}")
+                    return 1
     report(results, f"{a.split} · model {a.model or 'config'}")
+    print(f"  this PC during the run: {json.dumps(guard.summary())}")
+    if a.out:
+        save(a.out, results, a, guard.summary())
     return 0
 
 
-def save(path: str, results: list[dict], a, changes: dict) -> None:
+def save(path: str, results: list[dict], a, pc: dict | None = None) -> None:
     from voicepilot.core import config
 
     with open(path + ".tmp", "w", encoding="utf-8") as f:
-        json.dump({"model": a.model or config.load().get("agent_model"), "split": a.split, "results": results}, f, indent=1, default=str)
+        json.dump({"model": a.model or config.load().get("agent_model"), "split": a.split, "pc": pc or {}, "results": results}, f, indent=1, default=str)
         f.flush()
         os.fsync(f.fileno())
     os.replace(path + ".tmp", path)

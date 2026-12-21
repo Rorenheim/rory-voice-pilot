@@ -35,7 +35,7 @@ The logo, `decky-plugin/assets/logo.png`, was made for this project with Claude 
 | ONNX Runtime | Runs Silero and OCR | MIT | <https://github.com/microsoft/onnxruntime> |
 | kwin-mcp | Controls the KDE desktop | MIT | <https://pypi.org/project/kwin-mcp/> |
 | MCP Python SDK | The protocol Rory's Steam and Gamescope servers speak | MIT | <https://github.com/modelcontextprotocol/python-sdk> |
-| Anthropic Python SDK (optional) | Claude cloud agent | MIT | <https://github.com/anthropics/anthropic-sdk-python> |
+| Anthropic Python SDK (optional) | Claude cloud agent | Apache-2.0 | <https://github.com/anthropics/anthropic-sdk-python> |
 | Codex CLI (optional, installed by the user) | ChatGPT-plan cloud agent | Apache-2.0 | <https://github.com/openai/codex> |
 | libei (freedesktop) | Mouse and keyboard in Game Mode | MIT | <https://gitlab.freedesktop.org/libinput/libei> |
 

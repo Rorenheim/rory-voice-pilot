@@ -22,9 +22,11 @@ The game you're playing comes first. Rory shares a PC with a game, often on a TV
 4. **Speech to text** (`voice/stt.py`) is a resident `whisper-server` child process on a random localhost port, falling back to one-shot `whisper-cli` if it can't start. The prompt carries a short vocabulary: the wake phrase, your installed games, common apps.
 5. **Recovery** (`voice/recovery.py`) tells apart silence, wake-word-only, looping and low-confidence transcripts, so Rory asks again instead of acting on noise.
 
-## The fast path
+## Before the planner
 
-`router/` handles requests that a rule or a learned command already covers, with no model and in under 0.1 s. "Volume down", "pause", and things you taught it. Anything else, and anything that sounds like several steps ("and then", "after that"), goes to the agent.
+`agent/entry.py` answers a few things in code, with no model: "stop", starting a fresh conversation, notes, reminders and help, and a yes or no to a waiting question. Everything else goes to the planner.
+
+`router/` is the older rule-based path. It now handles only blocked phrases, a message draft that waits for confirmation and a bare yes or no with nothing waiting, or every request if `agent_engine` is set to false.
 
 ## The planner and the runner
 
@@ -51,7 +53,7 @@ Three layers:
 
 `integrations/mcp_bridge.py` watches over servers that run as their own process: they are started when needed, restarted with a growing pause, and a call that changes something is never sent twice after a lost connection. A result says `verified: true` (read back), `false` (it didn't stick) or `null` (accepted, but nothing reports it). Gamescope settings are read back from the feedback Gamescope itself publishes where there is one.
 
-The rule behind the layers: use a real API first, the screen only for what no API covers. Reading Steam's state or setting a PipeWire route is faster and more reliable than finding a button. When the screen is needed (`ui_look`, `ui_click`), the vision model gets a screenshot, and OCR (RapidOCR) helps it name what it sees. Every click is followed by a check that something on screen changed.
+The rule behind the layers: use a real API first, the screen only for what no API covers. Reading Steam's state or setting a PipeWire route is faster and more reliable than finding a button. When the screen is needed (`ui_look`, `ui_click`), OCR (RapidOCR) reads it first, together with the accessibility tree on KDE. The vision model gets the screenshot only when neither finds the target. Every `ui_click` is followed by a check that something on screen changed.
 
 ## Memory policy
 

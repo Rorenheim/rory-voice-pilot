@@ -21,7 +21,7 @@ def _other_heavy_jobs() -> list[str]:
         if len(parts) < 3 or int(parts[0]) in mine:
             continue
         pid, cpu, args = int(parts[0]), float(parts[1]), parts[2]
-        if "voicepilot.bench" in args and "python" in args and "timeout" not in args:
+        if "voicepilot.bench" in args and "python" in args.split()[0]:  # not the shell around this one
             found.append(f"another benchmark (pid {pid}): {args[:60]}")
         elif cpu > 300:
             found.append(f"{args.split()[0].rsplit('/', 1)[-1]} (pid {pid}) at {cpu:.0f}% CPU")
@@ -104,6 +104,8 @@ def using_model(name: str | None):
     finally:
         for p in reversed(patches):
             p.stop()
+        if name:
+            llm.unload(name)  # nothing stays in GPU memory after a benchmark
 
 
 def model_memory(name: str) -> str:

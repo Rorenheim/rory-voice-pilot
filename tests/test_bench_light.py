@@ -2,6 +2,7 @@
 import isolate  # noqa: F401 - first: no personal settings, no cloud
 import json
 import unittest
+from unittest import mock
 
 from voicepilot import capabilities
 from voicepilot.bench.sim_light import HOW, LIGHT
@@ -35,6 +36,24 @@ class LightBenchmark(unittest.TestCase):
         light = [t["request"].lower() for t in LIGHT]
         self.assertEqual(len(light), len(set(light)))
         self.assertEqual(set(light) & {t["request"].lower() for t in DEV + TEST}, set())
+
+    def test_the_guard_stops_a_run_whose_memory_keeps_growing(self):
+        from voicepilot.bench import guard
+        g = guard.Guard(card="")
+        with mock.patch.object(guard, "_rss_mb", side_effect=[100, 300, 900]):
+            g.check()
+            g.check()
+            with self.assertRaises(guard.Stop):
+                g.check()
+
+    def test_the_shell_around_a_benchmark_is_not_another_benchmark(self):
+        from voicepilot import bench
+        listing = ("  11  0.0 /bin/bash -c python3 -m voicepilot.bench.sim --split light\n"
+                   "  12  0.0 python3 -m voicepilot.bench.sim --split light\n")
+        with mock.patch("subprocess.run", return_value=mock.Mock(stdout=listing)), \
+                mock.patch("voicepilot.skills.games.running", list), mock.patch("os.getloadavg", lambda: (0, 0, 0)):
+            busy = bench._other_heavy_jobs()
+        self.assertEqual([b[:26] for b in busy], ["another benchmark (pid 12)"])
 
 
 if __name__ == "__main__":

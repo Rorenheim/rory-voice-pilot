@@ -1,94 +1,153 @@
 # Rory Voice Pilot
 
-Voice control for a Linux gaming PC. By default everything runs on your machine: no cloud, no account. A cloud model is there if you want one.
+**A local-first voice agent for Linux gaming PCs.** It turns a spoken request into a typed, permission-checked plan, runs that plan with native APIs where they exist and screen control where they don't, and reports what the tools returned.
 
-You say "Hey Rory, turn the volume down and open my Steam downloads", and Rory does it. It works on the KDE desktop and in Steam's Game Mode (Gamescope), on a TV with a controller and no keyboard.
+> "Hey Rory, turn the volume down and open my Steam downloads."
 
-I wanted this for my own living-room PC. It's built around a few small local models, and it's meant to stay out of the way of the game you're playing.
+Rory works on the KDE Plasma desktop and in Steam's Game Mode (Gamescope), including on a TV with a controller and no keyboard. By default speech recognition, planning, vision and speech output all run on the machine itself. A cloud model is optional.
 
-The project is called Rory Voice Pilot, or Rory for short: that is the name you say. In the code and in file paths it is `voicepilot` or `voice-pilot`. It is a hobby project by Paul Kalaba (Rorenheim), not made or endorsed by Valve, NVIDIA, OpenAI, Anthropic or anyone else named here.
+| | |
+|---|---|
+| **Models** | `qwen3.5:4b` while gaming, `qwen3.5:9b` on the desktop, through Ollama |
+| **Tools** | 76 typed tools in 12 groups, extensible through a Python SDK and MCP |
+| **Safety** | Per-tool permission classes, approval for sensitive actions, no purchases |
+| **Evaluation** | 86% (4B) and 90% (9B) on 42 held-back requests on a simulated PC, with 69 tools. [Method and limits](#performance-and-evaluation) |
+| **Tests** | Over 260 unit tests that need no Steam, model or microphone |
+| **License** | Apache-2.0 (code), CC BY 4.0 (documentation) |
 
-## What this is, and what it isn't
+**Contents:** [Capabilities](#capabilities) · [How it works](#how-it-works) · [Requirements](#requirements) · [Install](#install) · [Models](#models) · [Evaluation](#performance-and-evaluation) · [Comparison](#how-it-compares-to-noca-and-skydive) · [Extending](#build-on-it) · [Safety](#safety) · [Dependencies and licenses](#dependencies-and-licenses)
 
-Rory is a framework first and an assistant second.
+## Overview
 
-The assistant is what I use every day. But the parts under it are separate on purpose, so you can take one and build something else:
+The main constraint is that the game comes first. Rory shares a PC with a running game, so it is built around small models, short model calls and code that does as much of the work as possible.
 
-- a **capability registry**: every action is one small Python function with a name, a description, a permission class and an optional check that re-reads the real state afterwards
-- a **voice pipeline**: wake word, push-to-talk, speech to text, speech out, interrupt handling
-- a **planner and runner** made for small models: the model writes the steps once, code runs, retries and checks them
-- a **local HTTP API** and one panel that opens in Decky, in Steam without Decky, or as an app of its own
+Its parts are separate, so they can be reused on their own:
 
-If you want your own capabilities, your own wake word, a different front end or a different model, start with [Build on it](#build-on-it).
+- **Capability registry:** each action is a Python function with a name, a JSON schema and a permission class, and many read the real state back afterwards
+- **Voice pipeline:** wake word, push-to-talk, speech to text, speech output and interruption
+- **Planner and runner:** the model writes the steps; code validates, runs, retries and checks them
+- **Local HTTP API and panel:** one interface that opens in Decky, in Steam without Decky, or as its own app
 
-It is not a polished product, and it is not as good as the cloud agents. See [the comparison](#how-it-compares-to-noca-and-skydive). The honest benchmark numbers are in [docs/benchmarks.md](docs/benchmarks.md), and they're not great.
+Rory is an independent project by Paul Kalaba (Rorenheim). In code and file paths it is called `voicepilot` or `voice-pilot`. It is not made or endorsed by Valve, NVIDIA, OpenAI, Anthropic or anyone else named here.
 
-## What it can do
+## Capabilities
 
-76 tools in 12 groups, plus your own. Short version:
-
-- **Games:** launch and close, your library (last played, never played, biggest), game info (ProtonDB, how long to beat), in-game settings and key bindings, pause menus
-- **Steam client:** pages, settings, downloads, friends, chat messages, install, verify files, launch options, Proton version, favorites and hidden games, update rules, achievements and playtime, store pages and prices, cloud saves, moving games between drives, non-Steam apps, controllers, invites, music
-- **Desktop:** open, close, focus and minimize apps and windows, type, press keys, click what's on screen
-- **Web and mail:** open sites, click and type on real page elements in its own Chrome profile, Gmail and Google Calendar (it drafts, and asks before it sends)
+- **Games:** launch and close, library queries, game information (ProtonDB, how long to beat), in-game settings and key bindings, pause menus
+- **Steam client:** pages, settings, downloads, friends, chat, install, verify files, launch options, Proton version, favorites and hidden games, update rules, achievements and playtime, store pages and prices, cloud saves, moving games between drives, non-Steam apps, controllers, invites, music
+- **Desktop:** open, close, focus and minimize apps and windows, type, press keys, click what is on screen
+- **Web and mail:** open sites, click and type on pages, Gmail and Google Calendar (it drafts, and asks before it sends)
 - **Audio:** volume, mute and output device for the PC or one app, Bluetooth, Discord voice
 - **Display:** resolution, refresh rate, HDR, scaling, FPS limit, VRR, FSR / NIS / SGSR, night mode, screenshots
-- **Notes, reminders, timers, memory:** it keeps a note on screen, or remembers a preference you teach it
-- **System:** PC facts, Wi-Fi, switching between the desktop and Game Mode, sleep, restart, shut down (asks first)
+- **Notes, reminders, timers, memory:** on-screen notes and preferences you teach it
+- **System:** PC facts, Wi-Fi, switching between the desktop and Game Mode, sleep, restart, shut down
 
-The full list with permission classes is in [docs/tools.md](docs/tools.md). What people do most in Big Picture, and what of it Rory covers, is in [docs/big-picture.md](docs/big-picture.md).
+The full list with permission classes is generated from the code: [docs/tools.md](docs/tools.md). Big Picture coverage is in [docs/big-picture.md](docs/big-picture.md).
 
-Things it never does without asking you first: uninstall or move a game, restart or shut down, verify files, replace a cloud save, send a Steam message or an email. Spending money it refuses outright.
+## How it works
 
-## How it works, in one picture
+### From speech to action
 
-```
- wake word / button / panel / HTTP API
-                    |
-                    v
-   record (Silero VAD finds the end of your sentence)
-                    |
-                    v
-   speech to text (whisper.cpp, stays loaded)
-                    |
-                    v
-   fast path: rules and learned commands (no model, under 0.1 s)
-                    |  no match
-                    v
-   plan: one model call writes every step, held to a schema of the tools that are allowed now
-                    |
-                    v
-   run: code does the steps, tries a hiccup again, checks the result
-     it plans again only if a step failed, needs what an earlier one found, or was not asked for
-                    |
-                    v
-   tools (76, over the raw Steam, Gamescope and desktop calls)
-     Steam MCP · Gamescope MCP · kwin-mcp · PipeWire · Bluetooth · DevTools browser
-     uinput / libei input · OCR · vision model for "click that"
-                    |
-                    v
-   say what really happened (Piper) + a small progress pill on screen
+```mermaid
+flowchart TD
+    A["Wake word, button, panel or HTTP API"] --> B["Record until speech ends<br/>(Silero VAD)"]
+    B --> C["Speech to text<br/>(whisper.cpp)"]
+    C --> D{"Handled directly<br/>by code?"}
+    D -- "stop, notes, reminders, help" --> R
+    D -- "everything else" --> E["Select the tools<br/>this request may use"]
+    E --> F["Plan: one model call,<br/>constrained by a JSON schema"]
+    F --> G["Check the plan<br/>against the request"]
+    G --> H["Run each step:<br/>validate, approve, execute, verify"]
+    H -- "step failed, look-up finished,<br/>or a part is missing" --> F
+    H --> R["Reply built from tool results<br/>(Piper and on-screen pill)"]
 ```
 
-More detail, including the memory rules that keep your FPS up, in [docs/architecture.md](docs/architecture.md).
+Typed requests from the panel or API skip the audio stages. The wake word has two stages: Vosk listens continuously with a small grammar, and Whisper then confirms the phrase before Rory reacts.
+
+### How tools are chosen and called
+
+A small model is good at naming the tools a request needs, and unreliable when it has to steer a long loop. Rory therefore asks it for a complete plan and leaves the rest to code ([steps.py](voicepilot/agent/steps.py)).
+
+1. **Select.** Code decides which tools the request may use. A question gets read-only tools, and tools such as `power` or `steam_uninstall` are offered only if the wording asks for them.
+2. **Plan.** One call returns the parts of the request and an ordered list of steps. For local models, the output is constrained by a JSON schema that contains each offered tool with its own argument types, so the model cannot name a tool that was not offered. Cloud models use their native tool calling instead.
+3. **Check.** Code drops steps the request does not support, such as a game nobody mentioned.
+4. **Run.** Before a tool runs, its arguments are validated, game names are matched to the installed library, and sensitive actions wait for approval. A brief failure such as a timeout is retried once.
+5. **Verify.** Where the real state can be read back, the result is marked `verified: true` or `false`. If nothing reports the effect, it is `null`, not assumed to be a success.
+6. **Replan only for a reason.** The model is called again when a step failed, a look-up has to inform the next step, or part of the request is still open. A task is limited to 5 planning rounds and about 20 actions.
+7. **Reply.** Code writes the report of what was done from the tool results. The model only words answers to questions.
+
+For the request at the top of this page, a plan looks like this:
+
+```json
+{
+  "parts": ["turn the volume down", "open my Steam downloads"],
+  "steps": [
+    {"tool": "audio_volume", "args": {"change": "down"}},
+    {"tool": "steam_page", "args": {"page": "downloads"}}
+  ]
+}
+```
+
+Neither step looks at the screen: the first goes to the audio system and the second to the Steam client. When a plan depends on something unknown, it ends with `decide_next`, and the model plans again with the result.
+
+### When it uses OCR, and when it uses vision
+
+There is no separate "use OCR?" decision by the model. The planner picks a tool, and is told to use screen tools only when no other tool covers the request. The tool's code then picks the cheapest source that can answer.
+
+| Order | Source | Used for |
+|---|---|---|
+| 1 | **Native interfaces** | Steam client, Gamescope, PipeWire, Bluetooth, display and window control. No screenshot needed |
+| 2 | **Page structure (DOM)** | Steam's own pages, and websites if `browser` is set to `rory`, a separate Chrome profile controlled over DevTools |
+| 3 | **OCR and accessibility tree** | Visible text and named controls in other apps, games and, by default, your regular browser |
+| 4 | **Vision model** | Icons, unlabeled controls and screens that text cannot explain |
+
+**Clicking one thing** (`ui_click`, [ui.py](voicepilot/integrations/ui.py)):
+
+```mermaid
+flowchart TD
+    A["Screenshot and OCR"] --> B["Match the target in the OCR text<br/>and, on KDE, the accessibility tree"]
+    B --> C{"Match found?"}
+    C -- "yes" --> E["Click the best match"]
+    C -- "no" --> D["Ask the vision model<br/>for coordinates"]
+    D -- "found" --> E
+    D -- "not found" --> X["Report that it is not visible"]
+    E --> F["Take another screenshot"]
+    F --> G{"Screen changed, and the<br/>expected text is there?"}
+    G -- "yes" --> H["Success"]
+    G -- "no" --> I["Try the next match, up to 3,<br/>then report failure"]
+```
+
+**Working through a longer task on screen** (`screen_task`, [agent.py](voicepilot/skills/agent.py)): each turn starts with OCR, and the model receives the recognized text as a numbered list with positions. The screenshot itself is added only when:
+
+- OCR found fewer than two text items
+- the words that matter in the request are not in the recognized text
+- the screen stopped changing, or repeated actions had no effect
+- the model asks to look, or is about to give up
+
+OCR comes first because it is cheap: RapidOCR runs on the CPU, returns exact positions, and reads a menu with 20 to 40 labels in roughly 0.4 to 0.8 s. The engine loads on first use and unloads after three idle minutes. If RapidOCR is not installed, screen tasks rely on vision.
+
+After on-screen work, a final check compares the result with the request. If the outcome should be visible, a model judges a fresh screenshot together with its OCR text, and what the screen shows overrides what the tools reported.
+
+### Staying out of the game's way
+
+Models load on demand and unload after a few idle minutes. With the default `inference: auto`, the planner uses the GPU next to a game only if the model fits in the free video memory; otherwise it runs on the CPU with a thread limit. Details are in [docs/architecture.md](docs/architecture.md).
 
 ## Requirements
 
-**Hardware.** I have only run it on one PC: a Ryzen 7 7800X3D, a Radeon RX 7900 series card and 30 GB of RAM. That row is measured. The others are my estimate from the memory the models need, not something I tried.
+**Hardware.** Rory has been run on one PC: a Ryzen 7 7800X3D, a Radeon RX 7900 series card and 30 GB of RAM. That row is measured. The others are estimates based on the memory the models need.
 
 | | Processor and RAM | Graphics card | What to expect |
 |---|---|---|---|
 | **With a cloud model** (estimate) | 4 cores, 8 GB | any | No language model on your PC. Speech to text still runs on the processor. What you ask goes to the provider you pick |
 | **Smallest local setup** (estimate) | 6 cores, 16 GB | 6 GB, or none | `qwen3.5:4b` only. Without a graphics card, expect many seconds per request |
 | **Recommended** (estimate) | 8 cores, 32 GB | 12 GB | `qwen3.5:4b` in a game, `qwen3.5:9b` on the desktop |
-| **What I use** (measured) | Ryzen 7 7800X3D, 30 GB | RX 7900 series | 4B: about 4.3 GB of video memory, 0.7 s to plan and run a typical request. 9B: 1.4 s |
+| **Development PC** (measured) | Ryzen 7 7800X3D, 30 GB | RX 7900 series | 4B: about 4.3 GB of video memory, 0.7 s to plan and run a typical request. 9B: 1.4 s |
 
-While a game runs, the language model moves to the processor by default, so the game keeps its video memory. That is why spare processor cores and RAM matter more than you might think. `python3 -m voicepilot.cli models recommend` picks models that fit your card. Any card that [Ollama supports](https://docs.ollama.com/gpu) should do.
+While a game runs, the language model moves to the processor unless it fits beside the game in video memory, so spare processor cores and RAM matter. `python3 -m voicepilot.cli models recommend` picks models that fit your card. Any card that [Ollama supports](https://docs.ollama.com/gpu) should do.
 
 **Software.**
 
 - Linux with PipeWire. Tested only on Nobara (Fedora based), KDE Plasma on Wayland, and Steam Game Mode.
-- Python 3. I develop on 3.14 and haven't tried older versions (the package asks for at least 3.12)
+- Python 3.12 or newer. Developed on 3.14
 - [Ollama](https://ollama.com) running locally
 - A C compiler and `libei` development files (only for Game Mode input)
 - CMake and a C++ compiler, to build whisper.cpp
@@ -96,11 +155,11 @@ While a game runs, the language model moves to the processor by default, so the 
 
 **Python packages:** [requirements.txt](requirements.txt). Optional packages for training your own agent model are at the bottom of that file.
 
-**Things you download yourself.** I don't ship model files or other people's programs in this repo. See [THIRD_PARTY.md](THIRD_PARTY.md) for what each one is and under what license.
+**Separate downloads.** Model files and external programs are not included in this repository. See [Dependencies and licenses](#dependencies-and-licenses).
 
 ## Install
 
-This is how I set it up. It has only been done on my machine, so expect to fix something.
+These steps have been tested on one machine, so other setups may need adjustments.
 
 ```bash
 git clone <this repo> ~/voice-pilot
@@ -158,11 +217,11 @@ The unit file expects the repo at `~/voice-pilot`. Change `WorkingDirectory` if 
 
 **7. The panel**
 
-There is one panel, and three ways to open it. Use the one you like:
+There is one panel, and three ways to open it:
 
 - **In Steam, without Decky.** Nothing to install. While Rory runs, Steam's Quick Access menu has a "Rory" button; on a controller, press View there. It uses Steam's local debugging port (127.0.0.1:8080), the same way in that Decky uses, so Steam has to run with it open: `touch ~/.steam/steam/.cef-enable-remote-debugging`, then restart Steam. If Decky already shows Rory, this one stays away. A Steam update can break it; the app below doesn't depend on Steam.
 - **As an app.** `python3 -m voicepilot.panel` opens a window (needs `pip install PySide6`). `python3 -m voicepilot.panel install` adds it to the app menu, and `python3 -m voicepilot.panel add-to-steam` to your Steam library, so it also opens in Game Mode.
-- **In Decky.** Copy `decky-plugin/` to your Decky plugins folder (needs root) and restart Decky Loader. I don't distribute it through the Decky store.
+- **In Decky.** Copy `decky-plugin/` to your Decky plugins folder (needs root) and restart Decky Loader. It is not distributed through the Decky store.
 
 **Try it without a microphone**
 
@@ -194,41 +253,45 @@ Everything is English only right now.
 
 **Cloud agent (optional).** If you'd rather not run the agent locally, you can point the main agent and the screenshot steps at Claude (with an Anthropic API key), at OpenAI (with an API key), or at your ChatGPT plan through the official Codex CLI. Quick commands stay on the local 4B model unless you send everything to the cloud, which also works without Ollama. Any other server with the OpenAI chat format works too (OpenRouter, LM Studio, vLLM). You can cap what it may spend per month and keep screenshots on your PC. Set it in the panel under Settings, or with `python -m voicepilot.cli cloud`. See [docs/models.md](docs/models.md#cloud-models).
 
-## Performance, and the honest numbers
+## Performance and evaluation
 
-The short version: Rory is light on your game, quick, and good at the kinds of request it was built for. It is not a general agent.
+The simulated-PC benchmark runs the real planner and runner with a real model against an in-memory PC. Each task checks the final state, that nothing unrequested changed, and that the reply is true.
 
-- Models load only while a command runs, and unload after. While a game runs, inference moves to the CPU, capped to 6 threads, at lower priority. The service has a memory ceiling of 2 GB (hard limit 3 GB).
-- On a simulated PC, with the 69 tools it had then, 42 requests that were kept out of development: `qwen3.5:4b` got **36 of 42 (86%)** and `qwen3.5:9b` **38 of 42 (90%)** the first time. After fixing the kinds of mistake they showed: 39 and 40. That second number is no longer unseen.
-- Planning and running takes a median of 0.7 s (4B) or 1.5 s (9B) there. Speech to text and the real programs come on top.
-- In the first run each model said four times it had done something it hadn't quite done, and once did something nobody asked for. After the fixes: three and two times, and never. Those are the numbers I care about most.
-- The older end-to-end benchmark (47 of 128, 37%) measured the previous engine. I haven't repeated it with this one.
+| 42 held-back requests, 69 tools | `qwen3.5:4b` | `qwen3.5:9b` |
+|---|---|---|
+| **First run, unseen** | **36 / 42 (86%)** | **38 / 42 (90%)** |
+| Claimed more than was done | 4 | 4 |
+| Did something unrequested | 1 | 1 |
+| Median time to plan and run | 0.7 s | 1.4 s |
+| After fixing the observed failures (no longer unseen) | 39 / 42 | 40 / 42 |
 
-Since then the tool list grew to 76. A small run of 18 development tasks with the 4B model, half of them for the new tools, got 14 (78%) before fixes. I have not repeated the full sets, so the numbers above are not today's exact score.
+**Limits of these numbers**
 
-Everything, with the method, the failure breakdown and how to rerun it, is in [docs/benchmarks.md](docs/benchmarks.md).
+- They do not cover speech recognition or how the real Steam client, Gamescope and websites respond. All runs were on one machine.
+- The tool list has since grown to 76. A run of 18 development tasks with the 4B model passed 14 (78%) before fixes; the full sets have not been repeated.
+- An older end-to-end benchmark of the previous engine passed 47 of 128 requests (37%). It has not been repeated with the current engine.
+
+Method, failure breakdown and instructions for rerunning are in [docs/benchmarks.md](docs/benchmarks.md).
 
 ## How it compares to NOCA and Skydive
 
-These are not the same kind of thing as Rory. I'm comparing because people will ask.
+These projects have different goals. The table shows where Rory fits.
 
 | | **Rory** | **NOCA** (NVIDIA) | **Skydive** (OpenAI) |
 |---|---|---|---|
 | What it is | Voice assistant and framework for a Linux gaming PC | Experimental research toolkit for secure computer-use agents | Voice computer-use agent inside the ChatGPT Mac app |
 | License | Apache-2.0 (code), CC BY 4.0 (docs) | Apache-2.0 | Closed, subscription |
 | Where it runs | Fully local by default. A cloud model is optional | Your machine or VMs. Models are any OpenAI-compatible endpoint, local or cloud | Cloud. Your screen video and microphone audio go to OpenAI |
-| Voice | Yes: wake word, push-to-talk, spoken answers | Not mentioned in the docs I read | Yes, raw audio in |
+| Voice | Yes: wake word, push-to-talk, spoken answers | Not mentioned in its public documentation | Yes, raw audio in |
 | Platforms | Linux: KDE Wayland and Steam Game Mode | Linux, macOS Apple Silicon, Windows through WSL2. Visual control on Linux needs X11 | macOS only. Windows announced |
-| How it sees and acts | Small tool calls first (Steam, PipeWire, DevTools), screenshots and vision only as a fallback | Screenshots plus accessibility trees (AT-SPI, UI Automation), browser and terminal controllers, usually inside a VM | A continuous live video of the whole desktop |
+| How it sees and acts | Native tool calls first (Steam, PipeWire), then OCR, with vision as a fallback | Screenshots plus accessibility trees (AT-SPI, UI Automation), browser and terminal controllers, usually inside a VM | A continuous live video of the whole desktop |
 | Cost | Free. Your own hardware | Free. Needs model access | Included in ChatGPT Pro or Business Premium, counted against usage limits |
 | Scope | Games, Steam, audio, display, web, mail, notes | General computer use | General computer use |
-| Reliability | 86 to 90% on 42 unseen requests on a simulated PC, see above | Not benchmarked here. One recorded OSWorld task is published, which is not a result | OpenAI's own numbers: about 2 min per OSWorld task, down from 11 |
+| Reliability | 86 to 90% on 42 unseen requests on a simulated PC, with 69 tools | Not benchmarked here. One recorded OSWorld task is published, which is not a result | OpenAI's own numbers: about 2 min per OSWorld task, down from 11 |
 
-Where I'm worse, plainly: both of them are far more capable, more general and, in Skydive's case, far faster and more accurate than a 4B model on my GPU. If you want an agent that does arbitrary work on a computer, use one of them.
+NOCA and Skydive are more capable and more general, and are the better choice for arbitrary computer work. Rory makes a different trade: it can run offline, fits next to a game, works from the couch with a controller, and talks to Steam and Game Mode directly instead of relying on pixels.
 
-Where Rory is a different trade: it runs offline, nothing leaves the box, it fits next to a game, it works with a controller and no keyboard on the couch, and it knows Steam and Game Mode directly instead of looking at pixels. If you only care about that, it is a better fit.
-
-Sources and dates for the comparison are in [docs/benchmarks.md](docs/benchmarks.md#what-the-comparison-is-based-on). I only read their public pages, I have not run NOCA or Skydive myself, and these things change fast.
+Sources and dates for the comparison are in [docs/benchmarks.md](docs/benchmarks.md#what-the-comparison-is-based-on). It is based on public pages only; neither product was run for it, and both may have changed since.
 
 ## Build on it
 
@@ -249,14 +312,14 @@ All guides are listed in [docs/](docs/README.md).
 ```
 voicepilot/
   voice/          microphone, wake word, VAD, speech to text, speech out, interrupt
-  router/         fast path: rules, learned commands, intent
+  router/         the older rule-based router, used for a few special cases
   agent/          the planner and runner (steps.py), replies (say.py), approvals, verification, conversation
   capabilities/   the 76 tools the model is offered
   sdk.py          the public way to add tools
   cloud/          optional cloud models, spending limit
   panel/          the panel in Steam without Decky, and as an app
   integrations/   Steam MCP, Gamescope MCP, audio, Bluetooth, browser, display, controller layouts
-  skills/         the older skill layer the capabilities call into
+  skills/         screen agent and the older skill layer the capabilities call into
   control/        virtual input: uinput, libei
   perceive/       screenshots and OCR
   hud/            the progress pill
@@ -275,20 +338,114 @@ docs/
 - The HTTP API listens on 127.0.0.1 only and wants a token that is made at startup.
 - Tools and actions marked "asks" always wait for your yes. A decline ends the task.
 - Spending money is refused before any planning happens.
-- What Rory says it did is built from the tool results by code, not written by the model. This is not perfect, see the benchmark numbers.
+- Reports of what was done are built from tool results by code, not written by the model. The benchmark still found cases where a reply claimed too much.
 - The panel in Steam goes only into Steam's own page (its origin is checked), and the page never gets the API token.
 - Steam's debugging port is open to every program on this PC while it is on, not only to Rory. That is also how Decky works.
 - A cloud model is off by default. When it is on, what you ask goes to that provider; screenshots only if you allow them.
 - Debug mode keeps your voice recordings and transcripts on disk. It's off by default.
 - The agent can click and type on your real desktop. Treat it like giving someone your keyboard.
 
-## How this was made
+## Authorship
 
-**What is mine:** the idea, the design decisions, the testing on my own PC, and the code that ties the parts together: the planner and runner, the tool layer and its permissions, the Steam and Gamescope MCP servers, the voice flow, the panel and the benchmarks.
+**Original work:** the concept, design decisions and testing on real hardware, and the code that connects the parts: planner and runner, tool layer and permissions, Steam and Gamescope MCP servers, voice flow, panel and benchmarks. Most of the code was written with [Claude Code](https://claude.com/claude-code), under the author's direction.
 
-**What is not mine:** the speech, language and vision models, the programs that run them, Steam, Gamescope, Decky Loader, kwin-mcp, the MCP protocol and the libraries. Without them there would be no Rory. They are credited in [THIRD_PARTY.md](THIRD_PARTY.md).
+**Built on:** the models, runtimes, platforms and libraries listed under [Dependencies and licenses](#dependencies-and-licenses).
 
-**What is not new:** plan first and then run, tools with permissions, a wake word checked in two stages, constrained JSON output. These are known ideas. I put them together for one use, a Linux gaming PC with small local models, and measured how well that works.
+**Known techniques:** plan-then-execute, permissioned tools, two-stage wake words and constrained JSON output are established ideas. The contribution here is combining them for a Linux gaming PC with small local models, and measuring the result.
+
+## Dependencies and licenses
+
+Only Preact is copied into this repository. Everything else is installed or downloaded separately and keeps its own license. Python licenses were read from the installed package metadata, system licenses from Fedora/Nobara package metadata, and the rest from the upstream projects, in December 2026. Compilers and build tools are not listed. This is an overview, not legal advice; longer notes and credits are in [THIRD_PARTY.md](THIRD_PARTY.md).
+
+### Speech, language and vision
+
+| Project | Used for | License |
+|---|---|---|
+| [whisper.cpp](https://github.com/ggml-org/whisper.cpp) | Speech-to-text engine | MIT |
+| [OpenAI Whisper](https://github.com/openai/whisper) `small.en`, `large-v3-turbo` | Speech-to-text models | MIT |
+| [Ollama](https://github.com/ollama/ollama) | Local model server | MIT |
+| [Qwen3.5](https://github.com/QwenLM) `4b`, `9b` | Planning and vision | Apache-2.0 |
+| [Vosk](https://github.com/alphacep/vosk-api) and `vosk-model-small-en-us-0.15` | Wake word | Apache-2.0 |
+| [Silero VAD](https://github.com/snakers4/silero-vad) | End-of-speech detection | MIT |
+| [Piper](https://github.com/rhasspy/piper) | Speech output, run as a separate program | MIT (repository archived) |
+| [espeak-ng](https://github.com/espeak-ng/espeak-ng) | Phonemes, bundled in Piper's release | GPL-3.0 |
+| [Piper voice](https://huggingface.co/rhasspy/piper-voices) `en_US-lessac-medium` | Voice | Trained on data under a [research license](https://www.cstr.ed.ac.uk/projects/blizzard/2013/lessac_blizzard2013/license.html). Review it before commercial use |
+| [RapidOCR](https://github.com/RapidAI/RapidOCR) | OCR | Apache-2.0 |
+| [PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR) PP-OCR models | OCR models, bundled with RapidOCR | Apache-2.0 |
+
+### Python packages
+
+| Package | Used for | License |
+|---|---|---|
+| [vosk](https://pypi.org/project/vosk/) | Wake word bindings | Apache-2.0 |
+| [onnxruntime](https://github.com/microsoft/onnxruntime) | Runs Silero VAD and OCR | MIT |
+| [numpy](https://numpy.org) | Audio and image arrays | BSD-3-Clause, with parts under 0BSD, MIT, Zlib and CC0-1.0 |
+| [rapidocr-onnxruntime](https://pypi.org/project/rapidocr-onnxruntime/) | OCR | Apache-2.0 |
+| [Pillow](https://github.com/python-pillow/Pillow) | Screenshots | MIT-CMU |
+| [evdev](https://github.com/gvalkov/python-evdev) | Virtual input, push-to-talk | BSD-3-Clause |
+| [python-xlib](https://github.com/python-xlib/python-xlib) | X11 access | LGPL-2.1-or-later |
+| [mcp](https://github.com/modelcontextprotocol/python-sdk) | Model Context Protocol | MIT |
+| [httpx2](https://github.com/pydantic/httpx2) | Remote MCP connections, installed with `mcp` | BSD-3-Clause |
+| [jsonschema](https://github.com/python-jsonschema/jsonschema) | Argument validation, installed with `mcp` | MIT |
+| [websockets](https://github.com/python-websockets/websockets) | DevTools connection | BSD-3-Clause |
+| [PyGObject](https://pygobject.gnome.org) | GTK and GLib bindings | LGPL-2.1-or-later |
+| [pycairo](https://pycairo.readthedocs.io) | Draws the progress pill | LGPL-2.1-only or MPL-1.1 |
+| [dbus-python](https://www.freedesktop.org/wiki/Software/DBusBindings/) | D-Bus | MIT |
+| [kwin-mcp](https://pypi.org/project/kwin-mcp/) (optional) | KDE desktop control | MIT |
+| [PySide6](https://pyside.org) (optional) | Panel as an app | LGPL-3.0, GPL-2.0 or GPL-3.0 |
+| [anthropic](https://github.com/anthropics/anthropic-sdk-python) (optional) | Claude as the cloud model | Apache-2.0 |
+| [unsloth](https://github.com/unslothai/unsloth), [trl](https://github.com/huggingface/trl), [datasets](https://github.com/huggingface/datasets) (optional) | Fine-tuning only | Apache-2.0 |
+
+<details>
+<summary><b>Indirect Python dependencies</b></summary>
+
+Resolved on the development machine. Fine-tuning and `anthropic` are not installed there, so their own dependencies are not included.
+
+| License | Packages |
+|---|---|
+| MIT | annotated-types, anyio, attrs, cffi, charset-normalizer, h11, jsonschema-specifications, mcp-types, pyclipper, pydantic, pydantic-core, PyJWT, PyYAML, referencing, rpds-py, six, srt, truststore, typing-inspection, urllib3 |
+| BSD-3-Clause | click, httpcore2, idna, protobuf, pycparser, shapely, sse-starlette, starlette, uvicorn |
+| Apache-2.0 | flatbuffers, opencv-python, opentelemetry-api, python-multipart, requests |
+| Apache-2.0 or BSD | packaging |
+| MPL-2.0 and MIT | tqdm |
+| PSF-2.0 | typing-extensions |
+| LGPL-3.0, GPL-2.0 or GPL-3.0 | shiboken6 (with PySide6) |
+
+</details>
+
+### Platform and external programs
+
+| Project | Used for | License |
+|---|---|---|
+| [Python](https://www.python.org) | Runtime | PSF-2.0 |
+| [Steam](https://store.steampowered.com) | Game client that Rory controls | Proprietary (Valve) |
+| [Gamescope](https://github.com/ValveSoftware/gamescope) | Game Mode compositor, screenshots | BSD-2-Clause |
+| [KWin](https://invent.kde.org/plasma/kwin) | Desktop compositor | GPL-2.0-or-later and other KDE licenses |
+| [Spectacle](https://invent.kde.org/plasma/spectacle) | Desktop screenshots | GPL-2.0-only |
+| [libkscreen](https://invent.kde.org/plasma/libkscreen) (`kscreen-doctor`) | Display settings | GPL-2.0-or-later |
+| [PipeWire](https://pipewire.org) and [WirePlumber](https://pipewire.pages.freedesktop.org/wireplumber/) | Audio | MIT |
+| [PulseAudio utilities](https://www.freedesktop.org/wiki/Software/PulseAudio/) (`pactl`) | Audio streams and devices | LGPL-2.1-or-later |
+| [BlueZ](http://www.bluez.org) | Bluetooth | GPL-2.0-or-later |
+| [NetworkManager](https://networkmanager.dev) | Wi-Fi | GPL-2.0-or-later and LGPL-2.1-or-later |
+| [systemd](https://systemd.io) | User service, logs, power | LGPL-2.1-or-later, with MIT and GPL-2.0-or-later parts |
+| [libei](https://gitlab.freedesktop.org/libinput/libei) | Input in Game Mode | MIT |
+| [GTK 3](https://www.gtk.org) | Progress pill | LGPL-2.0-or-later |
+| [libnotify](https://gitlab.gnome.org/GNOME/libnotify) | Notifications | LGPL-2.1-or-later |
+| [xprop](https://gitlab.freedesktop.org/xorg/app/xprop) and [xdg-utils](https://www.freedesktop.org/wiki/Software/xdg-utils/) | Gamescope properties, opening links | MIT |
+| [wl-clipboard](https://github.com/bugaevc/wl-clipboard) | Clipboard | GPL-3.0 |
+| [pciutils](https://mj.ucw.cz/sw/pciutils/) (`lspci`) | Hardware information | GPL-2.0-or-later |
+| [LACT](https://github.com/ilya-zlobintsev/LACT) (optional) | GPU power limit | MIT |
+| [Google Chrome](https://www.google.com/chrome/) (optional) | DevTools browser profile | Proprietary (Google) |
+| [Decky Loader](https://github.com/SteamDeckHomebrew/decky-loader) (optional) | Panel host | GPL-2.0 |
+| [Codex CLI](https://github.com/openai/codex) (optional) | ChatGPT plan as the cloud model | Apache-2.0 |
+
+### Included in this repository
+
+| Project | Used for | License |
+|---|---|---|
+| [Preact](https://github.com/preactjs/preact) 10.29.8 and its hooks | Panel outside Decky | MIT ([text](LICENSES/preact-MIT.txt)) |
+
+Rory also reads from or opens online services such as ProtonDB, HowLongToBeat, the Steam store, Gmail and Google Calendar. They are not dependencies in the licensing sense, and their own terms apply.
 
 ## Contributing
 
@@ -299,10 +456,10 @@ Issues and pull requests are welcome, especially: other distros, other desktops,
 - **Code:** [Apache License 2.0](LICENSE)
 - **Documentation** (README and everything in `docs/`): [CC BY 4.0](LICENSES/CC-BY-4.0.txt)
 - **Copyright** 2026 Paul Kalaba (Rorenheim), see [NOTICE](NOTICE)
-- **Third-party software and models** keep their own licenses. They are listed, with thanks, in [THIRD_PARTY.md](THIRD_PARTY.md). The only one copied into this repo is Preact (MIT).
+- **Third-party software and models:** their own licenses, see [Dependencies and licenses](#dependencies-and-licenses)
 
-The software comes with no warranty. It controls your computer. You run it at your own risk.
+The software comes with no warranty. It controls your computer, and you run it at your own risk.
 
-## Thanks
+## Acknowledgements
 
-Rory is mostly other people's work glued together. The full list is in [THIRD_PARTY.md](THIRD_PARTY.md). The big ones: whisper.cpp, Ollama and the Qwen team, Vosk, Silero, Piper, Valve's Gamescope and Steam Deck stack, Decky Loader, and the people behind kwin-mcp and the MCP SDK.
+Rory depends on the work of many open-source projects, in particular whisper.cpp, Ollama, Qwen, Vosk, Silero, Piper, RapidOCR, Gamescope, Decky Loader, kwin-mcp and the MCP SDK. Full credits are in [THIRD_PARTY.md](THIRD_PARTY.md).
