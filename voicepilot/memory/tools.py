@@ -6,8 +6,9 @@ from voicepilot import memory
 from voicepilot.agent.tools import tool
 
 
-@tool("memory_save_preference", "memory", "Remember something the user prefers, e.g. scope=deadlock "
-      "key=audio_output value='HyperX headset'. Use only for things the user said they want kept.",
+@tool("memory_save_preference", "memory", "Remember a preference the user just stated, in their "
+      "own words: scope = the game or area it applies to, key = what it is about, value = what they want. "
+      "Use only what the user said in this request.",
       {"scope": {"type": "string"}, "key": {"type": "string"}, "value": {"type": "string"}},
       ["scope", "key", "value"], permission="sensitive")
 def save_preference(scope: str, key: str, value: str) -> dict:

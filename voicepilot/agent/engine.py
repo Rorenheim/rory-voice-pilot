@@ -15,6 +15,7 @@ step fails.
 from __future__ import annotations
 
 import json
+import re
 import logging
 import threading
 import time
@@ -59,7 +60,11 @@ KDE, PipeWire audio, game config files). You do not play games.
 Write the shortest ordered plan of concrete steps that fully achieves the request, ending with a step
 that checks the result when something is changed. Each step is one short goal that the listed tools can do.
 For "find out why / fix" requests: inspect first (state, settings, logs), then fix the cause, then verify.
-Follow the user's remembered procedures and constraints when they apply. JSON only."""
+Follow the user's remembered procedures and constraints when they apply.
+Never start, close, pause or restart a game, Steam or the PC unless the request asks for exactly that.
+If the user is telling you a preference, rule or procedure to remember ("remember", "from now on",
+"I prefer", "always", "never"), the plan is to save it with the memory tools; do not carry it out now.
+JSON only."""
 
 EXECUTOR = """You carry out one step of a task for Rory, an assistant that manages a Linux gaming PC.
 Use the tools to do the step. Prefer reading the real state over guessing. Several tool calls in one
@@ -70,12 +75,11 @@ come later. Respect the user's remembered preferences and constraints.
 If the step cannot apply right now (e.g. the game is not running, so it has no audio stream), call
 step_done and say so: that is a valid result, not a failure."""
 
-REPLY = """Write Rory's reply to the user in 1-3 short sentences: what was wrong or found, what was changed,
-and whether it was verified. Use ONLY facts from "What happened" and the evidence lines; never guess
+REPLY = """Write Rory's reply to the user in 1-3 short sentences. Start with what was done or found, in the
+user's own terms (e.g. "Saved: Deadlock at 120 FPS." or "Deadlock was muted when unfocused; I turned that
+off."), then whether it was verified. If it failed, say what is missing. Use ONLY facts from "What happened" and the evidence lines; never guess
 causes that are not there. Plain words, no lists, no tool names."""
 
-_approvals: dict[int, dict] = {}
-_answers: dict[int, dict] = {}
 
 
 # ---- persistence ------------------------------------------------------------------------
@@ -124,7 +128,8 @@ def get(task_id: int) -> dict | None:
                      for s in _steps(task_id)]
     task["events"] = [dict(e, data=store.loads(e["data"], e["data"]))
                       for e in store.rows("SELECT * FROM events WHERE task_id=? ORDER BY id", task_id)]
-    task["pending_approval"] = _approvals.get(task_id)
+    waiting = pending_approval()
+    task["pending_approval"] = waiting if waiting and waiting["task_id"] == task_id else None
     return task
 
 
@@ -134,24 +139,62 @@ def recent(limit: int = 30) -> list[dict]:
 
 
 # ---- approvals ---------------------------------------------------------------------------
-def pending_approval() -> dict | None:
-    return next(iter(_approvals.values()), None)
+class NeedsUser(Exception):
+    """A step needs the user's answer: the task is saved as waiting and resumes on the answer."""
+
+    def __init__(self, question: str):
+        super().__init__(question)
+        self.question = question
+
+
+def pending_approval(max_age_s: float = 900) -> dict | None:
+    """The newest task waiting for the user's yes/no or answer, if it is recent."""
+    row = store.row("SELECT id, request FROM tasks WHERE status='waiting_user' ORDER BY id DESC LIMIT 1")
+    if not row:
+        return None
+    ask = store.row("SELECT data, t FROM events WHERE task_id=? AND kind='ask' ORDER BY id DESC LIMIT 1",
+                    row["id"])
+    if not ask or time.time() - float(ask["t"] or 0) > max_age_s:
+        return None
+    data = store.loads(ask["data"], {})
+    return {"task_id": row["id"], "request": row["request"], "kind": data.get("kind"),
+            "question": data.get("question"), "key": data.get("key")}
 
 
 def answer(task_id: int, yes: bool, text: str = "") -> bool:
-    waiting = _approvals.get(int(task_id))
-    if not waiting:
+    """Record the user's answer to the task's open question; the caller then resumes the task."""
+    ask = store.row("SELECT data FROM events WHERE task_id=? AND kind='ask' ORDER BY id DESC LIMIT 1", int(task_id))
+    if not ask:
         return False
-    _answers[int(task_id)] = {"yes": bool(yes), "text": text}
-    waiting["event"].set()
+    data = store.loads(ask["data"], {})
+    _event(int(task_id), "answer", {"key": data.get("key"), "yes": bool(yes), "text": text})
     return True
 
 
-def _wait_for_user(task_id: int, step_id: int, kind: str, question: str, token, progress) -> dict:
-    event = threading.Event()
-    _approvals[task_id] = {"task_id": task_id, "kind": kind, "question": question, "event": event}
+def drop_waiting(task_id: int) -> None:
+    """The user moved on to something else: the waiting task is cancelled."""
+    _set_task(int(task_id), status="cancelled", finished=store.now())
+
+
+def _given(task_id: int, key: str) -> dict | None:
+    for row in store.rows("SELECT data FROM events WHERE task_id=? AND kind='answer' ORDER BY id DESC", task_id):
+        data = store.loads(row["data"], {})
+        if data.get("key") == key:
+            return data
+    return None
+
+
+def _wait_for_user(task_id: int, step_id: int, kind: str, question: str, token, progress, key: str = "",
+                   extra: dict | None = None) -> dict:
+    """Return the user's answer if they already gave it (on resume); otherwise save the question and stop."""
+    key = key or question
+    given = _given(task_id, key)
+    if given is not None:
+        _set_step(step_id, status="running")
+        return given
     _set_step(step_id, status="waiting_user", note=question)
-    _event(task_id, "ask", {"kind": kind, "question": question})
+    _set_task(task_id, status="waiting_user")
+    _event(task_id, "ask", {"kind": kind, "question": question, "key": key, **(extra or {})})
     if progress is not None:
         progress.stage("waiting", question)
     try:
@@ -160,16 +203,7 @@ def _wait_for_user(task_id: int, step_id: int, kind: str, question: str, token, 
         events.emit("ask", question, task_id=task_id, kind=kind)
     except Exception:  # noqa: BLE001
         pass
-    deadline = time.monotonic() + APPROVAL_TIMEOUT_S
-    try:
-        while not event.wait(0.2):
-            token.check()
-            if time.monotonic() > deadline:
-                return {"yes": False, "text": "", "timeout": True}
-        return _answers.pop(task_id, {"yes": False, "text": ""})
-    finally:
-        _approvals.pop(task_id, None)
-        _set_step(step_id, status="running")
+    raise NeedsUser(question)
 
 
 # ---- planning ------------------------------------------------------------------------------
@@ -224,8 +258,10 @@ def _run_tool(task_id: int, step: dict, t, args: dict, token, progress, tried: d
     if t.permission == "blocked":
         return {"ok": False, "error": "not allowed"}
     if t.permission == "sensitive":
-        reply = _wait_for_user(task_id, step["id"], "approval",
-                               f"May I {t.description.split('.')[0].lower()} ({_compact(args, 120)})?", token, progress)
+        what = re.split(r"(?<!e\.g)(?<!i\.e)\.\s|[,:;(]", t.description.strip(), maxsplit=1)[0].strip().rstrip(".")
+        reply = _wait_for_user(task_id, step["id"], "approval", f"May I {what[:1].lower()}{what[1:]}? "
+                               f"({_compact(args, 120)})", token, progress, key=key,
+                               extra={"tool": t.name, "args": args})
         _event(task_id, "approval", {"tool": t.name, "args": args, "yes": reply.get("yes")})
         if not reply.get("yes"):
             memory.feedback(task_id, "declined", f"{t.name} {args}", t.name)
@@ -285,6 +321,32 @@ def _replan(task_id: int, request: str, env: dict, found: dict, tools: list, obs
     return new
 
 
+def _apply_approved(task_id: int, tools: list, observations: list[str], token, progress) -> None:
+    """The user answered an approval: run (or drop) exactly the call they were asked about."""
+    ask = store.row("SELECT data FROM events WHERE task_id=? AND kind='ask' ORDER BY id DESC LIMIT 1", task_id)
+    data = store.loads(ask["data"], {}) if ask else {}
+    if data.get("kind") != "approval" or not data.get("tool"):
+        return
+    step = next((s for s in _steps(task_id) if s["status"] == "waiting_user"), None)
+    given = _given(task_id, data.get("key") or "")
+    if step is None or given is None:
+        return
+    if not given.get("yes"):
+        memory.feedback(task_id, "declined", f"{data['tool']} {data.get('args')}", data["tool"])
+        _set_step(step["id"], status="failed", note="The user said no.", ended=store.now())
+        observations.append(f"step {step['idx'] + 1} failed: the user said no to {data['tool']}")
+        return
+    t = registry.get(data["tool"])
+    if t is None:
+        return
+    _set_step(step["id"], status="running")
+    result = _run_tool(task_id, step, t, data.get("args") or {}, token, progress, {})
+    ok = bool(result.get("ok")) and result.get("verified") is not False
+    note = f"{data['tool']}({_compact(data.get('args') or {}, 120)}) -> {_compact(result, 200)}"
+    _set_step(step["id"], status="done" if ok else "failed", note=note[:300], ended=store.now())
+    observations.append(f"step {step['idx'] + 1} {'done' if ok else 'failed'}: {note[:300]}")
+
+
 def _step_had_findings(task_id: int, idx: int) -> bool:
     for row in store.rows("SELECT data FROM events WHERE task_id=? AND kind='tool'", task_id):
         d = store.loads(row["data"], {})
@@ -338,7 +400,7 @@ def _execute_step(task_id: int, step: dict, request: str, env: dict, found: dict
                 return "failed"
             if name == "ask_user":
                 reply_user = _wait_for_user(task_id, step["id"], "question", str(args.get("question") or ""),
-                                            token, progress)
+                                            token, progress, key=f"step{step['idx']}:ask")
                 step_obs.append(f"user answered: {reply_user.get('text') or ('yes' if reply_user.get('yes') else 'no')}")
                 continue
             if name == "revise_plan":
@@ -392,6 +454,9 @@ def run(request: str, source: str, token, progress=None, task_id: int | None = N
     env = context.environment()
     domains = context.domains(request, env)
     tools = context.narrow_tools(request, registry.for_domains(domains))
+    if context.is_teaching(request):
+        # Teaching is saved, not acted on: memory tools plus read-only tools to look things up.
+        tools = [t for t in tools if t.domain == "memory" or t.permission == "read"]
     found = memory.retrieve(request, _scopes(request, env, domains))
     _set_task(task_id, status="running", environment=env, domain=",".join(domains), memories=found)
     _event(task_id, "context", {"domains": domains, "tools": [t.name for t in tools], "resumed": resumed})
@@ -406,6 +471,8 @@ def run(request: str, source: str, token, progress=None, task_id: int | None = N
     replans = 0
     goal = None
     try:
+        if resumed:
+            _apply_approved(task_id, tools, observations, token, progress)
         while True:
             pending = [s for s in _steps(task_id) if s["status"] in ("pending", "running", "waiting_user")]
             if not pending:
@@ -440,6 +507,8 @@ def run(request: str, source: str, token, progress=None, task_id: int | None = N
                     if rest["status"] == "pending":
                         _set_step(rest["id"], status="skipped")
                 break
+    except NeedsUser as asked:
+        return True, asked.question
     except Cancelled:
         _set_task(task_id, status="cancelled", finished=store.now())
         raise

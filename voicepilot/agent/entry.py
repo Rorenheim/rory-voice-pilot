@@ -39,15 +39,42 @@ def warm_in_background() -> None:
     threading.Thread(target=warm, daemon=True, name="agent-warm").start()
 
 
+_YES = re.compile(r"^\W*(yes|yeah|yep|yup|sure|ok(ay)?|do it|go ahead|confirm(ed)?|approve[ds]?|allow(ed)?|send it|"
+                  r"of course|please do|correct|right)\b", re.I)
+_NO = re.compile(r"^\W*(no|nope|nah|don'?t|do not|cancel|stop|never ?mind|deny|denied|not now|leave it)\b", re.I)
+
+
+def answer_for(text: str) -> bool | None:
+    """True / False when the words answer a yes/no question, else None."""
+    if _NO.search(text):
+        return False
+    if _YES.search(text):
+        return True
+    return None
+
+
 def use_engine(text: str) -> bool:
     if not config.load().get("agent_engine", True):
         return False
+    from voicepilot.agent import engine
+
+    waiting = engine.pending_approval()
+    if waiting:
+        if waiting.get("kind") == "question" or answer_for(text) is not None:
+            return True  # it answers the waiting task
+        engine.drop_waiting(waiting["task_id"])  # a new command replaces the waiting one
+    elif answer_for(text) is not None and len(text.split()) <= 3:
+        return False  # a bare yes/no with nothing waiting is not a task (the old path handles drafts)
     from voicepilot.router import planner, rules
     from voicepilot.skills import answers, htpc, messengers, watch
 
     text = planner.strip_crumbs(text)
     if htpc.blocked(text) or messengers.pending():
         return False
+    from voicepilot.agent import context
+
+    if context.is_teaching(text):
+        return True  # preferences, procedures and corrections are learned by the engine
     if _SEQUENCE.search(text) or len(planner.split(text)) >= 2:
         return True
     if rules.match(text) or watch.match(text):
@@ -62,8 +89,27 @@ def run(text: str, task, progress, trace: dict) -> tuple[bool, str]:
 
     warm()
     trace.update(route="engine", skill="engine")
+    waiting = engine.pending_approval()
+    if waiting:
+        yes = answer_for(text)
+        return resume(waiting["task_id"], True if yes is None else yes, text, task, progress, trace)
     ok, reply = engine.run(text, "voice", task.token, progress=progress)
     recent = engine.recent(1)
     if recent:
         trace["task_id"] = recent[0].get("id")
     return ok, reply
+
+
+def resume(task_id: int, yes: bool, text: str, task, progress, trace: dict) -> tuple[bool, str]:
+    """Record the user's answer and carry on with the waiting task from its saved state."""
+    from voicepilot.agent import engine
+
+    warm()
+    found = engine.get(int(task_id))
+    if not found or found["status"] != "waiting_user":
+        return False, "Nothing is waiting for an answer."
+    engine.answer(task_id, yes, text)
+    trace.update(route="engine", skill="engine", task_id=task_id, answer="yes" if yes else "no")
+    if progress is not None:
+        progress.set_title(found["request"])
+    return engine.run(found["request"], found["source"] or "voice", task.token, progress=progress, task_id=task_id)

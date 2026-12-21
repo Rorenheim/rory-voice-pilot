@@ -95,6 +95,24 @@ def _api(method: str, params: dict) -> dict:
         if found is None:
             raise ValueError("No request with that id.")
         return found
+    if method == "tasks":
+        from voicepilot.agent import engine
+
+        return {"tasks": engine.recent(int(params.get("limit") or 30)), "waiting": engine.pending_approval()}
+    if method == "task":
+        from voicepilot.agent import engine
+
+        found = engine.get(int(params.get("id") or 0))
+        if found is None:
+            raise ValueError("No task with that id.")
+        return found
+    if method == "approve":
+        from voicepilot.agent import entry
+
+        task_id, yes = int(params.get("id") or 0), bool(params.get("yes"))
+        task = pilot.submit(lambda task, trace, progress: entry.resume(task_id, yes, "", task, progress, trace),
+                            "panel", title="yes" if yes else "no")
+        return {"task": task.id if task else None}
     if method == "learned":
         return {"learned": _learned()}
     if method == "learned_delete":

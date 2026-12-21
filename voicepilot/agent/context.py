@@ -180,4 +180,32 @@ def narrow_tools(request: str, tools: list) -> list:
         names = {t.name for t in chosen}
         chosen += [t for t in group if t.name in _ANCHORS.get(domain, ()) and t.name not in names]
         kept.extend(chosen)
-    return kept
+    return gate_lifecycle(request, kept)
+
+
+# Tools that start or stop things, offered only when the request asks for that.
+_LIFECYCLE = {"do_open_game", "do_close_game", "do_pause_game", "do_resume_game", "steam_launch", "steam_close",
+              "steam_cancel_launch", "steam_restart_steam", "steam_suspend", "steam_restart_pc", "steam_shutdown_pc",
+              "steam_apply_updates", "steam_set_offline", "audio_restart_services"}
+_LIFECYCLE_ASKED = re.compile(r"\b(open|launch(?! options?)|start|play|run|boot( up)?|fire up|load( up)?|close|quit|"
+                              r"exit|kill|stop|end|shut|pause|resume|unpause|continue|restart|reboot|sleep|suspend|"
+                              r"offline|online|update steam|apply updates?)\b", re.I)
+_REPAIR_ASKED = re.compile(r"\b(fix|repair|troubleshoot|restart)\b", re.I)
+_REPAIR_TOOLS = {"audio_restart_services"}
+_TEACH = re.compile(r"^\W*(please )?(remember|from now on|always|never|don'?t ever|forget|i prefer|i like|"
+                    r"i want you to|next time|in future|in the future)\b", re.I)
+
+
+def is_teaching(text: str) -> bool:
+    return bool(_TEACH.search(text or ""))
+
+
+def gate_lifecycle(request: str, tools: list) -> list:
+    if is_teaching(request):
+        return [t for t in tools if t.name not in _LIFECYCLE]
+    allowed = set()
+    if _LIFECYCLE_ASKED.search(request or ""):
+        allowed |= _LIFECYCLE - _REPAIR_TOOLS
+    if _REPAIR_ASKED.search(request or ""):
+        allowed |= _REPAIR_TOOLS
+    return [t for t in tools if t.name not in _LIFECYCLE or t.name in allowed]
