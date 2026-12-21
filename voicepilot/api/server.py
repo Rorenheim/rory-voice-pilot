@@ -118,6 +118,31 @@ def _api(method: str, params: dict) -> dict:
         from voicepilot import memory
 
         return memory.listing()
+    if method == "help":
+        from voicepilot.agent import help as assistant_help
+
+        return assistant_help.summary(str(params.get("topic") or ""))
+    if method in ("notes", "note_save", "note_delete", "note_show", "note_hide"):
+        from voicepilot import notes
+
+        note_id = int(params.get("id") or 0)
+        if method == "notes":
+            return {"notes": notes.all_notes(str(params.get("query") or "")), "shown": notes.shown()}
+        if method == "note_save":
+            if note_id:
+                saved = notes.update(note_id, params.get("title"), params.get("body"), params.get("scope"))
+                if saved is None:
+                    raise ValueError("no such note")
+                return saved
+            return notes.create(str(params.get("title") or ""), str(params.get("body") or ""),
+                                str(params.get("scope") or "global"))
+        if method == "note_delete":
+            return {"deleted": notes.delete(note_id)}
+        if method == "note_show":
+            if notes.show(note_id) is None:
+                raise ValueError("no such note")
+            return {"shown": note_id}
+        return {"hidden": notes.hide()}
     if method == "memory_change":
         from voicepilot import memory
 

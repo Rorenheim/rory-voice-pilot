@@ -94,7 +94,8 @@ def _norm(key: str, value) -> str:
         return str(value)
 
 
-@tool("deadlock_set_audio_setting", "game", "Change one of Deadlock's sound settings. key = one of "
+@tool("deadlock_set_audio_setting", "game", "Change Deadlock's own in-game sound settings (master/game volume, music, voice chat, effects, "
+      "mute when unfocused). key = one of "
       + ", ".join(AUDIO_KEYS) + "; value = 0..1 for volumes, true/false for snd_mute_losefocus. "
       "Deadlock must be closed (it rewrites the file when it exits); the old file is backed up.",
       {"key": {"type": "string", "enum": list(AUDIO_KEYS)}, "value": {"type": "string"}}, ["key", "value"],

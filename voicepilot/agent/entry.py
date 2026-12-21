@@ -85,6 +85,10 @@ def answer_for(text: str) -> bool | None:
 def use_engine(text: str) -> bool:
     if not config.load().get("agent_engine", True):
         return False
+    from voicepilot.notes import voice as quick
+
+    if quick.matches(text):
+        return True  # notes and "what can you do" are answered in run() without the LLM
     from voicepilot.agent import engine
 
     waiting = engine.pending_approval()
@@ -116,6 +120,12 @@ def use_engine(text: str) -> bool:
 def run(text: str, task, progress, trace: dict) -> tuple[bool, str]:
     from voicepilot.agent import engine
 
+    from voicepilot.notes import voice as quick
+
+    reply = quick.handle(text)
+    if reply is not None:
+        trace.update(route="quick", skill="notes/help")
+        return True, reply
     warm()
     trace.update(route="engine", skill="engine")
     waiting = engine.pending_approval()

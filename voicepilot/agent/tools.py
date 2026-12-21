@@ -28,6 +28,8 @@ DOMAINS = {
     "gamescope": "Game Mode compositor: FPS limit, scaling/FSR, HDR, VRR, tearing, focused app",
     "desktop": "KDE desktop: windows and apps",
     "memory": "the assistant's memory: preferences and procedures the user teaches",
+    "notes": "the user's written notes: create, add to, list, show on screen, hide, delete",
+    "assistant": "what the assistant itself can do (help)",
 }
 
 
@@ -114,6 +116,7 @@ def load() -> None:
     for module in ("voicepilot.integrations.audio", "voicepilot.integrations.system",
                    "voicepilot.integrations.steam", "voicepilot.adapters.deadlock",
                    "voicepilot.integrations.desktop", "voicepilot.memory.tools",
+                   "voicepilot.notes.tools", "voicepilot.agent.help",
                    "voicepilot.integrations.mcp_tools", "voicepilot.integrations.skills_tools"):
         try:
             importlib.import_module(module)

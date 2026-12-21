@@ -39,6 +39,7 @@ class _Hud:
         self.failed_at = 0.0
         self.thread: threading.Thread | None = None
         self.lock = threading.Lock()
+        self.note_shown = False
 
     # ---- public
     def enabled(self) -> bool:
@@ -74,15 +75,20 @@ class _Hud:
                 state = self.queue.get(timeout=30)
             except queue.Empty:
                 return
-            while True:  # only the newest state matters
+            batch = [state]
+            while True:
                 try:
-                    state = self.queue.get_nowait()
+                    batch.append(self.queue.get_nowait())
                 except queue.Empty:
                     break
-            try:
-                self._send(state)
-            except Exception as exc:  # noqa: BLE001 - the HUD is optional
-                log.debug("hud: %s", exc)
+            # note messages are all sent, in order; of the progress states only the newest matters
+            progress = [st for st in batch if not str(st.get("stage", "")).startswith("note")]
+            keep = [st for st in batch if str(st.get("stage", "")).startswith("note")] + progress[-1:]
+            for state in keep:
+                try:
+                    self._send(state)
+                except Exception as exc:  # noqa: BLE001 - the HUD is optional
+                    log.debug("hud: %s", exc)
 
     def _send(self, state: dict) -> None:
         line = (json.dumps(state) + "\n").encode()
@@ -176,6 +182,26 @@ def listening() -> None:
 
 def hide() -> None:
     _hud.update({"stage": "hide"})
+
+
+def show_note(title: str, body: str) -> None:
+    """A note card under the pill; it stays until hide_note()."""
+    _hud.note_shown = True
+    _hud.update({"stage": "note", "title": title, "body": body})
+
+
+def hide_note() -> None:
+    _hud.note_shown = False
+    _hud.update({"stage": "note_hide"})
+
+
+def note_page(delta: int) -> None:
+    _hud.update({"stage": "note_page", "delta": int(delta)})
+
+
+def note_visible() -> bool:
+    proc = _hud.proc
+    return _hud.note_shown and proc is not None and proc.poll() is None
 
 
 def stop() -> None:

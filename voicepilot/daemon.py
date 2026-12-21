@@ -84,6 +84,11 @@ class Pilot:
         if self.capture.active:
             self.capture.stop("stopped")
             return
+        from voicepilot import notes
+
+        if not self.busy and notes.shown() is not None:
+            notes.hide()  # the first press only takes the note card off the screen
+            return
         if self.busy:
             self.tasks.cancel("interrupted")
             tts.stop()

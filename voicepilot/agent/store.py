@@ -44,6 +44,9 @@ CREATE TABLE IF NOT EXISTS memory_feedback (
   id INTEGER PRIMARY KEY, task_id INTEGER, kind TEXT, text TEXT, applied_to TEXT, created REAL);
 CREATE TABLE IF NOT EXISTS capabilities (
   path TEXT PRIMARY KEY, domain TEXT, status TEXT, detail TEXT, updated REAL);
+CREATE TABLE IF NOT EXISTS notes (
+  id INTEGER PRIMARY KEY, title TEXT NOT NULL, body TEXT NOT NULL DEFAULT '', scope TEXT DEFAULT 'global',
+  created REAL, updated REAL, shown_at REAL);
 CREATE INDEX IF NOT EXISTS steps_task ON steps(task_id, idx);
 CREATE INDEX IF NOT EXISTS events_task ON events(task_id);
 """

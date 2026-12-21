@@ -239,13 +239,22 @@ def _tool_list(tools: list) -> str:
     return "\n".join(f"- {t.name} [{t.permission}]: {t.description}" for t in tools)
 
 
+def _best_hint(request: str, tools: list) -> str:
+    best = context.best_match(request, tools)
+    if not best:
+        return ""
+    return ("\nClosest to the words of the request: " + ", ".join(t.name for t in best)
+            + ". If one of them does what was asked, the plan should end with that tool, not with checks.")
+
+
 def plan(request: str, env: dict, found: dict, tools: list) -> list[str]:
     schema = {"type": "object", "properties": {"steps": {"type": "array", "items": {"type": "string"},
                                                          "maxItems": MAX_STEPS}}, "required": ["steps"]}
     data = model.json_call([
         {"role": "system", "content": PLANNER},
         {"role": "user", "content": f"Request: {request}\nEnvironment: {json.dumps(env)}\n"
-                                    f"Memory:\n{_memory_text(found)}\nTools:\n{_tool_list(tools)}"}], schema, 600)
+                                    f"Memory:\n{_memory_text(found)}\nTools:\n{_tool_list(tools)}"
+                                    f"{_best_hint(request, tools)}"}], schema, 600)
     return [str(s).strip() for s in data.get("steps") or [] if str(s).strip()][:MAX_STEPS] or [request]
 
 

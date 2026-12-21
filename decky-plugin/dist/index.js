@@ -43,6 +43,12 @@ const rpc = {
   discovery: callable("discovery"),
   memory: callable("memory"),
   memoryChange: callable("memory_change"),
+  help: callable("help"),
+  notes: callable("notes"),
+  noteSave: callable("note_save"),
+  noteDelete: callable("note_delete"),
+  noteShow: callable("note_show"),
+  noteHide: callable("note_hide"),
 };
 const titleClass = staticClasses && staticClasses.Title ? staticClasses.Title : "";
 
@@ -259,6 +265,8 @@ function MainPage(props) {
       h(WaitingBox, { go }),
       h(CommandBox, { onSent: refresh })) : null,
     h(PanelSection, { title: "More" },
+      h(Button, { onClick: () => go("notes") }, "Notes"),
+      h(Button, { onClick: () => go("help") }, "What can Rory do?"),
       h(Button, { onClick: () => go("tasks") }, "Tasks"),
       h(Button, { onClick: () => go("memory") }, "Memory"),
       h(Button, { onClick: () => go("system") }, "My system"),
@@ -605,6 +613,91 @@ function MemoryPage(props) {
     }) : []));
 }
 
+// ------------------------------------------------------------------ notes
+const LINE_BREAK = " / ";  // TextField is one line: new lines are shown as " / " while editing
+
+function NotesPage(props) {
+  const [data, setData] = useState(null);
+  const load = async () => {
+    const res = await rpc.notes();
+    setData(res && res.ok ? res.data : { notes: [], shown: null });
+  };
+  useEffect(() => { load(); }, []);
+  const notes = (data && data.notes) || [];
+  return h("div", null,
+    h(BackHeader, { title: "Notes", onBack: () => props.go("main") }),
+    h(PanelSection, null,
+      h(Button, { onClick: () => props.go("note", 0) }, "New note"),
+      data && data.shown ? h(Button, { onClick: async () => { await rpc.noteHide(); load(); } }, "Hide the note on screen") : null,
+      h(Text, { dim: true }, "Or say “take a note: …”, “show my Deadlock note”, “hide note”.")),
+    data === null ? h(PanelSection, null, h(Text, { dim: true }, "Loading…")) : null,
+    data && !notes.length ? h(PanelSection, null, h(Text, { dim: true }, "No notes yet.")) : null,
+    notes.length ? h(PanelSection, { title: `Your notes (${notes.length})` },
+      ...notes.map((n) => h(PanelSectionRow, { key: n.id },
+        h(ButtonItem, { layout: "below", onClick: () => props.go("note", n.id),
+          description: (n.scope && n.scope !== "global" ? n.scope + " · " : "") + (n.body || "").split("\n")[0].slice(0, 80) },
+          (data.shown === n.id ? "● " : "") + n.title)))) : null);
+}
+
+function NotePage(props) {
+  const isNew = !props.id;
+  const [note, setNote] = useState(isNew ? { title: "", body: "", scope: "global" } : null);
+  const [saving, setSaving] = useState(false);
+  useEffect(() => {
+    if (isNew) return;
+    (async () => {
+      const res = await rpc.notes();
+      const found = res && res.ok ? (res.data.notes || []).find((n) => n.id === props.id) : null;
+      setNote(found ? { ...found, body: (found.body || "").split("\n").join(LINE_BREAK) } : { missing: true });
+    })();
+  }, [props.id]);
+  if (!note) return h("div", null, h(BackHeader, { title: "Note", onBack: () => props.go("notes") }),
+    h(PanelSection, null, h(Text, { dim: true }, "Loading…")));
+  if (note.missing) return h("div", null, h(BackHeader, { title: "Note", onBack: () => props.go("notes") }),
+    h(PanelSection, null, h(Text, { dim: true }, "This note is gone.")));
+  const field = (key, label) => h(PanelSectionRow, null, h(TextField, {
+    label, value: note[key] || "",
+    onChange: (e) => setNote({ ...note, [key]: e && e.target ? e.target.value : String(e || "") }) }));
+  const save = async () => {
+    setSaving(true);
+    try {
+      const body = (note.body || "").split(LINE_BREAK.trim()).map((x) => x.trim()).join("\n");
+      const res = await rpc.noteSave(note.id || 0, note.title || "", body, note.scope || "global");
+      if (res && res.ok) props.go("note", res.data.id);
+      else toast("Rory", (res && res.error) || "Could not save the note.");
+    } finally { setSaving(false); }
+  };
+  return h("div", null,
+    h(BackHeader, { title: isNew ? "New note" : note.title, onBack: () => props.go("notes") }),
+    h(PanelSection, null,
+      field("title", "Title"),
+      field("body", "Text (use / for a new line)"),
+      field("scope", "Game (or global)"),
+      h(Button, { disabled: saving || !(note.body || "").trim(), onClick: save }, saving ? "Saving…" : "Save"),
+      isNew ? null : h(Button, { onClick: async () => { await rpc.noteShow(note.id); toast("Rory", "Note on screen. Say “hide note” to close it."); } }, "Show on screen"),
+      isNew ? null : h(Button, { onClick: async () => { await rpc.noteHide(); } }, "Hide from screen"),
+      isNew ? null : h(Button, { onClick: async () => { await rpc.noteDelete(note.id); props.go("notes"); } }, "Delete")),
+    isNew ? null : h(PanelSection, { title: "Preview" },
+      ...(note.body || "").split(LINE_BREAK.trim()).map((line, i) => h(Text, { key: i }, line.trim() || " "))));
+}
+
+// ------------------------------------------------------------------ what can Rory do
+function HelpPage(props) {
+  const [data, setData] = useState(null);
+  useEffect(() => { (async () => {
+    const res = await rpc.help("");
+    setData(res && res.ok ? res.data : { sections: [] });
+  })(); }, []);
+  return h("div", null,
+    h(BackHeader, { title: "What can Rory do?", onBack: () => props.go("main") }),
+    data === null ? h(PanelSection, null, h(Text, { dim: true }, "Loading…")) : null,
+    ...(data ? data.sections.map((sec) => h(PanelSection, { key: sec.title, title: sec.title },
+      ...sec.items.map((item, i) => h("div", { key: i },
+        h(Text, null, item.what),
+        h(Text, { dim: true }, "Say: “" + item.say + "”"))))) : []),
+    h(PanelSection, null, h(Text, { dim: true }, "You can also ask “what can you do with Deadlock?” or “what can you do in Steam?”.")));
+}
+
 // ------------------------------------------------------------------ my system (discovery)
 function SystemPage(props) {
   const [info, setInfo] = useState(null);
@@ -674,6 +767,9 @@ function Content() {
   if (page.name === "tasks") return h(TasksPage, props);
   if (page.name === "task") return h(TaskPage, { ...props, id: page.arg });
   if (page.name === "memory") return h(MemoryPage, props);
+  if (page.name === "notes") return h(NotesPage, props);
+  if (page.name === "note") return h(NotePage, { ...props, id: page.arg });
+  if (page.name === "help") return h(HelpPage, props);
   if (page.name === "system") return h(SystemPage, props);
   if (page.name === "requests") return h(RequestsPage, props);
   if (page.name === "request") return h(RequestPage, { ...props, id: page.arg });

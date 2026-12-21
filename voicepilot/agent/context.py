@@ -16,7 +16,7 @@ log = logging.getLogger("voicepilot")
 _KEYWORDS = {
     "audio": r"\b(sound|audio|volume|mute[ds]?|unmute|hear|silent|quiet|loud|speakers?|headsets?|headphones?|"
              r"output device|pipewire|crackl\w*)\b",
-    "steam": r"\b(steam|library|downloads?|launch options?|proton|compatibility|big picture|store|friends?|"
+    "steam": r"\b(steam|library|downloads?|launch options?|proton|verify|integrity|game files|uninstall|install|compatibility|big picture|store|friends?|"
              r"achievements?|screenshots?|steam input|controller (layout|config\w*)|cloud|startup movie|boot "
              r"(screen|video|movie)|go (offline|online)|music|song|track|install|uninstall|update steam|"
              r"quick access|notifications?|reduce motion|screensaver|messages?|chat|invite|"
@@ -29,6 +29,7 @@ _KEYWORDS = {
     "system": r"\b(crash\w*|logs?|process\w*|cpu|gpu|driver|kernel|error|why|broken|not working|doesn'?t work|"
               r"fix|diagnos\w*|investigate|find out|troubleshoot\w*)\b",
     "memory": r"\b(remember|from now on|always|never|don'?t|do not|prefer|forget|instead)\b",
+    "notes": r"\b(notes?|jot|write (it |this )?down|checklist|notepad)\b",
 }
 
 
@@ -93,7 +94,7 @@ def domains(text: str, env: dict) -> list[str]:
         picked += ["system", "game"]
     if not picked:
         picked = _model_domains(text, env)
-    picked.append("memory")
+    picked += ["memory", "assistant"]  # assistant_help answers "what can you do" mid-task too
     return list(dict.fromkeys(picked))
 
 
@@ -157,6 +158,23 @@ def _words(text: str) -> set[str]:
     return out
 
 
+def _score(want: set, t) -> int:
+    name = set(t.name.lower().split("_")[1:])
+    joined = {t.name.lower().split("_", 1)[-1]}  # "launch_options" style synonyms match the joined name too
+    return 3 * len(want & (name | joined)) + len(want & _words(t.description))
+
+
+def best_match(request: str, tools: list, n: int = 3) -> list:
+    """The tools whose name matches the request's own words: the likely final action."""
+    want = _words(request)
+    # a tool named after the game the request mentions (deadlock_*) is that game's own setting
+    scored = [(_score(want, t) + (3 if t.name.split("_")[0] in want else 0), t) for t in tools
+              if t.domain != "memory"]
+    scored = [(sc, t) for sc, t in scored
+              if sc >= 6 or (sc >= 3 and want & set(t.name.lower().split("_")[1:]) - {"get", "list", "set"})]
+    return [t for _, t in sorted(scored, key=lambda x: -x[0])[:n]]
+
+
 def narrow_tools(request: str, tools: list) -> list:
     """Keep every tool of small domains; for big ones keep the anchors plus the best-matching tools."""
     want = _words(request)
@@ -170,11 +188,7 @@ def narrow_tools(request: str, tools: list) -> list:
             continue
 
         def score(t):
-            name = set(t.name.lower().split("_")[1:])
-            # "launch_options" style synonyms match the joined name too
-            joined = {t.name.lower().split("_", 1)[-1]}
-            desc = _words(t.description)
-            return 3 * len(want & (name | joined)) + len(want & desc)
+            return _score(want, t)
         ranked = sorted(group, key=score, reverse=True)
         chosen = [t for t in ranked[:KEEP] if score(t) > 0]
         names = {t.name for t in chosen}

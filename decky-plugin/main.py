@@ -184,6 +184,25 @@ class Plugin:
         return await _relay("memory_change", {"kind": str(kind), "id": int(id or 0), "action": str(action),
                                               "enabled": bool(enabled)})
 
+    async def help(self, topic: str = ""):  # noqa: A003 - plugin method name
+        return await _relay("help", {"topic": str(topic or "")})
+
+    async def notes(self):
+        return await _relay("notes")
+
+    async def note_save(self, id: int = 0, title: str = "", body: str = "", scope: str = "global"):  # noqa: A002
+        return await _relay("note_save", {"id": int(id or 0), "title": str(title), "body": str(body),
+                                          "scope": str(scope or "global")})
+
+    async def note_delete(self, id: int = 0):  # noqa: A002
+        return await _relay("note_delete", {"id": int(id or 0)})
+
+    async def note_show(self, id: int = 0):  # noqa: A002
+        return await _relay("note_show", {"id": int(id or 0)})
+
+    async def note_hide(self):
+        return await _relay("note_hide")
+
     async def requests(self, limit: int = 30, offset: int = 0):
         return await _relay("requests", {"limit": int(limit or 30), "offset": int(offset or 0)})
 
