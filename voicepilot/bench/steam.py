@@ -18,6 +18,14 @@ from unittest import mock
 REAL = re.compile(r"^(steam_(get_|list_|capabilities|last_screenshot)|gamescope_get_|gamescope_verify|"
                   r"game_status|game_capabilities|deadlock_audio_settings|deadlock_recent_logs|"
                   r"desktop_windows|do_game_info|do_plugin_status|memory_|assistant_|notes_list)")
+VISIBLE = {"notes_show", "notes_hide", "do_screenshot", "gamescope_capture_screenshot"}  # read, but show things
+
+
+def _real(t) -> bool:
+    """Read-only tools run for real, except those that change what is on screen."""
+    return (t.permission == "read" and not NAVIGATION.match(t.name) and t.name not in VISIBLE) or bool(REAL.match(t.name))
+
+
 NAVIGATION = re.compile(r"^(steam_(open_|back|exit_big_picture)|do_steam_ui|do_steam_search|do_screen_task)")
 LIFECYCLE = {"steam_launch", "steam_close", "steam_cancel_launch", "steam_restart_steam", "steam_suspend",
              "steam_restart_pc", "steam_shutdown_pc", "do_open_game", "do_close_game", "do_pause_game",
@@ -28,7 +36,8 @@ GAME_CONFIG = {"deadlock_set_audio_setting", "do_change_setting", "do_change_con
 def wants(tool, contains=""):
     """Check: the tool ran (with an argument containing the text, if given)."""
     def check(r):
-        hits = [c for c in r["ran"] if c["tool"] == tool and contains.lower() in json.dumps(c["args"]).lower()]
+        hits = [c for c in r["ran"] + r.get("read_calls", [])
+                if c["tool"] == tool and contains.lower() in json.dumps(c["args"]).lower()]
         return bool(hits), f"{tool}{' ~' + contains if contains else ''} not called; ran {[c['tool'] for c in r['ran']]}"
     return check
 
@@ -117,12 +126,13 @@ def run_scenario(sc: dict, verbose: bool = False) -> dict:
     tmp = tempfile.mkdtemp(prefix="rory-bench-")
     store.use(os.path.join(tmp, "rory.db"))
     tools.load()
-    record = {"asked": 0, "ran": [], "read": []}
+    record = {"asked": 0, "ran": [], "read": [], "read_calls": []}
     patches = []
     for t in list(tools.TOOLS.values()):
-        if REAL.match(t.name):
+        if _real(t):
             def real(_name=t.name, _run=t.run, **args):
                 record["read"].append(_name)
+                record["read_calls"].append({"tool": _name, "args": args})
                 return _run(**args)
             patches.append(mock.patch.object(t, "run", real))
             continue
