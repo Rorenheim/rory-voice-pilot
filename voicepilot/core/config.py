@@ -36,8 +36,9 @@ DEFAULTS = {
     # default. effort: reasoning effort ("" = provider default). fallback_local: use Ollama if the cloud fails.
     # Intent routing and small text-only calls stay local.
     "cloud": {"provider": "", "model": "", "effort": "low", "fallback_local": True},
-    # "loop" = act, observe, decide (v6); "plan" = the v3-v5 plan-then-steps engine.
-    "engine": "loop",
+    # "steps" = the model plans typed steps once and code runs, retries and checks them (agent/steps.py).
+    # "loop" = the v6 loop, one model decision per action; kept to compare against.
+    "engine": "steps",
     # "regular" = the user's own signed-in browser, operated through the screen tools; "rory" = Rory's own
     # Chrome profile driven over DevTools (needs a one-time Google sign-in there).
     "browser": "regular",

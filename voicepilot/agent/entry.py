@@ -117,8 +117,8 @@ def use_engine(text: str) -> bool:
     text = planner.strip_crumbs(text)
     if htpc.blocked(text) or messengers.pending():
         return False
-    if str(config.load().get("engine") or "loop") == "loop":
-        return True  # one path: the guards above, then the act-observe loop decides everything else
+    if str(config.load().get("engine") or "steps") != "plan":
+        return True  # one path: the guards above, then the planner decides everything else
     from voicepilot.agent import context
 
     if context.is_teaching(text):
@@ -178,7 +178,11 @@ def run(text: str, task, progress, trace: dict) -> tuple[bool, str]:
     if not ok:
         from voicepilot.agent import unknown
 
-        if unknown.should_climb(text, reply, trace.get("task_id")):
+        if str(config.load().get("engine") or "steps") == "steps":
+            # The planner already chose among every tool, screen control included. Clicking around on its own
+            # after a failure does things nobody asked for, so the request is only noted as a gap.
+            unknown.log_gap(text, unknown._tried(trace.get("task_id")), "failed", trace.get("task_id"))
+        elif unknown.should_climb(text, reply, trace.get("task_id")):
             climbed = unknown.climb(text, trace.get("task_id"), task.token, progress)
             if climbed is not None:
                 trace["ladder"] = {"engine_reply": reply[:200]}

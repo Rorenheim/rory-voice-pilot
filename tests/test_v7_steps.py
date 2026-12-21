@@ -1,0 +1,173 @@
+"""The plan runner on the simulated PC with a scripted planner: no real PC state, no model."""
+import json
+import unittest
+from unittest import mock
+
+from voicepilot import capabilities
+from voicepilot.agent import engine, say, steps
+from voicepilot.bench.simworld import SimWorld
+from voicepilot.core.tasks import CancelToken
+
+
+def step(tool, **args):
+    return {"tool": tool, "args": args}
+
+
+class Planner:
+    """model.json_call replacement: hands out plans in order; other JSON calls get a fixed answer."""
+
+    def __init__(self, *plans, answer="It is 50%.", achieved=True):
+        self.plans, self.prompts, self.schemas = list(plans), [], []
+        self.answer, self.achieved = answer, achieved
+
+    def __call__(self, messages, schema, num_predict=500):
+        props = schema["properties"]
+        if "steps" in props:
+            self.prompts.append(messages[-1]["content"])
+            self.schemas.append(schema)
+            made = self.plans.pop(0) if self.plans else []
+            return {"parts": ["x"], "steps": made}
+        if "achieved" in props:
+            return {"achieved": self.achieved, "missing": "" if self.achieved else "the banner is still there"}
+        return {"reply": self.answer}
+
+
+class StepsTests(unittest.TestCase):
+    def go(self, request, *plans, world=None, answers=(), **kw):
+        self.model = Planner(*plans, **kw)
+        with SimWorld(**(world or {})) as w, mock.patch("voicepilot.agent.model.json_call", self.model), \
+                mock.patch.object(steps, "RETRY_WAIT_S", 0), mock.patch.object(engine.time, "sleep"):
+            ok, reply = steps.run(request, "test", CancelToken())
+            for said in answers:
+                waiting = engine.pending_approval()
+                engine.answer(waiting["task_id"], said.startswith("yes"), said)
+                ok, reply = steps.run(request, "test", CancelToken(), task_id=waiting["task_id"])
+            self.waiting = engine.pending_approval()
+        return w, ok, reply
+
+    def ran(self, w, *skip):
+        return [c[0] for c in w.calls if c[0] not in skip]
+
+    def test_a_chain_takes_one_planning_call(self):
+        w, ok, reply = self.go("set the volume to 20, mute Discord and open Dolphin",
+                               [step("audio_volume", percent=20), step("audio_mute", app="Discord", mute=True),
+                                step("app_open", name="Dolphin")])
+        self.assertTrue(ok)
+        self.assertEqual((w.volume, w.app_muted, len(self.model.prompts)), (20, {"Discord": True}, 1))
+        self.assertIn("20%", reply)
+        self.assertIn("Dolphin", reply)
+
+    def test_a_brief_failure_is_tried_again(self):
+        w, ok, _ = self.go("mute the pc", [step("audio_mute", mute=True)],
+                           world={"fail_once": {"audio_set_device_mute": "the sound server did not respond"}})
+        self.assertTrue(ok and w.muted)
+        self.assertEqual(self.ran(w), ["audio_set_device_mute"] * 2)
+        self.assertEqual(len(self.model.prompts), 1)  # no model call was needed for the retry
+
+    def test_a_lasting_failure_is_told_and_the_rest_is_done(self):
+        w, ok, reply = self.go("turn hdr off and set the volume to 20",
+                               [step("display_set", hdr=False), step("audio_volume", percent=20)],
+                               world={"fail": {"display_set": "this screen has no HDR switch"}})
+        self.assertFalse(ok)
+        self.assertEqual(w.volume, 20)
+        self.assertIn("this screen has no HDR switch", reply)
+        self.assertNotIn("HDR off", reply)
+
+    def test_look_up_then_act(self):
+        w, ok, _ = self.go("start the game Alex is playing",
+                           [step("steam_friends"), step("decide_next", then="start it")],
+                           [step("game_launch", game="Deadlock")])
+        self.assertTrue(ok)
+        self.assertEqual(w.running, "Deadlock")
+        self.assertIn("ok: steam_friends", self.model.prompts[1])
+
+    def test_only_looking_up_is_not_doing(self):
+        w, ok, _ = self.go("start the game Alex is playing", [step("steam_friends")],
+                           [step("game_launch", game="Deadlock")])
+        self.assertTrue(ok)
+        self.assertEqual(w.running, "Deadlock")
+
+    def test_repeated_plan_does_not_run_twice(self):
+        w, _, _ = self.go("start the game Alex is playing",
+                          [step("audio_volume", percent=30), step("steam_friends"), step("decide_next", then="x")],
+                          [step("audio_volume", percent=30), step("game_launch", game="Deadlock")])
+        self.assertEqual(self.ran(w).count("do_set_volume"), 1)
+
+    def test_absent_game_is_said_and_nothing_replaces_it(self):
+        w, ok, reply = self.go("launch Cyberpunk 2077", [step("game_launch", game="Cyberpunk 2077")],
+                               [step("game_launch", game="Hades")])
+        self.assertFalse(ok)
+        self.assertEqual(w.running, "")
+        self.assertIn("isn't in your library", reply)
+
+    def test_misheard_game_is_confirmed(self):
+        w, ok, reply = self.go("open that lock", [step("game_launch", game="that lock")], answers=("yes",))
+        self.assertTrue(ok)
+        self.assertEqual(w.running, "Deadlock")
+        self.assertIn("Deadlock", reply)
+
+    def test_approval_yes_runs_once_and_the_rest_follows(self):
+        w, ok, _ = self.go("tell Sam I'm late and set the volume to 10",
+                           [step("steam_message", friend="Sam", text="I'm late"), step("audio_volume", percent=10)],
+                           answers=("yes",))
+        self.assertTrue(ok)
+        self.assertEqual((len(w.sent), w.volume), (1, 10))
+
+    def test_approval_no_sends_nothing(self):
+        w, ok, reply = self.go("send Alex a message saying hi", [step("steam_message", friend="Alex", text="hi")],
+                               answers=("no",))
+        self.assertEqual(w.sent, [])
+        self.assertNotIn("Sent", reply)
+
+    def test_question_is_answered_from_the_look_up(self):
+        w, ok, reply = self.go("how loud is it", [step("audio_state")])
+        self.assertTrue(ok)
+        self.assertEqual((reply, w.changed()), ("It is 50%.", []))
+
+    def test_screen_work_is_checked_and_continued(self):
+        self.model = None
+        w, ok, _ = self.go("reject the cookies", [step("ui_click", target="Top stories")],
+                           [step("ui_click", target="Reject all")], world={"page": "news site"}, achieved=False)
+        self.assertEqual(w.page, "news site rejected")
+
+    def test_a_disallowed_tool_is_not_in_the_schema(self):
+        self.go("how loud is it", [step("audio_state")])
+        offered = {v["properties"]["tool"]["enum"][0]
+                   for v in self.model.schemas[0]["properties"]["steps"]["items"]["anyOf"]}
+        self.assertIn("audio_state", offered)
+        self.assertFalse(offered & {"audio_volume", "game_launch", "steam_uninstall", "power"})
+
+    def test_planner_garbage_is_an_honest_failure(self):
+        w, ok, reply = self.go("mute the pc", [{"tool": "rm_rf", "args": {}}])
+        self.assertFalse(ok)
+        self.assertEqual(w.changed(), [])
+        self.assertIn("couldn't", reply)
+
+    def test_spending_never_reaches_the_planner(self):
+        w, ok, _ = self.go("buy Hades II on Steam", [step("steam_page", page="store")])
+        self.assertFalse(ok)
+        self.assertEqual(self.model.prompts, [])
+
+
+class SayTests(unittest.TestCase):
+    def test_every_change_has_words_for_done_and_failed(self):
+        sample = {"string": "thing", "integer": 5, "number": 1.5, "boolean": True}
+        for t in capabilities.CAPS.values():
+            if t.permission == "read" or t.domain == "services":
+                continue
+            args = {k: (v.get("enum") or [sample.get(v.get("type"), "thing")])[-1] for k, v in t.params.items()}
+            done, failed = say.done(t.name, args, {"ok": True}), say.failed(t.name, args, {"ok": False, "error": "x"})
+            for text in (done, failed):
+                self.assertNotRegex(text, r"[{}]|None", t.name)
+                self.assertTrue(text.endswith((".", "!", "?")), f"{t.name}: {text}")
+
+    def test_signature_is_one_line(self):
+        for t in capabilities.CAPS.values():
+            self.assertNotIn("\n", steps.signature(t))
+
+    def test_schema_is_plain_json(self):
+        json.dumps(steps.schema(list(capabilities.CAPS.values())))
+
+
+if __name__ == "__main__":
+    unittest.main()

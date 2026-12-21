@@ -1,0 +1,138 @@
+"""What Rory says about a finished step, built from the step's own result.
+
+A sentence comes from the tool that ran and what it returned, never from the model, so a reply can't
+claim something that did not happen. Only answers to questions are worded by the model (steps.py).
+"""
+
+from __future__ import annotations
+
+import re
+
+# done sentences per capability; {x} = an argument, "" when it was not given
+DONE = {
+    "app_open": "{name} is open.", "app_close": "{name} is closed.", "window_focus": "{name} is in front.",
+    "game_launch": "{game} is starting.", "game_info": "",
+    "steam_launch_options": "{game}'s launch options are set to {options}.",
+    "steam_uninstall": "Steam is removing {game}.", "steam_verify": "Steam is checking {game}'s files.",
+    "steam_install": "Steam's install window for {game} is open.",
+    "steam_message": "Sent \"{text}\" to {friend}.", "steam_setting": "Steam: {change}, done.",
+    "type_text": "Typed \"{text}\".", "press_keys": "Pressed {keys}.",
+    "web_open": "{site} is open.", "search_web": "Here are the results for {query}.",
+    "web_click": "Clicked {target}.", "ui_click": "Clicked {target}.", "ui_type": "Typed \"{text}\".",
+    "web_type": "Typed \"{text}\".", "ui_key": "Pressed {keys}.", "game_chat": "Said \"{text}\" in the game chat.",
+    "mail_draft": "A draft to {to} is open; nothing is sent yet.", "mail_send": "The email is sent.",
+    "calendar_create": "{title} is in your calendar.", "audio_output": "The sound now comes from {device}.",
+    "game_rebind": "Done: {goal}.", "screen_task": "Done: {goal}.",
+    "memory_save_preference": "I'll remember that.",
+}
+# what the step was, for "I couldn't ..."
+TRY = {
+    "app_open": "open {name}", "app_close": "close {name}", "window_focus": "switch to {name}",
+    "window_minimize": "minimize {name}", "game_launch": "start {game}", "game_close": "close {game}",
+    "game_setting": "change {setting}", "steam_page": "open that Steam page", "steam_setting": "do \"{change}\" in Steam",
+    "steam_install": "install {game}", "steam_uninstall": "uninstall {game}", "steam_verify": "check {game}'s files",
+    "steam_message": "send that to {friend}", "steam_download": "{action} the download",
+    "audio_output": "switch the sound to {device}", "audio_volume": "change the volume",
+    "bluetooth": "{action} {device}", "display_set": "change the display", "display_tune": "change {setting}",
+    "web_open": "open {site}", "search_web": "search for {query}", "ui_click": "click {target}",
+    "web_click": "click {target}", "type_text": "type that", "note": "{action} the note",
+    "reminder": "{action} the reminder", "calendar_create": "add {title}", "mail_send": "send the email",
+    "mail_draft": "write the email", "power": "{action} the PC", "screen_task": "{goal}",
+}
+
+
+def _fill(template: str, args: dict) -> str:
+    text = re.sub(r"\{(\w+)\}", lambda m: str((args or {}).get(m.group(1)) or "").replace("_", " ").strip() or "it",
+                  template)
+    return text[:1].upper() + text[1:]
+
+
+def _special(name: str, a: dict, result: dict) -> str:
+    """Capabilities whose sentence depends on which arguments were given."""
+    if name == "game_close":
+        return f"{a.get('game') or 'The game'} is closed."
+    if name == "window_minimize":
+        who = str(a.get("name") or "all")
+        return "All windows are minimized." if who.lower() in ("all", "everything", "") else f"{who} is minimized."
+    if name == "audio_mute":
+        return f"{a.get('app') or 'The sound'} is {'muted' if a.get('mute') else 'back on'}."
+    if name == "audio_volume":
+        if a.get("percent") is not None:
+            return f"{a.get('app') or 'The volume'} is at {a['percent']}%."
+        after = result.get("after")
+        return f"The volume is at {after}%." if isinstance(after, (int, float)) else f"Turned it {a.get('change') or 'down'}."
+    if name == "steam_page":
+        if a.get("game"):
+            section = str(a.get("section") or "page").replace("_", " ")
+            return f"{a['game']}'s {section} is open in Steam."
+        return f"Steam's {str(a.get('tab') or a.get('page') or 'library')} is open."
+    if name == "steam_download":
+        done = {"pause": "paused", "resume": "running again", "queue": "queued", "remove": "removed from the list"}
+        if a.get("action") in done:
+            return (f"{a['game']}'s download is" if a.get("game") else "All downloads are") + f" {done[a['action']]}."
+    if name == "steam_music":
+        return {"next": "Next track.", "previous": "Previous track."}.get(str(a.get("action")), "Done.")
+    if name == "note":
+        title = str(a.get("title") or "").strip()
+        return {"create": "Saved the note" + (f" {title}." if title else "."), "append": f"Added it to {title or 'the note'}.",
+                "show": "The note is on the screen.", "hide": "The note is hidden.",
+                "delete": f"Deleted {title or 'the note'}."}.get(str(a.get("action")), "")
+    if name == "reminder":
+        if a.get("action") == "set":
+            return f"I'll remind you {a.get('when') or ''}: {a.get('text') or 'time is up'}.".replace("  ", " ")
+        if a.get("action") == "cancel":
+            return "The reminder is cancelled."
+    if name == "bluetooth" and a.get("action") in ("connect", "disconnect"):
+        return f"{a.get('device') or 'It'} is {a['action']}ed."
+    if name == "display_set":
+        parts = [str(a["resolution"])] if a.get("resolution") else []
+        parts += [f"{a['refresh']} Hz"] if a.get("refresh") else []
+        parts += [f"HDR {'on' if a['hdr'] else 'off'}"] if a.get("hdr") is not None else []
+        parts += [f"{a['scale']}x scaling"] if a.get("scale") else []
+        return f"The display is set to {', '.join(parts)}." if parts else ""
+    if name == "display_tune":
+        return f"{str(a.get('setting') or '').replace('_', ' ').replace('fps', 'FPS').replace('vrr', 'VRR').capitalize() if a.get('setting') not in ('vrr', 'fps_limit') else {'vrr': 'VRR', 'fps_limit': 'The FPS limit'}[a['setting']]} is set to {a.get('value')}."
+    if name == "game_setting":
+        value = str(a.get("value") or "").strip()
+        return f"{str(a.get('setting') or 'The setting').capitalize()} is " + (f"set to {value}." if value else "changed.")
+    if name == "power":
+        return "The PC is restarting." if a.get("action") == "restart" else "The PC is shutting down."
+    if name == "game_menu":
+        return "The game's menu is open." if a.get("action") != "close" else "The game's menu is closed."
+    return ""
+
+
+def done(name: str, args: dict, result: dict) -> str:
+    text = _special(name, args or {}, result or {})
+    if not text and DONE.get(name):
+        text = _fill(DONE[name], args)
+    if not text:
+        message = result.get("message") or result.get("summary")
+        text = message if isinstance(message, str) and 3 < len(message) < 240 else "Done."
+    if result.get("note") and result.get("verified") is None and "accepted" in str(result.get("check") or ""):
+        text += f" {result['note']}"
+    return text
+
+
+_NOISE = re.compile(r"^(RuntimeError|ValueError|TimeoutError|Exception|TypeError|KeyError|OSError): ", re.I)
+
+
+def why(result: dict) -> str:
+    """The reason a tool gave, as a clause without its final full stop."""
+    for key in ("reason", "error", "why", "message", "check"):
+        text = result.get(key)
+        if isinstance(text, str) and text.strip() and "Traceback" not in text:
+            text = _NOISE.sub("", re.sub(r"\s+", " ", text).strip()).rstrip(".")
+            return text[:200]
+    return ""
+
+
+def failed(name: str, args: dict, result: dict) -> str:
+    reason = why(result)
+    if reason.startswith("the user declined"):
+        return "Okay, I left it."
+    if reason and re.search(r"\b(isn't|is not) in your library\b", reason):
+        return reason[:1].upper() + reason[1:] + "."
+    what = _fill(TRY.get(name) or name.replace("_", " "), args)
+    what = what[:1].lower() + what[1:] if TRY.get(name, "x")[:1] != "{" else what
+    return f"I couldn't {what}" + (f": {reason}." if reason else ".")

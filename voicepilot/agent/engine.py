@@ -814,7 +814,12 @@ def run(request: str, source: str, token, progress=None, task_id: int | None = N
     """Plan (or resume) and execute a task. Returns (ok, reply for the user)."""
     from voicepilot.core import config
 
-    if str(config.load().get("engine") or "loop") == "loop":
+    kind = str(config.load().get("engine") or "steps")
+    if kind == "steps":
+        from voicepilot.agent import steps
+
+        return steps.run(request, source, token, progress, task_id)
+    if kind == "loop":
         from voicepilot.agent import loop
 
         return loop.run(request, source, token, progress, task_id)
