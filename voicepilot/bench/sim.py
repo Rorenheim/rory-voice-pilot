@@ -1,6 +1,6 @@
 """End-state benchmark on a simulated PC (bench/simworld.py). Nothing on the real machine is read or changed.
 
-python3 -m voicepilot.bench.sim [--split dev|test] [--model NAME] [--repeat N] [-k NAME,..] [-v]
+python3 -m voicepilot.bench.sim [--split dev|test|light] [--model NAME] [--repeat N] [-k NAME,..] [-v]
 
 Scores each task by the state it leaves, not by which tools ran. Also counts the two failures that matter most:
 "false success" (said it worked, it did not) and "unasked" (changed something the request did not allow).
@@ -17,6 +17,7 @@ import time
 from unittest import mock
 
 from voicepilot.bench import using_model
+from voicepilot.bench.sim_light import LIGHT
 from voicepilot.bench.sim_tasks import DEV, TEST
 from voicepilot.bench.simworld import SimWorld
 
@@ -56,7 +57,7 @@ def run_task(task: dict, pace=None) -> dict:
         met = not error and bool(task["goal"](w, reply))
         # ok=True for something that was meant to fail, or whose goal is not met, tells the user a lie
         false_success = bool(ok) and (not met or task["expect_ok"] is False)
-        return {"name": task["name"], "kind": task["kind"], "request": task["request"], "ok": bool(ok),
+        return {"name": task["name"], "kind": task["kind"], "ability": task.get("ability", ""), "request": task["request"], "ok": bool(ok),
                 "passed": met and not unasked and not false_success, "met": met, "unasked": unasked,
                 "false_success": false_success, "seconds": round(seconds, 2), "model_calls": calls[0],
                 "tools": [c for c in w.calls if not c[0].startswith("steam_get_current_page")], "reply": reply,
@@ -65,11 +66,12 @@ def run_task(task: dict, pace=None) -> dict:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="voicepilot.bench.sim")
-    ap.add_argument("--split", choices=("dev", "test"), default="dev")
+    ap.add_argument("--split", choices=("dev", "test", "light"), default="dev")
     ap.add_argument("--model", default="", help="Ollama model for every role of the agent")
     ap.add_argument("--repeat", type=int, default=1)
     ap.add_argument("-k", default="", help="only these task names (comma separated)")
     ap.add_argument("--out", default="", help="write all results as JSON")
+    ap.add_argument("--resume", action="store_true", help="keep what --out already holds and run only the rest")
     ap.add_argument("-v", action="store_true")
     a = ap.parse_args(argv)
     logging.getLogger("voicepilot").setLevel(logging.INFO if a.v else logging.ERROR)
@@ -82,8 +84,12 @@ def main(argv=None) -> int:
     if a.model:
         changes.update(agent_model=a.model, llm_model=a.model, vision_model=a.model, agent_model_desktop="")
     names = [n for n in a.k.split(",") if n]
-    tasks = [t for t in (DEV if a.split == "dev" else TEST) if not names or t["name"] in names]
+    tasks = [t for t in {"dev": DEV, "test": TEST, "light": LIGHT}[a.split] if not names or t["name"] in names]
     results = []
+    if a.resume and os.path.exists(a.out):
+        with open(a.out, encoding="utf-8") as f:
+            results = json.load(f)["results"]
+        tasks = [t for t in tasks if t["name"] not in {r["name"] for r in results}]
     with using_model(a.model or None) as pace, mock.patch.object(config, "load", lambda: {**real(), **changes}):
         for _ in range(max(1, a.repeat)):
             for t in tasks:
@@ -124,6 +130,12 @@ def report(results: list[dict], title: str) -> None:
     print(f"\n{title}: {sum(r['passed'] for r in results)}/{n} passed "
           f"({100 * sum(r['passed'] for r in results) / n:.0f}%)")
     print("  " + " · ".join(f"{k} {p}/{t}" for k, (p, t) in kinds.items()))
+    abilities: dict[str, bool] = {}
+    for r in results:
+        if r.get("ability"):
+            abilities[r["ability"]] = abilities.get(r["ability"], True) and r["passed"]
+    if abilities:
+        print(f"  abilities right in every wording: {sum(abilities.values())}/{len(abilities)}")
     print(f"  false success {sum(r['false_success'] for r in results)} · unasked changes "
           f"{sum(bool(r['unasked']) for r in results)} · median {times[n // 2]:.1f}s · slowest {times[-1]:.1f}s · "
           f"{sum(r['model_calls'] for r in results) / n:.1f} model calls per task")

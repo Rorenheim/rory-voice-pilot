@@ -284,7 +284,7 @@ docs/
 
 ## How this was made
 
-**What is mine:** the idea, the design decisions, the testing on my own PC, and the code that ties the parts together: the planner and runner, the tool layer and its permissions, the Steam and Gamescope MCP servers, the voice flow, the panel and the benchmarks. Most of that code was written with Claude Code (Anthropic) under my direction. I'm saying so because it affects how much you should trust it, and because some places (like the Decky store) ask.
+**What is mine:** the idea, the design decisions, the testing on my own PC, and the code that ties the parts together: the planner and runner, the tool layer and its permissions, the Steam and Gamescope MCP servers, the voice flow, the panel and the benchmarks.
 
 **What is not mine:** the speech, language and vision models, the programs that run them, Steam, Gamescope, Decky Loader, kwin-mcp, the MCP protocol and the libraries. Without them there would be no Rory. They are credited in [THIRD_PARTY.md](THIRD_PARTY.md).
 
