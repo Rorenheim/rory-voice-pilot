@@ -84,6 +84,7 @@ class SimWorld:
         self.steam_page, self.steam_settings, self.launch_options, self.compat = "", [], {}, {}
         self.downloads = {"Hades": "downloading", "Stardew Valley": "queued"}
         self.offline = False
+        self.big_picture = False
         self.library_tags, self.shortcuts, self.invited = {}, [], []
         self.controller_on, self.wifi, self.network, self.switched_to, self.screenshots = True, True, "Homebase", "", 0
         self.notes, self.shown_note = {}, None
@@ -313,6 +314,21 @@ class SimWorld:
 
     def steam_identify_controller(self):
         return {"ok": True, "verified": None}
+
+    def steam_open_big_picture(self):
+        self.big_picture = True
+        return self._ok(False, True)
+
+    def steam_exit_big_picture(self):
+        self.big_picture = False
+        return self._ok(True, False)
+
+    def steam_check_for_updates(self):
+        return {"ok": True, "message": "Steam is up to date."}
+
+    def steam_restart_steam(self):
+        self.power.append("restart steam")
+        return {"ok": True}
 
     def network_status(self):
         return {"ok": True, "online": True, "connected": [{"kind": "wifi", "network": "Homebase"}], "wifi": "on"}

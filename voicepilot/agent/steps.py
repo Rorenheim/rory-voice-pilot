@@ -175,12 +175,20 @@ _CHOICE_ASKED = {
     ("steam_client", "go_offline"): re.compile(r"\boff ?line\b", re.I),
     ("steam_client", "go_online"): re.compile(r"\b(on ?line|offline mode|reconnect)\b", re.I),
     ("steam_client", "restart_steam"): re.compile(r"\b(re-?start|re-?open|re-?launch|reboot)\b", re.I),
+    ("steam_client", "open_big_picture"): re.compile(r"\b(big ?picture|controller mode|tv mode|full ?screen)\b", re.I),
+    ("steam_client", "exit_big_picture"): re.compile(r"\b(big ?picture|controller mode|tv mode|full ?screen)\b", re.I),
     ("steam_download", "remove"): re.compile(r"\b(remove|cancel|delete|clear|drop|stop)\b", re.I),
     ("note", "delete"): re.compile(r"\b(delete|remove|trash|throw|get rid|erase|clear)\b", re.I),
 }
 
 
+_STEAM_PAGE = re.compile(r"\b(library|store|downloads?|friends?|news|achievements|wishlist|workshop|community|market|"
+                         r"profile|screenshots|settings|page)\b", re.I)
+
+
 def _unasked_choice(name: str, args: dict, request: str) -> bool:
+    if name in ("window_focus", "app_open") and str(args.get("name") or "").strip().lower() == "steam":
+        return bool(_STEAM_PAGE.search(request))  # a page was asked for, not just the window
     asked = _CHOICE_ASKED.get((name, str(args.get("action") or "")))
     return asked is not None and not asked.search(request)
 
@@ -466,8 +474,8 @@ def _carry_out(job: Run, tools: list, by_name: dict, background: str) -> tuple[b
             if odd and garbled < 2:  # the part it was meant for is still open: plan again, without running half
                 garbled += 1
                 refused = {odd[0][0]}
-                problem = (f"Your last plan used {odd[0][0]} {odd[0][1].get('action')}, which the user did not ask for. "
-                           "Use the tool made for each part.")
+                problem = (f"Your last plan used {odd[0][0]}({E._compact(odd[0][1], 80)}), which is not what the user "
+                           "asked for. Use the tool made for each part.")
                 continue
             if len(steps) == 1 and steps[0][0] in IN_WORDS and job.rounds == 1:
                 steps = [(steps[0][0], {**steps[0][1], IN_WORDS[steps[0][0]]: job.request})]
