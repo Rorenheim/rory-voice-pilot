@@ -8,6 +8,7 @@ A capability that cannot work here returns unsupported with the reason, so Rory 
 from __future__ import annotations
 
 import logging
+import re
 import urllib.parse
 
 from voicepilot.agent import tools as registry
@@ -146,7 +147,7 @@ def _game_launch(game):
     return call("steam_launch", game=game)
 
 
-@cap("game_close", "games", "Quit a running game (game = \"\" for the one running now).", {"game": S}, [],
+@cap("game_close", "games", "Quit, exit or close a running game (game empty = the one running now).", {"game": S}, [],
      "reversible")
 def _game_close(game=""):
     return call("steam_close", game=game) if game else call("do_close_game", game="")
@@ -182,17 +183,25 @@ def _steam_page(page="", tab="", game="", section=""):
     return call("steam_open_page", page=page or "library", tab=tab)
 
 
-@cap("steam_setting", "steam", "Change one of Steam's own settings, in words ('turn on Reduce Motion').",
+@cap("steam_setting", "steam", "Change one of Steam's own settings, in words: startup movie, overlay, "
+     "Reduce Motion, download limits, notifications, language...",
      {"change": S}, ["change"], "reversible")
 def _steam_setting(change):
     return call("steam_set_setting", request=change)
 
 
-@cap("steam_download", "steam", "Downloads and updates: list, pause, resume, queue or remove one game's.",
+@cap("steam_download", "steam", "Downloads and updates: list, pause, resume, queue or remove. "
+     "game = only that game's; empty = all of them.",
      {"action": enum("list", "pause", "resume", "queue", "remove"), "game": S}, ["action"], "reversible")
 def _steam_download(action, game=""):
-    if action == "list" or not game:
+    if str(game).strip().lower() in ("all", "everything", "all of them", "downloads", "all downloads"):
+        game = ""
+    if action == "list":
         return call("steam_get_downloads")
+    if not game:
+        if action in ("pause", "resume"):
+            return call("steam_pause_all_downloads", paused=action == "pause")
+        return unsupported(f"which game's download should I {action}?")
     return call(f"steam_{action}_download", game=game)
 
 
@@ -216,6 +225,26 @@ def _steam_verify(game):
      {"game": S, "options": S}, ["game", "options"], "reversible")
 def _steam_launch_options(game, options):
     return call("steam_set_launch_options", game=game, options=options)
+
+
+@cap("steam_proton", "steam", "Choose the Proton version (compatibility tool) a game runs with, e.g. 'Proton Experimental' "
+     "or 'GE-Proton'. version 'default' = Steam's choice.", {"game": S, "version": S}, ["game", "version"], "reversible")
+def _steam_proton(game, version):
+    if str(version).strip().lower() in ("", "default", "none", "steam's choice", "automatic"):
+        return call("steam_clear_compat_tool", game=game)
+    return call("steam_set_compat_tool", game=game, tool=version)
+
+
+_CLIENT = {"go_offline": ("steam_set_offline", {"offline": True}), "go_online": ("steam_set_offline", {"offline": False}),
+           "check_updates": ("steam_check_for_updates", {}), "restart_steam": ("steam_restart_steam", {}),
+           "open_big_picture": ("steam_open_big_picture", {}), "exit_big_picture": ("steam_exit_big_picture", {})}
+
+
+@cap("steam_client", "steam", "The Steam client itself: go offline or online, check for client updates, restart Steam, "
+     "open or leave Big Picture.", {"action": enum(*_CLIENT)}, ["action"], "reversible")
+def _steam_client(action):
+    tool, args = _CLIENT[action]
+    return call(tool, **args)
 
 
 @cap("steam_friends", "steam", "The user's Steam friends and what they're playing.", {"online_only": B})
@@ -439,7 +468,7 @@ def _display_state():
 
 
 @cap("display_set", "display", "Change the screen: resolution ('1080p', '4k', '2560x1440'), refresh (Hz), "
-     "hdr (on/off), scale (desktop only).", {"resolution": S, "refresh": I, "hdr": B, "scale": {"type": "number"}},
+     "hdr (turn HDR on or off), scale (desktop only).", {"resolution": S, "refresh": I, "hdr": B, "scale": {"type": "number"}},
      [], "reversible")
 def _display_set(resolution="", refresh=None, hdr=None, scale=None):
     if _session() != "gamescope":
@@ -461,7 +490,15 @@ def _display_set(resolution="", refresh=None, hdr=None, scale=None):
         results.append(unsupported("scale is a desktop setting; Game Mode scales each game instead"))
     if not results:
         return unsupported("nothing to change was given")
-    return {"ok": all(r.get("ok") for r in results), "results": results}
+    out = {"ok": all(r.get("ok") for r in results), "results": results}
+    marks = [r["verified"] for r in results if "verified" in r]
+    if marks:
+        out["verified"] = False if False in marks else None if None in marks else True
+    bad = next((r for r in results if not r.get("ok")), None)
+    if bad:
+        out["reason"] = str(bad.get("reason") or bad.get("error") or "")
+        out["unsupported"] = bool(bad.get("unsupported") or bad.get("status") == "unsupported")
+    return out
 
 
 _TUNE = {"fps_limit": ("gamescope_set_fps_limit", "fps", int), "vrr": ("gamescope_set_vrr", "enabled", bool),
@@ -469,24 +506,33 @@ _TUNE = {"fps_limit": ("gamescope_set_fps_limit", "fps", int), "vrr": ("gamescop
          "brightness": ("gamescope_set_brightness", "percent", int),
          "low_latency": ("gamescope_set_low_latency", "enabled", bool),
          "tearing": ("gamescope_set_tearing", "allowed", bool), "scaling": ("gamescope_set_scaling", "filter", str)}
+_ON = {"1", "true", "on", "yes", "enable", "enabled", "allow", "allowed"}
+_OFF = {"0", "false", "off", "no", "none", "disable", "disabled", "unlimited", "remove"}
 
 
-@cap("display_tune", "display", "Game Mode picture options: fps_limit (0 = none), vrr, night_mode (0-100), "
+@cap("display_tune", "display", "Picture options: hdr (on/off), and in Game Mode fps_limit (0 = none), vrr, night_mode (0-100), "
      "brightness (%), low_latency, tearing, scaling (fsr, nis, linear, nearest, pixel).",
-     {"setting": enum(*_TUNE), "value": S}, ["setting", "value"], "reversible")
+     {"setting": enum("hdr", *_TUNE), "value": S}, ["setting", "value"], "reversible")
 def _display_tune(setting, value):
+    if setting == "hdr":
+        text = str(value).strip().lower()
+        return _display_set(hdr=text in _ON) if text in _ON | _OFF else {"ok": False, "error": "hdr needs on or off"}
     if _session() != "gamescope":
         return unsupported(f"{setting.replace('_', ' ')} is a Game Mode (gamescope) option; on the desktop it "
                            "is set in the game or in KDE's display settings")
     tool, arg, kind = _TUNE[setting]
     text = str(value).strip().lower()
+    number = re.fullmatch(r"(\d{1,4})(?:\.\d+)?\s*(%|percent|fps|hz|frames?.*)?", text)
     if kind is bool:
-        v = text in ("1", "true", "on", "yes", "enable", "enabled")
-    elif kind is int:
-        digits = "".join(ch for ch in text if ch.isdigit())
-        v = int(digits) if digits else (0 if text in ("off", "none", "no") else 100)
+        v = True if text in _ON else False if text in _OFF else None
+    elif kind is int:  # "on" has a sensible meaning only for night mode; never guess a number
+        v = int(number.group(1)) if number else 0 if text in _OFF and setting != "brightness" else \
+            50 if text in _ON and setting == "night_mode" else None
     else:
-        v = text
+        v = text or None
+    if v is None:
+        return {"ok": False, "error": f"{setting} needs " + ("on or off" if kind is bool else "a number")
+                + f", not '{text[:30]}'"}
     return call(tool, **{arg: v})
 
 
@@ -497,10 +543,10 @@ def _system_info():
     return call("system_facts")
 
 
-@cap("power", "system", "Restart or shut down the PC.", {"action": enum("restart", "shutdown")}, ["action"],
-     "sensitive")
+@cap("power", "system", "Put the PC to sleep, restart it or shut it down.", {"action": enum("sleep", "restart", "shutdown")},
+     ["action"], "sensitive")
 def _power(action):
-    return call("steam_restart_pc" if action == "restart" else "steam_shutdown_pc")
+    return call({"sleep": "steam_suspend", "restart": "steam_restart_pc"}.get(action, "steam_shutdown_pc"))
 
 
 # ---- registry hooks

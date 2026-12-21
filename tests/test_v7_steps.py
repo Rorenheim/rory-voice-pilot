@@ -149,6 +149,49 @@ class StepsTests(unittest.TestCase):
         self.assertEqual(self.model.prompts, [])
 
 
+    def test_pause_without_a_game_pauses_everything(self):
+        w, ok, reply = self.go("pause my downloads", [step("steam_download", action="pause")])
+        self.assertTrue(ok)
+        self.assertEqual(set(w.downloads.values()), {"paused"})
+
+    def test_values_are_never_guessed(self):
+        w, ok, _ = self.go("limit the fps", [step("display_tune", setting="fps_limit", value="something")],
+                           world={"session": "gamescope", "running": "Hades"})
+        self.assertFalse(ok)
+        self.assertIsNone(w.tune.get("fps_limit"))
+
+    def test_garbled_value_is_planned_again(self):
+        w, ok, _ = self.go("limit the fps to 60",
+                           [step("display_tune", setting="fps_limit", value='}}]}**Note**: the user')],
+                           [step("display_tune", setting="fps_limit", value="60")],
+                           world={"session": "gamescope", "running": "Hades"})
+        self.assertTrue(ok)
+        self.assertEqual(w.tune["fps_limit"], 60)
+
+    def test_a_value_it_cannot_know_yet_waits_for_the_look_up(self):
+        w, _, _ = self.go("read the mail from Alex and save a note with when it starts",
+                          [step("mail_open"), step("note", action="create", title="Beta", text="[from the email]")],
+                          [step("note", action="create", title="Beta", text="Friday 6 pm")])
+        self.assertIn("Friday", str(w.notes))
+        self.assertNotIn("[", str(w.notes))
+
+    def test_unusual_words_still_get_the_right_tool(self):
+        w, ok, _ = self.go("ditch Cuphead, I'm bored", [step("game_close", game="Cuphead")],
+                           world={"running": "Cuphead"})
+        self.assertTrue(ok)
+        self.assertEqual(w.running, "")
+
+    def test_a_game_nobody_named_is_not_started(self):
+        w, _, _ = self.go("I'm bored", [step("game_launch", game="Stardew Valley")])
+        self.assertEqual(w.launched, [])
+
+    def test_power_and_installs_must_be_asked_for(self):
+        tools = {t.name for t in steps.allowed_tools("open youtube", {}, 0)}
+        self.assertIn("web_open", tools)
+        self.assertFalse(tools & {"power", "steam_install", "steam_uninstall"})
+        self.assertIn("power", {t.name for t in steps.allowed_tools("shut down the pc", {}, 0)})
+
+
 class SayTests(unittest.TestCase):
     def test_every_change_has_words_for_done_and_failed(self):
         sample = {"string": "thing", "integer": 5, "number": 1.5, "boolean": True}

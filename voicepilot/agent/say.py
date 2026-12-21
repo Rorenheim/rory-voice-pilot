@@ -15,14 +15,15 @@ DONE = {
     "steam_launch_options": "{game}'s launch options are set to {options}.",
     "steam_uninstall": "Steam is removing {game}.", "steam_verify": "Steam is checking {game}'s files.",
     "steam_install": "Steam's install window for {game} is open.",
-    "steam_message": "Sent \"{text}\" to {friend}.", "steam_setting": "Steam: {change}, done.",
+    "steam_message": "Sent \"{text}\" to {friend}.", 
     "type_text": "Typed \"{text}\".", "press_keys": "Pressed {keys}.",
     "web_open": "{site} is open.", "search_web": "Here are the results for {query}.",
     "web_click": "Clicked {target}.", "ui_click": "Clicked {target}.", "ui_type": "Typed \"{text}\".",
     "web_type": "Typed \"{text}\".", "ui_key": "Pressed {keys}.", "game_chat": "Said \"{text}\" in the game chat.",
     "mail_draft": "A draft to {to} is open; nothing is sent yet.", "mail_send": "The email is sent.",
     "calendar_create": "{title} is in your calendar.", "audio_output": "The sound now comes from {device}.",
-    "game_rebind": "Done: {goal}.", "screen_task": "Done: {goal}.",
+    "mail_open": "Gmail is open.", "calendar_open": "Your calendar is open.",
+    "steam_proton": "{game} will run with {version}.", 
     "memory_save_preference": "I'll remember that.",
 }
 # what the step was, for "I couldn't ..."
@@ -32,6 +33,7 @@ TRY = {
     "game_setting": "change {setting}", "steam_page": "open that Steam page", "steam_setting": "do \"{change}\" in Steam",
     "steam_install": "install {game}", "steam_uninstall": "uninstall {game}", "steam_verify": "check {game}'s files",
     "steam_message": "send that to {friend}", "steam_download": "{action} the download",
+    "steam_proton": "change {game}'s Proton version", "steam_client": "{action} in Steam",
     "audio_output": "switch the sound to {device}", "audio_volume": "change the volume",
     "bluetooth": "{action} {device}", "display_set": "change the display", "display_tune": "change {setting}",
     "web_open": "open {site}", "search_web": "search for {query}", "ui_click": "click {target}",
@@ -64,7 +66,7 @@ def _special(name: str, a: dict, result: dict) -> str:
     if name == "steam_page":
         if a.get("game"):
             section = str(a.get("section") or "page").replace("_", " ")
-            return f"{a['game']}'s {section} is open in Steam."
+            return f"{a['game']}'s {section} {'are' if section.endswith('s') else 'is'} open in Steam."
         return f"Steam's {str(a.get('tab') or a.get('page') or 'library')} is open."
     if name == "steam_download":
         done = {"pause": "paused", "resume": "running again", "queue": "queued", "remove": "removed from the list"}
@@ -91,12 +93,20 @@ def _special(name: str, a: dict, result: dict) -> str:
         parts += [f"{a['scale']}x scaling"] if a.get("scale") else []
         return f"The display is set to {', '.join(parts)}." if parts else ""
     if name == "display_tune":
-        return f"{str(a.get('setting') or '').replace('_', ' ').replace('fps', 'FPS').replace('vrr', 'VRR').capitalize() if a.get('setting') not in ('vrr', 'fps_limit') else {'vrr': 'VRR', 'fps_limit': 'The FPS limit'}[a['setting']]} is set to {a.get('value')}."
+        label = {"vrr": "VRR", "hdr": "HDR", "fps_limit": "The FPS limit"}.get(
+            str(a.get("setting")), str(a.get("setting") or "It").replace("_", " ").capitalize())
+        value = str(a.get("value") or "").strip()
+        return f"{label} is {value.lower()}." if value.lower() in ("on", "off") else f"{label} is set to {value}."
     if name == "game_setting":
         value = str(a.get("value") or "").strip()
         return f"{str(a.get('setting') or 'The setting').capitalize()} is " + (f"set to {value}." if value else "changed.")
     if name == "power":
-        return "The PC is restarting." if a.get("action") == "restart" else "The PC is shutting down."
+        return {"restart": "The PC is restarting.", "sleep": "Good night."}.get(str(a.get("action")), "The PC is shutting down.")
+    if name == "steam_client":
+        return {"go_offline": "Steam is offline now.", "go_online": "Steam is back online.",
+                "check_updates": "Steam is checking for updates.", "restart_steam": "Steam is restarting.",
+                "open_big_picture": "Big Picture is open.", "exit_big_picture": "Big Picture is closed."
+                }.get(str(a.get("action")), "")
     if name == "game_menu":
         return "The game's menu is open." if a.get("action") != "close" else "The game's menu is closed."
     return ""

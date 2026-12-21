@@ -38,6 +38,7 @@ RETRY_WAIT_S = 1.0
 SCREEN = {"ui_click", "ui_type", "ui_key", "ui_scroll", "web_click", "web_type", "screen_task", "game_menu"}
 # "read" tools that still do what was asked when it was "open ...": they are the action, not a look-up.
 OPENS = SCREEN | {"steam_page", "mail_open", "calendar_open"}
+LONG_TEXT = {"text", "body", "details", "message"}  # arguments that may hold more than a line
 LOOKS = {"ui_look", "web_look", "web_read"}
 
 PROMPT = """You are the planner of Rory, a voice assistant that operates a Linux gaming PC (Steam, games, the KDE
@@ -58,6 +59,7 @@ Rules:
 - Pick the tool that does it directly. ui_click and screen_task are only for things no other tool covers.
 - "it", "that game" and similar mean what the state below shows (the running game, the open page).
 - A game is running and the user does not say Steam: "settings", "menu" and "controls" mean that game's own.
+- With a web page open, "go to Sport" means the link Sport on that page (a click), unless it names a website.
 - A question needs the tool that reads the answer, never one that changes something.
 - Leave out optional arguments the user did not give.
 
@@ -106,7 +108,10 @@ def _step_schema(name: str, params: dict, required: list) -> dict:
         spec = {k: v for k, v in spec.items() if k in ("type", "enum", "items", "properties", "required", "anyOf")}
         if isinstance(spec.get("enum"), list):
             spec["enum"] = [v for v in spec["enum"] if v != ""] or spec["enum"]
-        props[key] = spec or {"type": "string"}
+        spec = spec or {"type": "string"}
+        if spec.get("type") == "string" and "enum" not in spec and key not in LONG_TEXT:
+            spec["maxLength"] = 160
+        props[key] = spec
     return {"type": "object", "properties": {
         "tool": {"type": "string", "enum": [name]},
         "args": {"type": "object", "properties": props, "required": list(required or []),
@@ -124,12 +129,63 @@ def schema(tools: list, controls=tuple(CONTROL)) -> dict:
 
 
 def allowed_tools(request: str, found: dict, task_id: int) -> list:
-    """Every capability this request may use. What it may not use is left out of the schema, not just the prompt."""
+    """Every capability this request may use. What it may not use is left out of the schema, not just the prompt.
+
+    Words can't tell which tool fits ("ditch Cuphead" closes it), so only tools that must be asked for outright
+    are held back by wording. Which game is meant is checked on the planned step instead (_unasked_game)."""
     from voicepilot import capabilities
-    from voicepilot.agent import loop
+    from voicepilot.agent import conversation, loop
 
     tools = capabilities.for_groups(list(capabilities.GROUPS))
-    return loop._narrow_services(request, loop._filter(request, tools, found, task_id))
+    if conversation.about_rory(request):
+        return [t for t in tools if t.permission == "read" and t.domain == "assistant"]
+    if context.is_teaching(request):
+        return [t for t in tools if t.name.startswith("memory_") or t.permission == "read" and t.name not in OPENS]
+    off = {t.name for t in tools if t.name.startswith("memory_save")}
+    off |= {n for n, asked in _ONLY_IF_ASKED.items() if not asked.search(request)}
+    off |= set(E.forbidden_by_memory(found, tools))
+    tools = [t for t in tools if t.name not in off]
+    if E._only_inspects(request, tools):
+        tools = [t for t in tools if t.permission == "read"]
+    return loop._narrow_services(request, tools)
+
+
+_ONLY_IF_ASKED = {
+    "power": re.compile(r"\b(restart|reboot|shut|power|turn (it |everything |the (pc|computer|machine) )?off|sleep|suspend|"
+                        r"good ?night|switch off)\b", re.I),
+    "steam_install": re.compile(r"\b(install|download|reinstall|get)\b", re.I),
+    "steam_uninstall": re.compile(r"\b(uninstall|remove|delete|get rid|free up)\b", re.I),
+}
+# Tools that act on the game they name.
+ON_GAME = {"game_launch", "game_close", "steam_uninstall", "steam_install", "steam_proton", "steam_launch_options"}
+# Tools that take the wish in words: with a single step, the user's own words lose nothing.
+IN_WORDS = {"steam_setting": "change", "game_rebind": "goal", "screen_task": "goal"}
+
+
+def _words(text: str) -> set[str]:
+    return {w for w in re.findall(r"[a-z0-9]+", str(text).lower()) if len(w) > 2 and w not in ("the", "and", "game")}
+
+
+def _unasked_game(name: str, args: dict, said: str) -> bool:
+    """The planner named a game that neither the user, the results nor the state mentions."""
+    game = str(args.get("game") or "")
+    if name not in ON_GAME or not _words(game):
+        return False
+    return not (_words(game) & _words(said) or re.sub(r"\W", "", game).lower() in re.sub(r"\W", "", said).lower())
+
+
+# An argument the planner could not know yet ("[from the email]"), and JSON that ran into a value.
+_BLANK = re.compile(r"^\s*[\[<{(].*[\])}>]\s*$|\b(to be (filled|determined|added)|placeholder|based on (the )?(email|result|look)|"
+                    r"(result|output|content) (of|from) (the )?(step|previous|above|email))\b", re.I | re.S)
+_SPILL = re.compile(r"[\"'}\]]*\}\s*\]|\*\*Note\*\*|\"(tool|args|steps)\"\s*:")
+
+
+def _unknown_yet(args: dict) -> bool:
+    return any(isinstance(v, str) and _BLANK.search(v) for v in args.values())
+
+
+def _spilled(args: dict) -> bool:
+    return any(isinstance(v, str) and _SPILL.search(v) for v in args.values())
 
 
 def _prompt(tools: list) -> str:
@@ -140,7 +196,8 @@ def _clean(args) -> dict:
     return {k: v for k, v in (args or {}).items() if v is not None} if isinstance(args, dict) else {}
 
 
-def plan(request: str, tools: list, background: str, results: list[str], problem: str = "") -> dict:
+def plan(request: str, tools: list, background: str, results: list[str], problem: str = "",
+         controls=tuple(CONTROL)) -> dict:
     """One planning call. Returns {"parts": [...], "steps": [(tool, args), ...]}."""
     user = background
     if results:
@@ -148,14 +205,20 @@ def plan(request: str, tools: list, background: str, results: list[str], problem
     if problem:
         user += problem + "\n"
     user += f"Request: {request}"
-    names = {t.name for t in tools} | set(CONTROL)
+    names = {t.name for t in tools} | set(controls)
     data = model.json_call([{"role": "system", "content": _prompt(tools)}, {"role": "user", "content": user}],
-                           schema(tools), num_predict=600)
+                           schema(tools, controls), num_predict=600)
     steps = []
     for item in data.get("steps") or []:
         if not isinstance(item, dict) or item.get("tool") not in names:
             continue
         step = (item["tool"], _clean(item.get("args")))
+        if _spilled(step[1]):
+            log.info("planner: dropped a garbled step %s", E._compact(item, 200))
+            return {"parts": [], "steps": steps, "garbled": item["tool"]}
+        if steps and step[0] not in CONTROL and _unknown_yet(step[1]):
+            steps.append(("decide_next", {"then": request}))  # it needs an earlier step's result first
+            break
         if not steps or steps[-1] != step:  # the same step twice in a row is a stutter
             steps.append(step)
     return {"parts": [str(p).strip() for p in data.get("parts") or [] if str(p).strip()], "steps": steps[:MAX_STEPS]}
@@ -265,11 +328,30 @@ class Run:
         return str((data.get("args") or {}).get("game") or "") if data.get("step") == idx and data.get("tool") == name else ""
 
 
+_START = re.compile(r"\b(?:open|launch|start|play|run|fire up|boot(?: up)?|load(?: up)?)\s+(?:up\s+)?(.{3,40}?)"
+                    r"(?=$|[.,!?]|\s+(?:and|then|for me|please)\b)", re.I)
+
+
+def _sounds_like(request: str) -> str:
+    """Speech recognition writes game names as ordinary words ("that lock"). Matching sounds is code's job."""
+    from voicepilot.skills import games
+
+    notes = []
+    for said in _START.findall(request):
+        try:
+            found = games.resolve(said)
+        except Exception:  # noqa: BLE001 - only a hint
+            continue
+        if found["status"] == "likely":
+            notes.append(f'"{said}" sounds like the installed game {found["game"]["name"]}.')
+    return (" ".join(notes) + " If that is what was meant, use game_launch with the words the user said.\n") if notes else ""
+
+
 def _environment(request: str) -> tuple[dict, dict, str]:
     env = context.environment()
     snap = state.snapshot()
     facts = E._compact({k: env.get(k) for k in ("active_game", "games", "apps") if env.get(k)}, 1500)
-    text = f"{E._conversation()}State: {json.dumps(snap, default=str)}\nFacts (installed games and more): {facts}\n"
+    text = f"{E._conversation()}State: {json.dumps(snap, default=str)}\nFacts (installed games and more): {facts}\n{_sounds_like(request)}"
     return env, snap, text
 
 
@@ -319,6 +401,10 @@ def _carry_out(job: Run, tools: list, by_name: dict, background: str) -> tuple[b
     problem = ""
     parts: list[str] = []
     checked = False
+    controls = tuple(CONTROL)
+    # what may name a game besides the request: a misheard name, the running game, earlier turns
+    spoken = background.split("Facts (installed games and more):")[0] + " " + _sounds_like(job.request)
+    garbled = 0
     while True:
         job.token.check()
         step = job.pending()
@@ -336,10 +422,21 @@ def _carry_out(job: Run, tools: list, by_name: dict, background: str) -> tuple[b
             if job.progress is not None:
                 job.progress.stage("thinking", "Planning" if not job.rounds else "Planning the next step")
             job.rounds += 1
-            made = plan(job.request, tools, background, job.results, problem)
+            made = plan(job.request, tools, background, job.results, problem, controls)
             problem = ""
+            if made.get("garbled") and not made["steps"] and garbled < 2:
+                garbled += 1
+                problem = f"Your last plan had a broken value for {made['garbled']}. Give each argument a short, plain value."
+                continue
             parts = parts or made["parts"]
             steps = _without_repeats(job, made["steps"])
+            said = " ".join([job.request, *job.results, spoken])
+            wrong = [s for s in steps if _unasked_game(*s, said)]
+            if wrong:
+                log.info("task %d: dropped steps on a game nobody named: %s", job.id, wrong)
+                steps = [s for s in steps if s not in wrong]
+            if len(steps) == 1 and steps[0][0] in IN_WORDS and job.rounds == 1:
+                steps = [(steps[0][0], {**steps[0][1], IN_WORDS[steps[0][0]]: job.request})]
             E._event(job.id, "plan", {"round": job.rounds, "parts": made["parts"], "steps": steps})
             log.info("task %d plan %d: %s", job.id, job.rounds, E._compact(steps, 400))
             if not steps:
@@ -348,6 +445,12 @@ def _carry_out(job: Run, tools: list, by_name: dict, background: str) -> tuple[b
             continue
         name, args = step["tool"], store.loads(step["args"], {}) or {}
         E._set_step(step["id"], status="running", started=store.now())
+        if name == "answer" and _gave_up_early(job, by_name) and "answer" in controls:
+            job.close(step, False, "nothing was done yet")
+            job.drop_pending()
+            controls = ("ask_user",)  # the next plan has to act
+            problem = "The look-ups are done and their results are above. Plan the step that does what was asked."
+            continue
         if name == "answer":
             job.close(step, True, str(args.get("text") or ""))
             job.reply = str(args.get("text") or "").strip()
@@ -419,7 +522,19 @@ def _still_open(job: Run, parts: list[str]) -> str:
     return ""
 
 
+def _compound(request: str) -> bool:
+    return bool(re.search(r"\b(and|then)\b", request, re.I))
+
+
+def _gave_up_early(job: Run, by_name: dict) -> bool:
+    """It looked something up, the request also asks to do something, and nothing was tried."""
+    return bool(job.outcomes) and all(o["ok"] and _is_read(o["tool"]) for o in job.outcomes) \
+        and _compound(job.request) and E._asks_for_change(job.request)
+
+
 def _asks_to_tell(request: str) -> bool:
+    if _compound(request) and E._asks_for_change(request):
+        return False  # "find out ... and start it"
     return bool(re.match(r"^\W*(please )?(tell me|show me|read|check|find out|look up|list)\b", request, re.I))
 
 
@@ -465,6 +580,8 @@ def _finish(job: Run) -> tuple[bool, str]:
     sentences = []
     for o in acted:
         text = say.done(o["tool"], o["args"], o["result"])
+        if text == "Done." and len(acted) > 1:
+            continue
         if text and text not in sentences:
             sentences.append(text)
     sentences += [s for s in dict.fromkeys(say.failed(o["tool"], o["args"], o["result"]) for o in open_bad[-3:])]
