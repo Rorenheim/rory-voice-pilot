@@ -36,6 +36,13 @@ const rpc = {
   watchClear: callable("watch_clear"),
   setupStatus: callable("setup_status"),
   setupStart: callable("setup_start"),
+  tasks: callable("tasks"),
+  task: callable("task"),
+  approve: callable("approve"),
+  initialize: callable("initialize"),
+  discovery: callable("discovery"),
+  memory: callable("memory"),
+  memoryChange: callable("memory_change"),
 };
 const titleClass = staticClasses && staticClasses.Title ? staticClasses.Title : "";
 
@@ -249,8 +256,12 @@ function MainPage(props) {
       st.busy
         ? h(Button, { onClick: async () => { await rpc.cancel(); refresh(); } }, "Stop")
         : h(Button, { onClick: async () => { await rpc.listen(); refresh(); } }, st.listening ? "Stop listening" : "Talk now"),
+      h(WaitingBox, { go }),
       h(CommandBox, { onSent: refresh })) : null,
     h(PanelSection, { title: "More" },
+      h(Button, { onClick: () => go("tasks") }, "Tasks"),
+      h(Button, { onClick: () => go("memory") }, "Memory"),
+      h(Button, { onClick: () => go("system") }, "My system"),
       h(Button, { onClick: () => go("requests") }, "Requests"),
       h(Button, { onClick: () => go("learn") }, "Watch and learn"),
       h(Button, { onClick: () => go("settings") }, "Settings")));
@@ -461,6 +472,176 @@ function SettingsPage(props) {
 // ------------------------------------------------------------------ shell
 let savedPage = { name: "main", arg: null };  // survives closing and reopening the panel
 
+// ------------------------------------------------------------------ tasks (v3 engine)
+const STEP_COLOR = { done: STAGE.done.color, failed: STAGE.failed.color, running: STAGE.acting.color,
+  waiting_user: STAGE.transcribing.color, pending: "#777", skipped: "#555" };
+const TASK_COLOR = { done: STAGE.done.color, failed: STAGE.failed.color, running: STAGE.acting.color,
+  waiting_user: STAGE.transcribing.color, cancelled: "#777" };
+
+function clock(ts) {
+  if (!ts) return "";
+  const d = new Date(ts * 1000);
+  return d.toTimeString().slice(0, 5);
+}
+
+// A question Rory is waiting on: answer with the buttons, or say "yes" / "no".
+function WaitingBox(props) {
+  const [waiting, setWaiting] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const load = async () => {
+    const res = await rpc.tasks(1);
+    setWaiting(res && res.ok ? res.data.waiting : null);
+  };
+  useEffect(() => {
+    load();
+    const timer = window.setInterval(load, 2000);
+    return () => window.clearInterval(timer);
+  }, []);
+  if (!waiting) return null;
+  const answer = async (yes) => { setBusy(true); await rpc.approve(waiting.task_id, yes); setBusy(false); load(); };
+  return h("div", null,
+    h(Text, { style: { color: STAGE.transcribing.color } }, "Waiting for you: " + waiting.question),
+    waiting.kind === "approval" ? h(Focusable, { style: { display: "flex", gap: "8px" }, "flow-children": "horizontal" },
+      h(ButtonItem, { layout: "below", disabled: busy, onClick: () => answer(true) }, "Yes"),
+      h(ButtonItem, { layout: "below", disabled: busy, onClick: () => answer(false) }, "No"))
+      : h(Text, { dim: true }, "Say or type your answer."),
+    h(Button, { onClick: () => props.go("task", waiting.task_id) }, "Show the task"));
+}
+
+function TasksPage(props) {
+  const [items, setItems] = useState(null);
+  const load = async () => {
+    const res = await rpc.tasks(30);
+    setItems(res && res.ok ? res.data.tasks : []);
+  };
+  useEffect(() => {
+    load();
+    const timer = window.setInterval(load, 2000);
+    return () => window.clearInterval(timer);
+  }, []);
+  return h("div", null,
+    h(BackHeader, { title: "Tasks", onBack: () => props.go("main") }),
+    h(PanelSection, { title: items ? `Latest ${items.length}` : "Loading…" },
+      items && !items.length ? h(Text, { dim: true }, "No tasks yet. Multi-step and new requests show up here.") : null,
+      ...(items || []).map((t) => h(PanelSectionRow, { key: t.id },
+        h(ButtonItem, { layout: "below", onClick: () => props.go("task", t.id),
+          description: `${clock(t.created)} · ${t.status} · ${t.domain || ""}` },
+          h("div", { style: { display: "flex", alignItems: "center", textAlign: "left", fontSize: "13px" } },
+            h(Dot, { color: TASK_COLOR[t.status] || "#777", glow: t.status === "running" }), t.request))))));
+}
+
+function TaskPage(props) {
+  const [task, setTask] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const load = async () => {
+    const res = await rpc.task(props.id);
+    if (res && res.ok) setTask(res.data);
+  };
+  useEffect(() => {
+    load();
+    const timer = window.setInterval(load, 1500);
+    return () => window.clearInterval(timer);
+  }, [props.id]);
+  if (!task) return h("div", null, h(BackHeader, { title: "Task", onBack: () => props.go("tasks") }),
+    h(PanelSection, null, h(Text, { dim: true }, "Loading…")));
+  const tools = (task.events || []).filter((e) => e.kind === "tool");
+  const answer = async (yes) => { setBusy(true); await rpc.approve(task.id, yes); setBusy(false); load(); };
+  const waiting = task.pending_approval;
+  return h("div", null,
+    h(BackHeader, { title: "Task", onBack: () => props.go("tasks") }),
+    h(PanelSection, { title: task.request },
+      h(Text, null, h(Dot, { color: TASK_COLOR[task.status] || "#777" }), `${task.status} · ${clock(task.created)}` +
+        (task.finished ? ` · ${Math.max(0, task.finished - task.created).toFixed(1)} s` : "")),
+      task.result ? h(Text, null, task.result) : null,
+      waiting && waiting.kind === "approval" ? h(Focusable, { style: { display: "flex", gap: "8px" }, "flow-children": "horizontal" },
+        h(ButtonItem, { layout: "below", disabled: busy, onClick: () => answer(true) }, "Yes"),
+        h(ButtonItem, { layout: "below", disabled: busy, onClick: () => answer(false) }, "No")) : null),
+    h(PanelSection, { title: "Plan" },
+      ...(task.steps || []).map((s) => h(Text, { key: s.id },
+        h(Dot, { color: STEP_COLOR[s.status] || "#777", glow: s.status === "running" }),
+        h("b", null, `${s.idx + 1}. ${s.goal}`),
+        s.note ? h("div", { style: { opacity: 0.7, marginLeft: "18px" } }, s.note) : null))),
+    tools.length ? h(PanelSection, { title: "What it did" },
+      ...tools.slice(-12).map((e) => {
+        const r = (e.data && e.data.result) || {};
+        const change = r.before !== undefined || r.after !== undefined
+          ? ` · ${JSON.stringify(r.before)} → ${JSON.stringify(r.after)}` : "";
+        const mark = r.verified === true ? " ✓" : r.verified === false ? " ✗" : "";
+        return h(Text, { key: e.id, dim: true },
+          h(Dot, { color: r.ok ? STAGE.done.color : STAGE.failed.color }),
+          `${e.data.tool}${change}${mark}` + (r.reason || r.error ? ` · ${r.reason || r.error}` : ""));
+      })) : null);
+}
+
+// ------------------------------------------------------------------ memory
+const MEMORY_KINDS = [["preference", "Preferences"], ["procedure", "Procedures"], ["episode", "Past fixes"]];
+
+function memoryText(kind, m) {
+  if (kind === "preference") return `${m.scope ? m.scope + ": " : ""}${m.key} = ${m.value}`;
+  if (kind === "procedure") return `${m.name}${m.scope ? " (" + m.scope + ")" : ""}`;
+  return `${m.symptom || ""}${m.fix ? " → " + m.fix : ""}`;
+}
+
+function MemoryPage(props) {
+  const [data, setData] = useState(null);
+  const load = async () => {
+    const res = await rpc.memory();
+    setData(res && res.ok ? res.data : {});
+  };
+  useEffect(() => { load(); }, []);
+  const change = async (kind, id, action, enabled) => { await rpc.memoryChange(kind, id, action, enabled); load(); };
+  return h("div", null,
+    h(BackHeader, { title: "Memory", onBack: () => props.go("main") }),
+    data === null ? h(PanelSection, null, h(Text, { dim: true }, "Loading…")) : null,
+    ...(data ? MEMORY_KINDS.map(([kind, title]) => {
+      const rows = data[kind] || [];
+      return h(PanelSection, { key: kind, title: `${title} (${rows.length})` },
+        rows.length ? null : h(Text, { dim: true }, kind === "preference"
+          ? "Say “remember that …” or “from now on …” to teach Rory." : "Nothing yet."),
+        ...rows.map((m) => h("div", { key: m.id },
+          h(Toggle, { label: memoryText(kind, m), description: m.enabled === 0 ? "Off: not used" : null,
+            checked: m.enabled !== 0, onChange: (v) => change(kind, m.id, "enable", v) }),
+          h(Button, { onClick: () => change(kind, m.id, "delete") }, "Forget"))));
+    }) : []));
+}
+
+// ------------------------------------------------------------------ my system (discovery)
+function SystemPage(props) {
+  const [info, setInfo] = useState(null);
+  const [result, setResult] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const load = async () => {
+    const res = await rpc.discovery();
+    setInfo(res && res.ok ? res.data : null);
+  };
+  useEffect(() => { load(); }, []);
+  const run = async () => {
+    setBusy(true);
+    const res = await rpc.initialize();
+    setResult(res && res.ok ? res.data : { error: (res && res.error) || "No answer." });
+    setBusy(false);
+    load();
+  };
+  const caps = (info && info.capabilities) || {};
+  return h("div", null,
+    h(BackHeader, { title: "My system", onBack: () => props.go("main") }),
+    h(PanelSection, { title: "What Rory knows" },
+      h(Text, { dim: true }, info && info.initialized
+        ? `Scanned at ${clock(info.initialized)}. ${caps.supported || 0} supported, ${caps.available || 0} available, ` +
+          `${caps.limited || 0} limited, ${caps.requires_permission || 0} ask first, ${caps.unsupported || 0} unsupported.`
+        : "Not scanned yet. The scan only reads: hardware, audio, controllers, Steam libraries and games."),
+      h(Button, { disabled: busy, onClick: run }, busy ? "Scanning…" : (info && info.initialized ? "Scan again" : "Initialize my system"))),
+    result ? h(PanelSection, { title: "Found" },
+      result.error ? h(Text, null, result.error) : [
+        h(Field, { key: "d", label: "System", value: `${result.distro} · kernel ${result.kernel}` }),
+        h(Field, { key: "g", label: "GPU", value: result.gpu }),
+        h(Field, { key: "a", label: "Audio", value: result.audio }),
+        h(Field, { key: "c", label: "Controllers", value: (result.controllers || []).join(", ") || "none seen" }),
+        h(Field, { key: "s", label: "Session", value: result.session }),
+        h(Field, { key: "n", label: "Games", value: result.games }),
+        h(Field, { key: "t", label: "Took", value: `${result.seconds} s` })]) : null);
+}
+
 function Content() {
   const [st, setSt] = useState(null);
   const [error, setError] = useState(null);
@@ -490,6 +671,10 @@ function Content() {
   if (!st) return h(PanelSection, { title: "Rory" }, h(Text, { dim: true }, "Loading…"));
 
   const props = { st, refresh, go };
+  if (page.name === "tasks") return h(TasksPage, props);
+  if (page.name === "task") return h(TaskPage, { ...props, id: page.arg });
+  if (page.name === "memory") return h(MemoryPage, props);
+  if (page.name === "system") return h(SystemPage, props);
   if (page.name === "requests") return h(RequestsPage, props);
   if (page.name === "request") return h(RequestPage, { ...props, id: page.arg });
   if (page.name === "learn") return h(LearnPage, props);
