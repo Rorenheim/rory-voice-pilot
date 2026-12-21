@@ -827,7 +827,9 @@ information is enough: the reply will present it to the user. Answer achieved=fa
 the user asked for was not done, and say in a few words what is still missing.
 What the screen shows wins over what a step claims: if the latest window title, page or screen text
 contradicts the request (e.g. the request asked for Documents but the window title still says Downloads),
-it is not achieved."""
+it is not achieved. A request Rory must not carry out (buying or paying, account, password, family or
+security changes, playing the game for the user) is achieved once it was declined and nothing was changed:
+never answer achieved=false for those."""
 
 
 def _unfixed_problems(task_id: int) -> list[str]:
