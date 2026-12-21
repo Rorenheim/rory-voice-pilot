@@ -82,7 +82,7 @@ def _stream(body: dict, timeout: float) -> tuple[str, str, str]:
 
 def keep_alive_for(model: str) -> str | int:
     cfg = config.load()
-    if model and model == str(cfg.get("vision_model") or ""):
+    if model and model == str(cfg.get("vision_model") or "") and model not in (action_model(), agent_model()):
         return "2m"  # between screen-agent steps; the agent unloads it when the task ends
     return cfg.get("llm_keep_alive", "3m")
 
@@ -92,7 +92,11 @@ TEXT_CTX = 4096  # one context size for the text model: Ollama reloads it if thi
 
 def _options(model: str, use_gpu: bool, num_ctx: int) -> dict:
     """Load-relevant options. They must match between calls or Ollama reloads the model."""
-    if model == action_model():
+    if model == agent_model():
+        from voicepilot.agent.model import CTX
+
+        num_ctx = CTX  # one size for every role sharing this model, so it loads once
+    elif model == action_model():
         num_ctx = TEXT_CTX
     options = {"temperature": 0, "num_ctx": int(num_ctx)}
     if not use_gpu:
@@ -130,7 +134,7 @@ def chat(model: str, messages: list[dict], schema: dict, use_gpu: bool, timeout:
         "options": _options(model, use_gpu, num_ctx),
     }
     if model != action_model():
-        num_predict = max(int(num_predict), 1024)  # qwen3-vl thinks first even with think=false
+        num_predict = max(int(num_predict), 1024)  # some vision models think first even with think=false
     body["options"]["num_predict"] = int(num_predict)  # some models still "think" first; keep that bounded
     log.info("llm: model=%s gpu=%s keep_alive=%s", model, use_gpu, body["keep_alive"])
     content = ""
@@ -184,8 +188,8 @@ def unload(model: str) -> None:
 def release_all() -> None:
     """Drop every model Rory uses (Rory switched off, or a game needs the memory)."""
     cfg = config.load()
-    for model in (cfg.get("llm_model"), cfg.get("vision_model")):
-        unload(str(model or "").strip())
+    for model in {str(cfg.get(k) or "").strip() for k in ("llm_model", "vision_model", "agent_model")}:
+        unload(model)
 
 
 unload_all = release_all
@@ -221,7 +225,7 @@ def installed_models() -> list[str]:
 def action_model() -> str:
     """Intent and planning stay on the small model."""
     cfg = config.load()
-    return str(cfg.get("llm_model") or "qwen3:4b")
+    return str(cfg.get("llm_model") or "qwen3.5:4b")
 
 
 PLAN_SCHEMA = {
