@@ -580,12 +580,15 @@ def _reply(request: str, observations: list[str], ok: bool) -> str:
 def _learn(task_id: int, request: str, env: dict, domains: list[str], steps: list[dict],
            observations: list[str], ok: bool) -> None:
     """Keep diagnosis/fix tasks as episodes; plain commands aren't worth remembering."""
+    if context.is_teaching(request) or "system" not in domains:
+        return  # only "find out why / fix" tasks become past fixes
     changed = store.rows("SELECT data FROM events WHERE task_id=? AND kind='tool'", task_id)
     fixes = []
     for row in changed:
         data = store.loads(row["data"], {})
         t = registry.get(data.get("tool", ""))
-        if t is not None and t.permission in ("reversible", "sensitive") and (data.get("result") or {}).get("ok"):
+        if t is not None and t.domain != "memory" and t.permission in ("reversible", "sensitive") \
+                and (data.get("result") or {}).get("ok"):
             fixes.append(f"{t.name}({_compact(data.get('args'), 120)})")
     if not fixes and "system" not in domains:
         return

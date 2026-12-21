@@ -106,6 +106,34 @@ def _api(method: str, params: dict) -> dict:
         if found is None:
             raise ValueError("No task with that id.")
         return found
+    if method == "initialize":
+        from voicepilot.discovery import scan
+
+        return scan.initialize()
+    if method == "discovery":
+        from voicepilot.discovery import scan
+
+        return scan.status()
+    if method == "memory":
+        from voicepilot import memory
+
+        return memory.listing()
+    if method == "memory_change":
+        from voicepilot import memory
+
+        kind, row_id = str(params.get("kind") or ""), int(params.get("id") or 0)
+        if kind not in ("preference", "procedure", "episode"):
+            raise ValueError("kind must be preference, procedure or episode")
+        action = params.get("action")
+        if action == "delete":
+            memory.delete(kind, row_id)
+        elif action == "enable":
+            memory.set_enabled(kind, row_id, bool(params.get("enabled")))
+        elif action == "edit":
+            memory.edit(kind, row_id, dict(params.get("changes") or {}))
+        else:
+            raise ValueError("action must be delete, enable or edit")
+        return {"changed": row_id}
     if method == "approve":
         from voicepilot.agent import entry
 

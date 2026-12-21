@@ -33,6 +33,13 @@ def warm() -> None:
 
         tools.load()
         _ready = True
+    try:
+        from voicepilot.discovery import scan
+
+        if scan.games_changed():
+            log.info("discovery: installed games changed: %s", scan.refresh_games())
+    except Exception:  # noqa: BLE001 - discovery must never block requests
+        log.exception("discovery refresh failed")
 
 
 def warm_in_background() -> None:

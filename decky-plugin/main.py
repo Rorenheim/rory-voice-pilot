@@ -162,6 +162,28 @@ class Plugin:
     async def say(self, text: str = ""):
         return await _relay("say", {"text": str(text or "")})
 
+    async def tasks(self, limit: int = 30):
+        return await _relay("tasks", {"limit": int(limit or 30)})
+
+    async def task(self, id: int = 0):  # noqa: A002 - matches the API field
+        return await _relay("task", {"id": int(id or 0)})
+
+    async def approve(self, id: int = 0, yes: bool = False):  # noqa: A002
+        return await _relay("approve", {"id": int(id or 0), "yes": bool(yes)})
+
+    async def initialize(self):
+        return await _relay("initialize", timeout=60)
+
+    async def discovery(self):
+        return await _relay("discovery")
+
+    async def memory(self):
+        return await _relay("memory")
+
+    async def memory_change(self, kind: str = "", id: int = 0, action: str = "", enabled: bool = False):  # noqa: A002
+        return await _relay("memory_change", {"kind": str(kind), "id": int(id or 0), "action": str(action),
+                                              "enabled": bool(enabled)})
+
     async def requests(self, limit: int = 30, offset: int = 0):
         return await _relay("requests", {"limit": int(limit or 30), "offset": int(offset or 0)})
 

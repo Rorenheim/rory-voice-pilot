@@ -80,6 +80,8 @@ def for_domains(domains: list[str]) -> list[Tool]:
     for t in TOOLS.values():
         if t.domain not in domains or t.permission == "blocked":
             continue
+        if _index_says_unsupported(t):
+            continue
         try:
             if t.available is not None and not t.available():
                 continue
@@ -87,6 +89,15 @@ def for_domains(domains: list[str]) -> list[Tool]:
             continue
         out.append(t)
     return out
+
+
+def _index_says_unsupported(t) -> bool:
+    try:
+        from voicepilot.discovery import scan
+
+        return scan.unsupported(t.domain, t.name)
+    except Exception:  # noqa: BLE001 - no index yet
+        return False
 
 
 _loaded = False
