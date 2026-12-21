@@ -68,10 +68,9 @@ def type_text(text: str) -> str:
     if typeable(text):
         devices.type_text(text)
     else:
-        from htpc_core import clipboard  # games.py put htpc_core on sys.path
+        from voicepilot.integrations import clipboard
 
-        result = clipboard.set_text({"text": text, "confirm": "do-it"})
-        if not result.get("ok"):
+        if not clipboard.put(text):
             raise RuntimeError("could not put the text on the clipboard")
         devices.paste()
     return f'Typed "{text}".'

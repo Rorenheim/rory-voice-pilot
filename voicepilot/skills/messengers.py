@@ -48,11 +48,9 @@ def _type(text: str) -> None:
     if typeable(text):
         devices.type_text(text)
         return
-    from voicepilot.skills import games  # noqa: F401
-    from htpc_core import clipboard
+    from voicepilot.integrations import clipboard
 
-    result = clipboard.set_text({"text": text, "confirm": "do-it"})
-    if not result.get("ok"):
+    if not clipboard.put(text):
         raise RuntimeError("could not put the text on the clipboard")
     devices.paste()
 

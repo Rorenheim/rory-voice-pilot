@@ -1,0 +1,32 @@
+[project]
+name = "rory-voice"
+version = "7.0.0"
+description = "Local-first voice assistant for Steam, Gamescope and the Linux desktop"
+readme = "README.md"
+requires-python = ">=3.12"
+license = "Apache-2.0"
+dependencies = [
+  "vosk", "onnxruntime", "numpy",
+  "evdev", "python-xlib",
+  "pillow", "rapidocr-onnxruntime",
+  "mcp", "websockets",
+]
+# From your distribution, not from pip: PyGObject, pycairo, dbus-python.
+
+[project.optional-dependencies]
+desktop = ["kwin-mcp"]      # KDE Plasma: windows, clicks and keys on Wayland
+app = ["PySide6"]           # the panel as an app of its own
+cloud = ["anthropic"]       # only for Claude; other providers need no package
+
+[project.scripts]
+rory = "voicepilot.cli:run"
+rory-service = "voicepilot.daemon:main"
+rory-panel = "voicepilot.panel.app:run_app"
+
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+# Install from a checkout with `pip install -e .`: models, whisper.cpp and the panel's interface live next to the package.
+[tool.setuptools.packages.find]
+include = ["voicepilot*"]

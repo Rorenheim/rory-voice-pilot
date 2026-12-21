@@ -1,0 +1,156 @@
+{
+ "tabs": [
+  {
+   "label": "System",
+   "route": "/settings/internet",
+   "controls": []
+  },
+  {
+   "label": "Internet",
+   "route": "/library/home",
+   "controls": []
+  },
+  {
+   "label": "Storage",
+   "route": "/library/home",
+   "controls": []
+  },
+  {
+   "label": "Display",
+   "route": "/library/home",
+   "controls": []
+  },
+  {
+   "label": "Audio",
+   "route": "/settings/audio",
+   "controls": []
+  },
+  {
+   "label": "Controller",
+   "route": "/settings/controller/:type/:controllerIndex",
+   "controls": []
+  },
+  {
+   "label": "Keyboard",
+   "route": "/settings/keyboard",
+   "controls": []
+  },
+  {
+   "label": "Customization",
+   "route": "/settings/customization",
+   "controls": [
+    {
+     "role": "radio",
+     "label": "Hades",
+     "section": "Startup Movie",
+     "desc": "From Points Shop"
+    },
+    {
+     "role": "radio",
+     "label": "Special Delivery",
+     "section": "Startup Movie",
+     "desc": "From Points Shop"
+    },
+    {
+     "role": "checkbox",
+     "label": "Shuffle Startup Movie",
+     "section": "Startup Movie",
+     "desc": "Choose a random movie every time Steam starts"
+    },
+    {
+     "role": "checkbox",
+     "label": "Use as Wake Movie",
+     "section": "Startup Movie",
+     "desc": "Play the selected movie when resuming from sleep"
+    },
+    {
+     "role": "radio",
+     "label": "Startup",
+     "section": "Startup Movie",
+     "desc": "Default"
+    },
+    {
+     "role": "radio",
+     "label": "Frog Deck",
+     "section": "Startup Movie",
+     "desc": "From Points Shop"
+    }
+   ]
+  },
+  {
+   "label": "Accessibility",
+   "route": "/settings/accessibility",
+   "controls": []
+  },
+  {
+   "label": "Notifications",
+   "route": "/settings/notifications",
+   "controls": []
+  },
+  {
+   "label": "Friends & Chat",
+   "route": "/settings/friends",
+   "controls": []
+  },
+  {
+   "label": "Downloads",
+   "route": "/settings/downloads",
+   "controls": []
+  },
+  {
+   "label": "Cloud",
+   "route": "/settings/cloud",
+   "controls": []
+  },
+  {
+   "label": "In Game",
+   "route": "/settings/ingame",
+   "controls": []
+  },
+  {
+   "label": "Compatibility",
+   "route": "/settings/compatibility",
+   "controls": []
+  },
+  {
+   "label": "Family",
+   "route": "/settings/family",
+   "controls": []
+  },
+  {
+   "label": "Remote Play",
+   "route": "/settings/remoteplay",
+   "controls": []
+  },
+  {
+   "label": "In-Game Voice",
+   "route": "/settings/ingamevoice",
+   "controls": []
+  },
+  {
+   "label": "Game Recording",
+   "route": "/settings/gamerecording",
+   "controls": []
+  },
+  {
+   "label": "Home",
+   "route": "/settings/home",
+   "controls": []
+  },
+  {
+   "label": "Library",
+   "route": "/settings/library",
+   "controls": []
+  },
+  {
+   "label": "Store",
+   "route": "/settings/store",
+   "controls": []
+  },
+  {
+   "label": "Interface",
+   "route": "/settings/interface",
+   "controls": []
+  }
+ ]
+}

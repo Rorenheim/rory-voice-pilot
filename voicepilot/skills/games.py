@@ -1,19 +1,13 @@
-"""Installed Steam games (via htpc_core) and the game that is running now."""
+"""Installed Steam games and the game that is running now."""
 
 import difflib
 import os
 import re
 import signal
 import subprocess
-import sys
 import time
 
-from voicepilot.core import config
-
-_HTPC = os.path.join(config.HOME, ".local", "share", "htpc-control")
-if os.path.isdir(os.path.join(_HTPC, "htpc_core")) and _HTPC not in sys.path:
-    sys.path.insert(0, _HTPC)
-
+_NOT_GAMES = {"228980"}  # Steamworks Common Redistributables
 _TOOL_WORDS = ("proton", "steam linux runtime", "steamworks common", "redistributable", "easyanticheat runtime", "battleye runtime")
 _APPID = re.compile(r"AppId=(\d+)")
 _cache: tuple[float, list[dict]] = (0.0, [])
@@ -24,16 +18,13 @@ def installed() -> list[dict]:
     global _cache
     if time.monotonic() - _cache[0] < 60 and _cache[1]:
         return _cache[1]
-    from htpc_core import games as htpc_games
+    from voicepilot.integrations import steam
 
-    snap = htpc_games.snapshot()
     found = {}
-    for library in snap.get("libraries", []):
-        for game in library.get("games", []):
-            name = str(game.get("name") or "")
-            if not game.get("installed") or any(word in name.lower() for word in _TOOL_WORDS):
-                continue
-            found[str(game["appid"])] = {"appid": str(game["appid"]), "name": name}
+    for game in steam.installed():
+        if not game["installed"] or game["appid"] in _NOT_GAMES or any(w in game["name"].lower() for w in _TOOL_WORDS):
+            continue
+        found[game["appid"]] = {"appid": game["appid"], "name": game["name"]}
     result = sorted(found.values(), key=lambda g: g["name"].lower())
     _cache = (time.monotonic(), result)
     return result

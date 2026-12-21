@@ -12,7 +12,11 @@ import re
 
 from voicepilot.agent.tools import tool
 
-STEAM_ROOT = os.path.expanduser("~/.local/share/Steam")
+# Steam's own folder: distribution packages, the older link, Flatpak, Debian and Ubuntu.
+_ROOTS = ("~/.local/share/Steam", "~/.steam/steam", "~/.var/app/com.valvesoftware.Steam/.local/share/Steam",
+          "~/.steam/debian-installation")
+STEAM_ROOT = next((p for p in map(os.path.expanduser, _ROOTS) if os.path.isdir(os.path.join(p, "steamapps"))),
+                  os.path.expanduser(_ROOTS[0]))
 
 
 def _vdf_values(text: str, key: str) -> list[str]:
@@ -39,8 +43,10 @@ def installed() -> list[dict]:
             appid = (_vdf_values(text, "appid") or [""])[0]
             name = (_vdf_values(text, "name") or [""])[0]
             folder = (_vdf_values(text, "installdir") or [""])[0]
+            flags = (_vdf_values(text, "StateFlags") or ["4"])[0]
             if appid and name:
                 games.append({"appid": appid, "name": name, "library": lib,
+                              "installed": bool(int(flags) & 4) if flags.isdigit() else True,  # False: still downloading
                               "install_dir": os.path.join(lib, "steamapps", "common", folder),
                               "compatdata": os.path.join(lib, "steamapps", "compatdata", appid)})
     return games

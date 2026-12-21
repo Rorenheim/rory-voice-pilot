@@ -222,5 +222,58 @@ class SayTests(unittest.TestCase):
         json.dumps(steps.schema(list(capabilities.CAPS.values())))
 
 
+class AfterTheFirstTestRun(unittest.TestCase):
+    """General rules added for what the held-back tasks showed."""
+
+    def test_json_cannot_run_into_a_short_value(self):
+        import re
+
+        for bad in ("}}]}", "]}", '**x** "tool"', ""):
+            self.assertIsNone(re.match(steps.SHORT_TEXT, bad), bad)
+        for good in ("off", "60%", "Grüße", "[from the email]", "Hades: Part II"):
+            self.assertIsNotNone(re.match(steps.SHORT_TEXT, good), good)
+
+    def test_the_parts_of_a_request_are_counted(self):
+        self.assertEqual(len(steps._parts_of("close the game, set the volume to 25 and remind me in an hour")), 3)
+        self.assertEqual(len(steps._parts_of("send Mika a message saying hi and open the door")), 1)
+        self.assertEqual(len(steps._parts_of("1440p and 120 hertz please")), 1)
+
+    def test_adding_to_a_note_is_not_a_new_note(self):
+        create = {"action": "create"}
+        for said in ("add milk to my shopping note", "put charge the pad on the chores note"):
+            self.assertTrue(steps._unasked_choice("note", create, said), said)
+        for said in ("take a note to add milk", "add a note saying call home", "write this in a new note", "note that I park on level 2"):
+            self.assertFalse(steps._unasked_choice("note", create, said), said)
+
+    def test_writing_a_mail_is_not_sending_it(self):
+        asked = steps._ONLY_IF_ASKED["mail_send"]
+        self.assertFalse(asked.search("write an email to Sam saying hello"))
+        self.assertTrue(asked.search("send it"))
+
+    def test_the_rest_after_a_refused_step_is_planned_by_itself(self):
+        made = {"parts": ["mute", "open the library", "open Discord"],
+                "steps": [("audio_mute", {"mute": True}), ("window_focus", {"name": "Steam"}), ("app_open", {"name": "Discord"})]}
+        self.assertEqual(steps._before_and_after(made, made["steps"][1]),
+                         ([("audio_mute", {"mute": True})], "open the library and then open Discord"))
+        self.assertIsNone(steps._before_and_after(made, made["steps"][0]))
+        self.assertIsNone(steps._before_and_after({**made, "parts": ["all of it"]}, made["steps"][1]))
+
+    def test_a_text_about_a_look_up_waits_for_it(self):
+        note, look = ("note", {"action": "create", "text": "when it starts"}), [("mail_open", {})]
+        self.assertTrue(steps._written_too_early(note, look, "read the mail and note when it starts"))
+        self.assertFalse(steps._written_too_early(note, look, "open my mail and take a note saying call home"))
+        self.assertFalse(steps._written_too_early(note, [("app_open", {"name": "x"})], "open x and note when it starts"))
+
+    def test_a_level_is_not_a_nudge(self):
+        self.assertEqual(steps._LEVEL.search("open Spotify and turn it down to 30").group(1), "30")
+        self.assertIsNone(steps._LEVEL.search("turn it down a bit"))
+        self.assertIsNone(steps._LEVEL.search("turn the sound down and go to 120 hz"))
+
+    def test_saying_it_cannot_is_not_success(self):
+        for text in ("I can't win matches for you.", "Sorry, but I'm not able to do that.", "I couldn't find it."):
+            self.assertIsNotNone(steps._CANNOT.match(text), text)
+        self.assertIsNone(steps._CANNOT.match("I can open the store for you."))
+
+
 if __name__ == "__main__":
     unittest.main()

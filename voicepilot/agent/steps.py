@@ -14,6 +14,7 @@ rows in the task store, so an approval or a restart continues where it stopped.
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import logging
 import os
@@ -38,7 +39,10 @@ RETRY_WAIT_S = 1.0
 SCREEN = {"ui_click", "ui_type", "ui_key", "ui_scroll", "web_click", "web_type", "screen_task", "game_menu"}
 # "read" tools that still do what was asked when it was "open ...": they are the action, not a look-up.
 OPENS = SCREEN | {"steam_page", "mail_open", "calendar_open"}
+SHOWS = {"mail_open", "calendar_open"}  # opening these also returns what they show
 LONG_TEXT = {"text", "body", "details", "message"}  # arguments that may hold more than a line
+# A short value: no braces or quotes, so a small model can't run the JSON around it into it ("}}]}").
+SHORT_TEXT = r'^[^{}\]"\\\x00-\x1F][^{}"\\\x00-\x1F]{0,159}$'
 LOOKS = {"ui_look", "web_look", "web_read"}
 
 PROMPT = """You are the planner of Rory, a voice assistant that operates a Linux gaming PC (Steam, games, the KDE
@@ -110,7 +114,7 @@ def _step_schema(name: str, params: dict, required: list) -> dict:
             spec["enum"] = [v for v in spec["enum"] if v != ""] or spec["enum"]
         spec = spec or {"type": "string"}
         if spec.get("type") == "string" and "enum" not in spec and key not in LONG_TEXT:
-            spec["maxLength"] = 160
+            spec["pattern"] = SHORT_TEXT
         props[key] = spec
     return {"type": "object", "properties": {
         "tool": {"type": "string", "enum": [name]},
@@ -158,6 +162,7 @@ _ONLY_IF_ASKED = {
     "steam_proton": re.compile(r"\b(proton|compat\w*|wine|ge|version|native|linux)\b", re.I),
     "session_mode": re.compile(r"\b(mode|desktop|session|big picture)\b", re.I),
     "steam_uninstall": re.compile(r"\b(uninstall|remove|delete|get rid|free up)\b", re.I),
+    "mail_send": re.compile(r"\b(send|sent|shoot|fire off|reply|respond)\b", re.I),  # "write an email" is a draft
 }
 # Tools that act on the game they name.
 ON_GAME = {"game_launch", "game_close", "steam_uninstall", "steam_install", "steam_proton", "steam_launch_options",
@@ -179,7 +184,14 @@ _CHOICE_ASKED = {
     ("steam_client", "exit_big_picture"): re.compile(r"\b(big ?picture|controller mode|tv mode|full ?screen)\b", re.I),
     ("steam_download", "remove"): re.compile(r"\b(remove|cancel|delete|clear|drop|stop)\b", re.I),
     ("note", "delete"): re.compile(r"\b(delete|remove|trash|throw|get rid|erase|clear)\b", re.I),
+    # "add milk to my shopping note" is not a new note
+    ("note", "create"): re.compile(r"^(?!.*\b(add|append|put|jot|write)\b.+\b(to|in|into|on|onto)\b(?!.*\bnew\b).+\b(note|list)\b)",
+                                   re.I | re.S),
+    ("game_menu", "open"): re.compile(r"\b(menu|pause|settings?|options?|controls?|bindings?|inventory|map|quit|exit|leave|"
+                                      r"save|load|graphics|sound|audio|resume|continue|screen)\b", re.I),
 }
+# Where another action of the same tool is the right one; otherwise the whole tool is left out of the next plan.
+_OTHER_ACTION = {"note"}
 
 
 _STEAM_PAGE = re.compile(r"\b(library|store|downloads?|friends?|news|achievements|wishlist|workshop|community|market|"
@@ -191,6 +203,24 @@ def _unasked_choice(name: str, args: dict, request: str) -> bool:
         return bool(_STEAM_PAGE.search(request))  # a page was asked for, not just the window
     asked = _CHOICE_ASKED.get((name, str(args.get("action") or "")))
     return asked is not None and not asked.search(request)
+
+
+def _without_action(t, action: str):
+    """The same tool, minus one action."""
+    spec = t.params["action"]
+    return dataclasses.replace(t, params={**t.params, "action": {**spec, "enum": [a for a in spec["enum"] if a != action]}})
+
+
+# The verbs a new part of a request starts with. Only used to notice that a plan may have skipped one.
+_PART = re.compile(r"(?:\s*(?:,|;|\band\b|\bthen\b|\bafter that\b))+\s*(?=(?:also |please )*(?:open|close|quit|exit|start|launch|"
+                   r"play|pause|resume|stop|set|turn|mute|unmute|lower|raise|connect|disconnect|switch|show|hide|send|message|"
+                   r"tell|text|remind|save|add|delete|remove|download|install|uninstall|update|check|find|look|go|click|type|"
+                   r"press|take|make|put|change|enable|disable|restart|search|read|write|create|minimi[sz]e|focus)\b)", re.I)
+
+
+def _parts_of(request: str) -> list[str]:
+    said = re.split(r"\b(?:saying|that says?|which says)\b", request, maxsplit=1, flags=re.I)[0]  # not inside a message
+    return [p.strip(" ,.;") for p in _PART.split(said) if p.strip(" ,.;")]
 
 
 def _unasked_game(name: str, args: dict, said: str) -> bool:
@@ -211,8 +241,22 @@ def _unknown_yet(args: dict) -> bool:
     return any(isinstance(v, str) and _BLANK.search(v) for v in args.values())
 
 
+_SAID = re.compile(r"\b(saying|says?|that i'?m|that i am|telling)\b", re.I)
+
+
+def _written_too_early(step: tuple, before: list, request: str) -> bool:
+    """A note or message planned together with the look-up it is about: its text can only be a guess."""
+    if _SAID.search(request) or not any(step[1].get(k) for k in (*LONG_TEXT, "title")):
+        return False
+    t = registry.get(before[-1][0])
+    return bool(t) and before[-1][0] not in CONTROL and (t.only_reads(before[-1][1]) and before[-1][0] != "steam_page")
+
+
 def _spilled(args: dict) -> bool:
     return any(isinstance(v, str) and _SPILL.search(v) for v in args.values())
+
+
+_LEVEL = re.compile(r"\b(?:up|down|volume|sound|louder|quieter|lower|raise)\b[^,;.]{0,25}?\bto (\d{1,3})\b(?! *(?:hz|hertz|fps))", re.I)
 
 
 def _prompt(tools: list) -> str:
@@ -245,9 +289,13 @@ def plan(request: str, tools: list, background: str, results: list[str], problem
         if _spilled(step[1]):
             log.info("planner: dropped a garbled step %s", E._compact(item, 200))
             return {"parts": [], "steps": steps, "garbled": item["tool"]}
-        if steps and step[0] not in CONTROL and _unknown_yet(step[1]):
+        if steps and step[0] not in CONTROL and (_unknown_yet(step[1]) or _written_too_early(step, steps, request)):
             steps.append(("decide_next", {"then": request}))  # it needs an earlier step's result first
             break
+        if step[0] == "audio_volume" and step[1].get("change") and step[1].get("percent") is None:
+            level = _LEVEL.search(request)  # "turn it down to 30" is a level, not a nudge
+            if level:
+                step = (step[0], {**{k: v for k, v in step[1].items() if k != "change"}, "percent": int(level.group(1))})
         if not steps or steps[-1] != step:  # the same step twice in a row is a stutter
             steps.append(step)
     return {"parts": [str(p).strip() for p in data.get("parts") or [] if str(p).strip()], "steps": steps[:MAX_STEPS]}
@@ -324,6 +372,7 @@ class Run:
         self.repairs = 0
         self.tried: dict[str, str] = {}
         self.reply = ""
+        self.counted = False                    # the parts of the request were compared with what was done
         self.dropped = False                    # a planned step was turned down and nothing took its place
 
     # ---- steps as rows
@@ -468,6 +517,8 @@ def _carry_out(job: Run, tools: list, by_name: dict, background: str) -> tuple[b
     spoken = background.split("Facts (installed games and more):")[0] + " " + _sounds_like(job.request)
     garbled = 0
     refused: set[str] = set()
+    no_new_note = False
+    rest = ""  # the parts of the request that still have to be planned, in the user's words
     while True:
         job.token.check()
         step = job.pending()
@@ -475,12 +526,12 @@ def _carry_out(job: Run, tools: list, by_name: dict, background: str) -> tuple[b
             if job.rounds >= MAX_ROUNDS or job.actions >= MAX_ACTIONS:
                 break
             if job.rounds or job.outcomes:
-                if not problem:
+                if not problem and not rest:
                     problem = _still_open(job, parts)
-                if not problem and not checked and any(o["tool"] in SCREEN and o["ok"] for o in job.outcomes):
+                if not problem and not rest and not checked and any(o["tool"] in SCREEN and o["ok"] for o in job.outcomes):
                     checked = True
                     problem = _screen_says(job)
-                if not problem:
+                if not problem and not rest:
                     break
             if job.progress is not None:
                 job.progress.stage("thinking", "Planning" if not job.rounds else "Planning the next step")
@@ -489,9 +540,9 @@ def _carry_out(job: Run, tools: list, by_name: dict, background: str) -> tuple[b
             # out of the schema: look-ups that are done, and a tool that was just turned down.
             known = {o["tool"] for o in job.outcomes if o["ok"] and _is_read(o)} - LOOKS - {t.name for t in tools if t.reads}
             offered = [t for t in tools if t.name not in known | refused]
-            refused = set()
-            made = plan(job.request, offered, background, job.results, problem, controls)
-            problem = ""
+            offered = [_without_action(t, "create") if t.name == "note" and no_new_note else t for t in offered]
+            made = plan(rest or job.request, offered, background, job.results, problem, controls)
+            problem = rest = ""
             if made.get("garbled") and not made["steps"] and garbled < 2:
                 garbled += 1
                 problem = f"Your last plan had a broken value for {made['garbled']}. Give each argument a short, plain value."
@@ -504,10 +555,17 @@ def _carry_out(job: Run, tools: list, by_name: dict, background: str) -> tuple[b
             if wrong or odd:
                 log.info("task %d: dropped steps nobody asked for: %s", job.id, wrong + odd)
                 steps = [s for s in steps if s not in wrong + odd]
-            job.dropped = bool(odd)
+            job.dropped = bool(odd) or job.dropped and all(n in CONTROL for n, _a in steps)
             if odd and garbled < 2:  # the part it was meant for is still open: plan again, without running half
                 garbled += 1
-                refused = {odd[0][0]}
+                refused |= {odd[0][0]} - _OTHER_ACTION  # for the whole task, or two wrong tools take turns
+                split = _before_and_after(made, odd[0])
+                if split:  # do what comes before it, then plan the rest by itself: a smaller question
+                    steps, rest = split
+                    job.dropped = False
+                    job.add(_without_repeats(job, steps))
+                    continue
+                no_new_note = no_new_note or odd[0][0] == "note" and odd[0][1].get("action") == "create"
                 problem = (f"Your last plan used {odd[0][0]}({E._compact(odd[0][1], 80)}), which is not what the user "
                            "asked for. Use the tool made for each part.")
                 continue
@@ -571,6 +629,15 @@ def _carry_out(job: Run, tools: list, by_name: dict, background: str) -> tuple[b
     return _finish(job)
 
 
+def _before_and_after(made: dict, odd: tuple) -> tuple[list, str] | None:
+    """The steps before a refused one, and the words of the parts from there on. Only if parts and steps line up."""
+    parts, steps = made["parts"], made["steps"]
+    at = steps.index(odd) if odd in steps else 0
+    if at == 0 or len(parts) != len(steps) or any(n in CONTROL for n, _a in steps[:at]):
+        return None
+    return steps[:at], " and then ".join(parts[at:])
+
+
 def _repair(job: Run) -> str:
     bad = [o for o in job.outcomes if not o["ok"] and not final(o["result"])]
     if not bad:
@@ -596,6 +663,15 @@ def _still_open(job: Run, parts: list[str]) -> str:
             and not re.match(E._QUESTION, job.request) and job.rounds < 3 and not _asks_to_tell(job.request):
         return ("Only look-ups were done so far. If the request asks to do something, plan the step that does it, using "
                 "the results. If looking was all that was asked, use answer with what was found.")
+    if did and not failed and job.rounds < 3 and re.match(E._QUESTION, job.request) and not E._asks_for_change(job.request) \
+            and all(o["tool"] in OPENS - SCREEN - SHOWS for o in did):
+        return ("The page is open now, but the user asked a question and nothing was read yet. Plan the tool that reads "
+                "what is open.")
+    asked = _parts_of(job.request)
+    if not job.counted and len(asked) > len(job.outcomes):
+        job.counted = True  # asked once: one tool may well have covered two parts
+        return ("The user asked for: " + "; ".join(asked) + ". Compare that with what is done above. Plan only the parts "
+                "nothing was done for. If every part is done, use answer.")
     return ""
 
 
@@ -646,6 +722,10 @@ def _screen_says(job: Run) -> str:
 
 # ---- the reply ----------------------------------------------------------------------------
 
+_CANNOT = re.compile(r"\W*(?:(?:i'?m )?sorry\W+(?:but )?)?i(?: can'?t| cannot| can not| couldn'?t| could not|"
+                     r"'?m (?:not able|unable)| am (?:not able|unable))\b", re.I)
+
+
 def _finish(job: Run) -> tuple[bool, str]:
     good, bad = [], []
     for o in job.outcomes:
@@ -653,7 +733,9 @@ def _finish(job: Run) -> tuple[bool, str]:
     # a failure that a later step of the same kind made good is not worth mentioning
     open_bad = [o for o in bad if not any(g["tool"] == o["tool"] and job.outcomes.index(g) > job.outcomes.index(o)
                                           for g in good) and not _covered(job, o)]
-    acted = [o for o in good if not _is_read(o)]
+    question = bool(E._QUESTION.match(job.request)) or _asks_to_tell(job.request) or not E._asks_for_change(job.request)
+    asks = question and not re.match(r"^\W*(please )?(open|show|go to|bring up|pull up)\b", job.request, re.I)
+    acted = [o for o in good if not (_is_read(o) or asks and o["tool"] in SHOWS)]
     reads = [o for o in good if o not in acted]
     sentences = []
     for o in acted:
@@ -663,11 +745,12 @@ def _finish(job: Run) -> tuple[bool, str]:
         if text and text not in sentences:
             sentences.append(text)
     sentences += [s for s in dict.fromkeys(say.failed(o["tool"], o["args"], o["result"]) for o in open_bad[-3:])]
-    question = bool(E._QUESTION.match(job.request)) or _asks_to_tell(job.request) or not E._asks_for_change(job.request)
     if reads and (question or not acted) and not open_bad:
         sentences.append(_answer(job))
     if not sentences:
         reply = job.reply or "I couldn't work out how to do that."
+        if _CANNOT.match(reply):
+            return False, reply
         ok = bool(job.reply) and not job.outcomes and not (E._asks_for_change(job.request) and not question)
         return ok, reply
     if job.reply and open_bad and not acted:
@@ -675,6 +758,8 @@ def _finish(job: Run) -> tuple[bool, str]:
     if job.dropped:
         sentences.append("I couldn't work out the rest of it.")
     ok = bool(good) and not open_bad and not job.dropped and not (reads and not acted and not question)
+    if not acted and _CANNOT.match(sentences[0]):
+        ok = False
     return ok, " ".join(sentences)
 
 

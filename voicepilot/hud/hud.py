@@ -35,7 +35,12 @@ from voicepilot.hud.text import short  # noqa: E402
 IDLE_EXIT_S = 60
 HIDE_AFTER_DONE_S = 2.0
 HIDE_AFTER_FAIL_S = 4.0
-SLIDE_S = 0.18          # old line slides up and out, new one slides in
+SLIDE_S = 0.28          # old line slides up and out, new one slides in
+MORPH_S = 0.30          # the orb melts from one stage's animation into the next
+SPRING_K, SPRING_C = 210.0, 22.0   # the pill's width: quick, with a slight overshoot
+FAST_MS, CALM_MS = 16, 33          # frame time while something moves / while it only idles
+
+
 def _set_gamescope_overlay(window: Gtk.Window) -> bool:
     """Mark the X11 window as a gamescope external overlay. False if not on X11 or no Xlib."""
     try:
@@ -62,7 +67,8 @@ WIDTH, HEIGHT = 640, 72          # window (unscaled); the pill is drawn inside i
 PILL_H = 56
 CARD_W, CARD_PAD, CARD_GAP = 640, 22, 10   # the note card, under the pill (unscaled)
 TITLE_H, LINE_H, FOOTER_H = 30, 21, 24
-MIN_W, MAX_W = 200, 620
+MIN_W, MAX_W = 150, 600
+FADE_W = 34          # a line wider than the pill dissolves over this many px
 
 WHITE = (1.0, 1.0, 1.0)
 GREY = (0.62, 0.63, 0.66)
@@ -71,7 +77,6 @@ LABELS = {
     "acting": "Working", "looking": "Looking", "speaking": "Speaking",
     "done": "Done", "failed": "Couldn't do it", "waiting": "Waiting for you",
 }
-ACTIVE = {"listening", "transcribing", "thinking", "acting", "looking", "speaking", "waiting"}
 
 # The orb: 37 dots on a hex grid (a centre and three rings), unit radius 1.
 RINGS = 3
@@ -95,7 +100,8 @@ def _seg_dist(px, py, ax, ay, bx, by) -> float:
     return math.hypot(px - ax - k * dx, py - ay - k * dy)
 
 
-CHECK = ((-0.55, 0.0), (-0.2, 0.6), (0.4, -0.44))          # legs along the hex grid's 60 degree lines
+CHECK = ((-2 / 3, 0.0), (-1 / 3, 0.577), (1 / 3, -0.577))   # legs along the hex grid's 60 degree lines
+CHECK_DX = 1 / 6      # no tick on the grid is centred, so it is drawn this much further right
 CROSS = (((-0.4, -0.69), (0.4, 0.69)), ((0.4, -0.69), (-0.4, 0.69)))
 
 
@@ -175,7 +181,14 @@ class Pill(Gtk.Window):
         self.text_now = ""         # the line on the pill, and the one sliding out
         self.text_prev = ""
         self.text_at = 0.0
-        self.pop_at = 0.0          # when the last step dot filled
+        self.width_speed = 0.0
+        self.lift = 0.0            # 0 = the line alone, 1 = raised to make room for the steps
+        self.step_pos = 0.0        # the step marker glides between dots
+        self.dots_now = [0.0] * len(ORB)
+        self.dots_from = self.dots_now
+        self.tick_now = self.tick_from = 0.0   # how far the orb has become the done tick
+        self.tick_at = 0.0
+        self.tick_ms = CALM_MS
         self.set_title("Rory")
         self.set_decorated(False)
         self.set_app_paintable(True)
@@ -229,7 +242,17 @@ class Pill(Gtk.Window):
         steps = int(self.state.get("steps") or 0)
         return (int(self.state.get("step") or 0), steps) if steps >= 2 else (0, 0)
 
+    @staticmethod
+    def _smooth(cr) -> None:
+        """Whole-pixel glyph positions make sliding text jitter."""
+        opts = cairo.FontOptions()
+        opts.set_antialias(cairo.ANTIALIAS_GRAY)
+        opts.set_hint_style(cairo.HINT_STYLE_NONE)
+        opts.set_hint_metrics(cairo.HINT_METRICS_OFF)
+        cr.set_font_options(opts)
+
     def _font(self, cr) -> None:
+        self._smooth(cr)
         cr.select_font_face("Noto Sans", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_NORMAL)
         cr.set_font_size(14.5)
 
@@ -244,24 +267,36 @@ class Pill(Gtk.Window):
         text = self._line()
         text_w = self.measure.text_extents(text).x_advance
         _step, steps = self._steps()
-        dots_w = steps * 11
+        dots_w = steps * 10 + 10
         return x0, min(MAX_W, max(MIN_W, x0 + max(text_w, dots_w) + 26)), text
 
     # ---- drawing
-    def _dot(self, cr, x, y, radius, color, value, glow=False) -> None:
-        red, green, blue = color
-        if value <= 0.02:
-            cr.set_source_rgba(0.75, 0.80, 0.95, 0.09)
-            cr.arc(x, y, radius * 0.8, 0, 2 * math.pi)
-            cr.fill()
+    @staticmethod
+    def _show_line(cr, x, y, text, edge, alpha) -> None:
+        """Draw text in plain white; only a line that does not fit dissolves before `edge`."""
+        over = x + cr.text_extents(text).x_advance - edge
+        if alpha <= 0 or edge <= x + 1:
             return
-        if glow:
-            cr.set_source_rgba(red, green, blue, 0.18 * value)
-            cr.arc(x, y, radius * 2.2, 0, 2 * math.pi)
-            cr.fill()
-        cr.set_source_rgba(red, green, blue, 0.09 + 0.91 * value)
-        cr.arc(x, y, radius, 0, 2 * math.pi)
+        if over > 0:
+            ink = cairo.LinearGradient(edge - min(FADE_W, 3 * over), 0, edge, 0)
+            ink.add_color_stop_rgba(0, *WHITE, alpha)
+            ink.add_color_stop_rgba(1, *WHITE, 0)
+            cr.set_source(ink)
+        else:
+            cr.set_source_rgba(*WHITE, alpha)
+        cr.move_to(x, y)
+        cr.show_text(text)
+
+    @staticmethod
+    def _surface(cr, path, alpha) -> None:
+        """Flat black with an even hairline."""
+        path(0.0)
+        cr.set_source_rgba(0, 0, 0, 0.92 * alpha)
         cr.fill()
+        path(0.5)
+        cr.set_source_rgba(1, 1, 1, 0.14 * alpha)
+        cr.set_line_width(1.0)
+        cr.stroke()
 
     def _draw(self, _widget, cr) -> bool:
         cr.set_operator(cairo.OPERATOR_SOURCE)
@@ -279,9 +314,11 @@ class Pill(Gtk.Window):
         x0, _wanted, text = self._layout()
 
         a = _ease(self.appear)
-        w = self.width_now
         h = PILL_H * (0.55 + 0.45 * a)
+        w = min(WIDTH - 4.0, max(h, self.width_now))
         left, top, r = (WIDTH - w) / 2, (HEIGHT - h) / 2, h / 2
+        if stage == "failed" and since < 0.5:      # a small shake of the head
+            left += 5 * math.sin(since * 34) * (1 - since / 0.5) ** 2
 
         def pill_path(inset=0.0):
             cr.new_sub_path()
@@ -289,84 +326,94 @@ class Pill(Gtk.Window):
             cr.arc(left + r, top + r, r - inset, math.pi / 2, 3 * math.pi / 2)
             cr.close_path()
 
-        pill_path()
-        cr.set_source_rgba(0.0, 0.0, 0.0, 0.90 * min(1.0, a * 2))
-        cr.fill()
-        pill_path(0.5)
-        cr.set_source_rgba(1, 1, 1, 0.16 * a)
-        cr.set_line_width(1.0)
-        cr.stroke()
+        shown = min(1.0, a * 2)
+        self._surface(cr, pill_path, shown)
 
         content = max(0.0, (a - 0.45) / 0.55)
         if content <= 0:
             return False
         cr.push_group()
-        cr.rectangle(left + 8, top, w - 16, h)
+        pill_path(1.0)
         cr.clip()
         # halftone orb: dot size carries the animation, all white
         ox, oy = left + 18 + ORB_R, HEIGHT / 2
         sizes = glyph(stage, t, since, int(self.state.get("step") or 0), int(self.state.get("steps") or 0))
-        for (x, y), v in zip(ORB, sizes):
+        mix = _ease(since / MORPH_S)
+        self.dots_now = [old + (v - old) * mix for old, v in zip(self.dots_from, sizes)]
+        # the tick stands alone: unlit dots fade out, or the shifted grid would look off centre
+        self.tick_now = self.tick_from + ((stage == "done") - self.tick_from) * mix
+        for (x, y), v in zip(ORB, self.dots_now):
             radius = DOT_R * (0.32 + 0.68 * v)
-            cr.set_source_rgba(1, 1, 1, 0.30 + 0.70 * v)
-            cr.arc(ox + x * ORB_R, oy + y * ORB_R, radius, 0, 2 * math.pi)
+            rest = 0.22 * (1 - self.tick_now)
+            lit = v if stage != "done" else max(0.0, (v - 0.1 * mix) / (1 - 0.1 * mix))
+            cr.set_source_rgba(1, 1, 1, rest + (1 - rest) * lit)
+            cr.arc(ox + (x + CHECK_DX * self.tick_now) * ORB_R, oy + y * ORB_R, radius, 0, 2 * math.pi)
             cr.fill()
-        lx = left + x0
+        if stage == "done" and since < 0.6:        # one ring leaves the orb
+            out = _ease(since / 0.6)
+            cr.set_source_rgba(*WHITE, 0.35 * (1 - out))
+            cr.set_line_width(1.5)
+            cr.arc(ox, oy, ORB_R + 10 * out, 0, 2 * math.pi)
+            cr.stroke()
+        lx, edge = left + x0, left + w - 16
         step, steps = self._steps()
-        base = top + h / 2 + (0.0 if steps else 5.0)
+        base = top + h / 2 + 5.0 * (1 - self.lift)
         self._font(cr)
         slide = min(1.0, (now - self.text_at) / SLIDE_S) if self.text_at else 1.0
         e = _ease(slide)
         if slide < 1.0 and self.text_prev:
-            cr.set_source_rgba(*WHITE, 0.95 * (1 - e) ** 2)
-            cr.move_to(lx, base - 16 * e)
-            cr.show_text(self.text_prev)
-        cr.set_source_rgba(*WHITE, 0.95 * e)
-        cr.move_to(lx, base + 16 * (1 - e))
-        cr.show_text(text)
+            self._show_line(cr, lx, base - 11 * e, self.text_prev, edge, 0.95 * (1 - e) ** 2)
+        self._show_line(cr, lx, base + 11 * (1 - e), text, edge, 0.96 * e)
         if steps:
-            self._draw_steps(cr, lx, base + 12, step, steps, now)
+            self._draw_steps(cr, lx, base + 13, step, steps, now)
         cr.pop_group_to_source()
         cr.paint_with_alpha(content)
         return False
 
     def _draw_steps(self, cr, x, y, step, steps, now) -> None:
-        """One dot per plan step: done ones filled, the current one pulsing, the newest
-        finished one popping as it fills."""
-        pop = (now - self.pop_at) / 0.30 if self.pop_at else 1.0
-        for i in range(steps):
-            cx = x + 3 + i * 11
-            if i < step - 1:  # finished
-                grow = 1 + 0.6 * math.sin(math.pi * pop) if (i == step - 2 and pop < 1) else 1.0
-                cr.set_source_rgba(*WHITE, 0.9)
-                cr.arc(cx, y, 3.0 * grow, 0, 2 * math.pi)
-                cr.fill()
-            elif i == step - 1:  # current
-                pulse = 0.5 + 0.5 * math.sin(now * 5.0)
-                cr.set_source_rgba(*WHITE, 0.18 * pulse)
-                cr.arc(cx, y, 5.0, 0, 2 * math.pi)
-                cr.fill()
-                cr.set_source_rgba(*WHITE, 0.55 + 0.4 * pulse)
-                cr.arc(cx, y, 3.0, 0, 2 * math.pi)
-                cr.fill()
-            else:  # still to do
-                cr.set_source_rgba(*WHITE, 0.35)
-                cr.set_line_width(1.0)
-                cr.arc(cx, y, 2.5, 0, 2 * math.pi)
-                cr.stroke()
+        """One dot per plan step. The current one is a longer capsule that glides on as steps
+        finish; the dots it leaves behind stay filled."""
+        pulse = 0.5 + 0.5 * math.sin(now * 3.6)
+        cx = x
+        for i in range(1, steps + 1):
+            here = max(0.0, 1 - abs(i - self.step_pos))   # 1 on the current step
+            filled = 0.80 if i < self.step_pos else 0.24
+            alpha = filled + (0.80 + 0.20 * pulse - filled) * here
+            length, r = 10 * here, 2.2
+            cr.new_sub_path()
+            cr.arc(cx + r + length, y, r, -math.pi / 2, math.pi / 2)
+            cr.arc(cx + r, y, r, math.pi / 2, 3 * math.pi / 2)
+            cr.close_path()
+            cr.set_source_rgba(*WHITE, alpha * self.lift)
+            cr.fill()
+            cx += 10 + length
+
+    def _moving(self, now: float) -> bool:
+        """Something is in transition, so it needs the fast frame rate."""
+        return (self.leaving or (self.pill_on and self.appear < 1)
+                or abs(self.width_speed) > 1
+                or now - self.text_at < SLIDE_S or now - self.stage_at < 0.6
+                or 0.01 < self.lift < 0.99
+                or (self.note_appear < 1 if self.note is not None else self.note_appear > 0))
 
     def _tick(self) -> bool:
-        step = 1 / 30
+        now = time.monotonic()
+        step = min(0.05, max(0.001, now - self.tick_at))
+        self.tick_at = now
+        glide = 1 - math.exp(-step * 12)
         if self.leaving:
             self.appear = max(0.0, self.appear - step / 0.30)
-            self.width_now += (PILL_H - self.width_now) * 0.25
+            self._spring(PILL_H, step)
             if self.appear <= 0:
                 self.leaving = False
                 self.pill_on = False
         elif self.pill_on:
             self.appear = min(1.0, self.appear + step / 0.35)
             target = self.width_target if self.appear > 0.25 else PILL_H
-            self.width_now += (target - self.width_now) * 0.22
+            self._spring(target, step)
+            at, steps = self._steps()
+            self.lift += ((1.0 if steps else 0.0) - self.lift) * glide
+            self.step_pos += (at - self.step_pos) * glide
         if self.note is not None:
             self.note_appear = min(1.0, self.note_appear + step / 0.25)
         elif self.note_appear > 0:
@@ -382,14 +429,26 @@ class Pill(Gtk.Window):
         if not self.pill_on and self.appear <= 0 and self.note is not None and self.note_appear >= 1:
             self.tick_source = 0  # only a still card: stop redrawing until something changes
             return False
+        wanted = FAST_MS if self._moving(now) else CALM_MS
+        if wanted != self.tick_ms:
+            self.tick_ms = wanted
+            self.tick_source = GLib.timeout_add(wanted, self._tick)
+            return False
         return True
+
+    def _spring(self, target: float, step: float) -> None:
+        self.width_speed += (SPRING_K * (target - self.width_now) - SPRING_C * self.width_speed) * step
+        self.width_now += self.width_speed * step
 
     def _kick(self) -> None:
         if not self.tick_source:
-            self.tick_source = GLib.timeout_add(33, self._tick)
+            self.tick_at = time.monotonic()
+            self.tick_ms = FAST_MS
+            self.tick_source = GLib.timeout_add(FAST_MS, self._tick)
 
     # ---- the note card
     def _note_fonts(self, cr, title: bool) -> None:
+        self._smooth(cr)
         cr.select_font_face("Noto Sans", cairo.FONT_SLANT_NORMAL,
                             cairo.FONT_WEIGHT_BOLD if title else cairo.FONT_WEIGHT_NORMAL)
         cr.set_font_size(16.0 if title else 14.5)
@@ -443,26 +502,20 @@ class Pill(Gtk.Window):
         h = self._card_height()
         left, top = (WIDTH - CARD_W) / 2, HEIGHT + CARD_GAP + (1 - a) * 8
         r = 18
-        cr.new_sub_path()
-        cr.arc(left + CARD_W - r, top + r, r, -math.pi / 2, 0)
-        cr.arc(left + CARD_W - r, top + h - r, r, 0, math.pi / 2)
-        cr.arc(left + r, top + h - r, r, math.pi / 2, math.pi)
-        cr.arc(left + r, top + r, r, math.pi, 3 * math.pi / 2)
-        cr.close_path()
-        cr.set_source_rgba(0, 0, 0, 0.88 * a)
-        cr.fill_preserve()
-        cr.set_source_rgba(1, 1, 1, 0.16 * a)
-        cr.set_line_width(1.0)
-        cr.stroke()
+
+        def card_path(inset=0.0):
+            cr.new_sub_path()
+            cr.arc(left + CARD_W - r, top + r, r - inset, -math.pi / 2, 0)
+            cr.arc(left + CARD_W - r, top + h - r, r - inset, 0, math.pi / 2)
+            cr.arc(left + r, top + h - r, r - inset, math.pi / 2, math.pi)
+            cr.arc(left + r, top + r, r - inset, math.pi, 3 * math.pi / 2)
+            cr.close_path()
+
+        self._surface(cr, card_path, a)
         x = left + CARD_PAD
         y = top + CARD_PAD + 16
         self._note_fonts(cr, True)
-        cr.set_source_rgba(*WHITE, a)
-        title = (self.note or {}).get("title", "")
-        while title and cr.text_extents(title).x_advance > CARD_W - 2 * CARD_PAD - 60:
-            title = title[:-2] + "…"
-        cr.move_to(x, y)
-        cr.show_text(title)
+        self._show_line(cr, x, y, (self.note or {}).get("title", ""), left + CARD_W - CARD_PAD - 60, a)
         self._label_font(cr)
         cr.set_source_rgba(*GREY, a)
         tag = "NOTE"
@@ -515,9 +568,11 @@ class Pill(Gtk.Window):
             return
         if state.get("stage") != self.state.get("stage"):
             self.stage_at = time.monotonic()
-        if int(state.get("step") or 0) > int(self.state.get("step") or 0) > 0:
-            self.pop_at = time.monotonic()
+            self.dots_from, self.tick_from = self.dots_now, self.tick_now
+        had_steps = self._steps()[1] if self.pill_on else 0
         self.state = state
+        if not had_steps:  # a new plan: the marker starts in place, not gliding from the last one
+            self.step_pos = float(self._steps()[0])
         line = self._line()
         if line != self.text_now:
             self.text_prev, self.text_now = (self.text_now if self.pill_on else ""), line
@@ -526,9 +581,9 @@ class Pill(Gtk.Window):
         self.leaving = False
         if not self.pill_on:
             self.pill_on = True
-            self.appear, self.width_now = 0.0, float(PILL_H)
+            self._reset()
         if not self.get_visible():
-            self.appear, self.width_now = 0.0, float(PILL_H)
+            self._reset()
             self._place()
             self.show_all()
         window = self.get_window()
@@ -538,6 +593,12 @@ class Pill(Gtk.Window):
         if state.get("finished") or state.get("stage") in ("done", "failed"):
             wait = HIDE_AFTER_FAIL_S if state.get("stage") == "failed" else HIDE_AFTER_DONE_S
             self.hide_source = GLib.timeout_add(int(wait * 1000), self._auto_hide)
+
+    def _reset(self) -> None:
+        """Back to the small dot the pill grows from."""
+        self.appear, self.width_now, self.width_speed = 0.0, float(PILL_H), 0.0
+        self.lift = 1.0 if self._steps()[1] else 0.0
+        self.dots_from, self.tick_from = [0.0] * len(ORB), 0.0
 
     def _leave(self) -> None:
         if self.get_visible() and self.pill_on:

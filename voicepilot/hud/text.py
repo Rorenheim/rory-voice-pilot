@@ -7,13 +7,16 @@ from __future__ import annotations
 
 import re
 
-LIMIT = 32  # characters on the pill line
+LIMIT = 56  # characters on the pill line
 
 _TOOL = re.compile(r"\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b")          # snake_case tool names
 _PARENS = re.compile(r"\s*[(\[][^)\]]*[)\]]")
 _QUOTED = re.compile(r"\s*[“\"‘][^”\"’]{0,120}[”\"’]")
 _SUFFIX = re.compile(r"\s+[—–-]\s+.*$")
 _PREFIX = re.compile(r"^\s*(?:fix|step\s*\d+|then|and then|next|finally|first)\s*[:,.-]?\s+", re.I)
+_CLAUSE = re.compile(r"\s*(?:[,;:.]\s|\s(?:and|then|so|because|which|while|until)\s)", re.I)
+_DANGLING = re.compile(r"(?:\s+(?:a|an|the|to|in|on|of|for|with|and|or|at|by|from|into|as|that|then|is|its|your|my))+$",
+                       re.I)
 _SPACES = re.compile(r"\s+")
 
 _ING = {
@@ -62,12 +65,18 @@ def _ing(text: str) -> str:
     return f"{verb} {rest}".strip() if verb else text
 
 
-def cut(text: str, limit: int = LIMIT) -> str:
+def cut(text: str, limit: int = LIMIT, clause: bool = False) -> str:
+    """Shorten to whole words. `clause` may drop the later parts of a long instruction, so
+    what is left still reads as a finished phrase."""
     if len(text) <= limit:
         return text
+    if clause:
+        ends = [m.start() for m in _CLAUSE.finditer(text) if 12 <= m.start() <= limit]
+        if ends:
+            return text[: ends[-1]]
     head = text[: limit - 1]
     if " " in head:
-        head = head[: head.rfind(" ")]
+        head = _DANGLING.sub("", head[: head.rfind(" ")])
     return head.rstrip(" ,.;:-") + "…"
 
 
@@ -87,5 +96,5 @@ def short(stage: str, title: str = "", detail: str = "", step_text: str = "") ->
     for source in (step_text, detail):
         said = clean(source)
         if said:
-            return cut(_ing(said))
+            return cut(_ing(said), clause=True)
     return "Looking" if stage == "looking" else "Working"

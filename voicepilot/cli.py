@@ -8,6 +8,7 @@
   python -m voicepilot.cli tools                        # list tools
   python -m voicepilot.cli tools game_guide Cuphead     # run one tool
   python -m voicepilot.cli doctor                       # what works on this PC and what doesn't
+  python -m voicepilot.cli tools                        # every tool and its permission, as docs/tools.md
   python -m voicepilot.cli models                       # the model of each role; also:
   python -m voicepilot.cli models set ROLE NAME         # e.g. models set agent_model qwen3.5:9b
   python -m voicepilot.cli models recommend             # use the models recommended for this PC
@@ -148,6 +149,12 @@ def main(argv: list[str]) -> int:
 
         logging.disable(logging.WARNING)
         return doctor.main()
+    if argv[:1] == ["tools"]:
+        from voicepilot import tooldoc
+
+        logging.disable(logging.WARNING)
+        print(tooldoc.page(), end="")
+        return 0
     if argv[:1] == ["models"]:
         return _models(argv[1:])
     if argv[:1] == ["cloud"]:
@@ -200,5 +207,10 @@ def main(argv: list[str]) -> int:
     return 0
 
 
+def run() -> int:
+    """The `rory` command."""
+    return main(sys.argv[1:])
+
+
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    sys.exit(run())

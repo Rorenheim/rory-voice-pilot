@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import glob
 import logging
 import os
 import re
@@ -19,12 +20,6 @@ log = logging.getLogger("voicepilot")
 
 _SHOT_DIR = os.path.join(config.HOME, "Pictures", "Voice Pilot")
 _WATTS = re.compile(r"(\d+)\s*w?", re.I)
-
-
-def _htpc():
-    from voicepilot.skills import games as _games  # noqa: F401  # puts htpc_core on sys.path
-    import htpc_core
-    return htpc_core
 
 
 def _steam(url: str) -> None:
@@ -134,49 +129,55 @@ def _gamescope_hdr(goal: str) -> tuple[bool, str]:
 def hdr(goal: str) -> tuple[bool, str]:
     if screen.session() == "gamescope":
         return _gamescope_hdr(goal)
-    from htpc_core import display
+    from voicepilot.integrations import display
 
-    snap = display.snapshot()
-    outputs = [item for item in snap.get("outputs") or [] if item.get("enabled")]
+    outputs = [o for o in display._outputs() if o.get("enabled")]
     if not outputs:
-        return False, str(snap.get("error") or "No enabled display was found.")
-    output = outputs[0]
-    name = output.get("name") or ""
-    current = str(output.get("hdr") or "")
+        return False, "No enabled display was found."
+    name, on = outputs[0]["name"], bool(display._view(outputs[0])["hdr"])
     text = (goal or "").lower()
-    if re.search(r"\b(status|state)\b", text) or text in ("", "status") or re.search(r"\bis hdr\b", text):
-        return True, f"HDR is {current or 'unknown'} on {name}."
-    if re.search(r"\b(off|disable|disabled)\b", text):
-        mode = "disable"
-    elif re.search(r"\b(on|enable|enabled)\b", text):
-        mode = "enable"
-    else:
-        return True, f"HDR is {current or 'unknown'} on {name}."
-    result = display.set_hdr({"output": name, "mode": mode, "confirm": "do-it"})
+    off_said, on_said = re.search(r"\b(off|disabled?)\b", text), re.search(r"\b(on|enabled?)\b", text)
+    if re.search(r"\b(status|state)\b|\bis hdr\b", text) or not (off_said or on_said):
+        return True, f"HDR is {'on' if on else 'off'} on {name}."
+    want = not off_said
+    result = display.display_set(hdr=want, output=name)
     if not result.get("ok"):
         return False, str(result.get("error") or "HDR was not changed.")
-    return True, f"HDR {'on' if mode == 'enable' else 'off'} on {name}."
+    return True, f"HDR {'on' if want else 'off'} on {name}. It switches back in {display.REVERT_S} seconds unless you say keep it."
+
+
+def _power_cap() -> dict | None:
+    """The graphics card's power limit in watts: now, lowest and highest. None if the driver doesn't report a range."""
+    for folder in sorted(glob.glob("/sys/class/drm/card[0-9]*/device/hwmon/hwmon*")):
+        try:
+            values = {}
+            for key, name in (("now", "power1_cap"), ("low", "power1_cap_min"), ("high", "power1_cap_max")):
+                with open(os.path.join(folder, name), encoding="ascii") as handle:
+                    values[key] = int(handle.read()) // 1_000_000
+            return values
+        except (OSError, ValueError):
+            continue
+    return None
 
 
 def power_limit(goal: str, amount: str) -> tuple[bool, str]:
-    from htpc_core import hardware
-
-    status = hardware.lact_status()
-    gpu = hardware.primary_gpu() or {}
-    current = gpu.get("power_cap_w")
-    text = f"{goal} {amount}".strip()
-    if not status.get("active"):
-        extra = f" Current limit is {current} W." if current else ""
-        return False, (status.get("detail") or "LACT is not active.") + extra
+    """Read the limit, or change it through the LACT service (changing it needs root, which LACT has)."""
+    cap = _power_cap()
+    if cap is None:
+        return False, "This graphics card doesn't report a power limit."
     match = _WATTS.search(amount or goal or "")
     if not match:
-        if current:
-            return True, f"GPU power limit is {current} W."
-        return False, "Say the power limit in watts."
+        return True, f"GPU power limit is {cap['now']} W."
     watts = int(match.group(1))
-    result = hardware.set_power_limit({"watts": watts, "confirm": "do-it"})
-    if not result.get("ok"):
-        return False, str(result.get("error") or "The power limit was not changed.")
+    if not cap["low"] <= watts <= cap["high"]:
+        return False, f"The power limit has to be between {cap['low']} and {cap['high']} W. It is {cap['now']} W."
+    active = subprocess.run(["systemctl", "is-active", "--quiet", "lactd"], timeout=4).returncode == 0
+    if not active:
+        return False, f"Changing the power limit needs the LACT service, which isn't running. The limit is {cap['now']} W."
+    done = subprocess.run(["lact", "cli", "power-limit", "set", str(watts)], capture_output=True, text=True, timeout=8)
+    now = (_power_cap() or cap)["now"]
+    if done.returncode != 0 or now != watts:
+        return False, f"The power limit was not changed. It is {now} W."
     return True, f"GPU power limit set to {watts} W."
 
 
@@ -189,14 +190,8 @@ def screenshot() -> tuple[bool, str]:
 
 
 def running_status() -> tuple[bool, str]:
-    from htpc_core import gaming
-
-    now = games.running()
-    snap = gaming.snapshot()
-    names = ", ".join(game["name"] for game in now) or "no Steam game"
-    overlay = snap.get("frame_note") or "No overlay status."
-    session = screen.session()
-    return True, f"Running {names}. Session is {session}. {overlay}"
+    names = ", ".join(game["name"] for game in games.running()) or "no Steam game"
+    return True, f"Running {names}. Session is {screen.session()}."
 
 
 def pause_game(resume: bool = False) -> tuple[bool, str]:
@@ -275,28 +270,20 @@ def blocked(text: str) -> str | None:
 
 
 def app_volume(goal: str, amount: str, app: str) -> tuple[bool, str]:
-    """Per-app sink if one exists, otherwise system volume."""
-    try:
-        from htpc_core import audio
-        sinks = (audio.snapshot() or {}).get("sinks") or []
-    except Exception:
-        sinks = []
+    """Mute or unmute one output device if it was named, otherwise the system volume."""
+    from voicepilot.integrations import audio
+
+    text = f"{goal} {amount}".strip().lower()
+    muting = re.search(r"\b(un)?mute\b", text)
     needle = (app or "").strip().lower()
-    match = None
-    if needle:
-        for sink in sinks:
-            if needle in str(sink.get("name") or "").lower():
-                match = sink
-                break
+    try:
+        sinks = audio.snapshot()["sinks"] if muting and needle else []
+    except Exception:  # noqa: BLE001 - no sound server: the system volume says so itself
+        sinks = []
+    match = next((s for s in sinks if needle in f"{s['name']} {s.get('description') or ''}".lower()), None)
     if match is None:
         return desktop.set_volume(goal, amount)
-    # Named sink: still use the same wpctl verbs against that id.
-    sink_id = str(match["id"])
-    text = f"{goal} {amount}".strip().lower()
-    if re.search(r"\bunmute\b", text):
-        subprocess.run(["wpctl", "set-mute", sink_id, "0"], capture_output=True, timeout=4)
-        return True, f"Unmuted {match['name']}."
-    if re.search(r"\bmute\b", text):
-        subprocess.run(["wpctl", "set-mute", sink_id, "1"], capture_output=True, timeout=4)
-        return True, f"Muted {match['name']}."
-    return desktop.set_volume(goal, amount)
+    off = bool(muting.group(1))
+    done = subprocess.run(["pactl", "set-sink-mute", match["name"], "0" if off else "1"], capture_output=True, timeout=4)
+    name = match.get("description") or match["name"]
+    return done.returncode == 0, f"{'Unmuted' if off else 'Muted'} {name}." if done.returncode == 0 else f"{name} was not changed."

@@ -1,4 +1,6 @@
 import unittest
+
+import steam_catalog
 from unittest import mock
 
 from voicepilot.router import planner
@@ -90,6 +92,9 @@ class RunPlanTest(unittest.TestCase):
 
 
 class RouterPlanTest(unittest.TestCase):
+    def setUp(self):
+        steam_catalog.use(self)
+
     def test_compound_goes_to_plan(self):
         from voicepilot.router import router
 

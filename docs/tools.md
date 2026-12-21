@@ -1,137 +1,143 @@
 # Tools Rory can use
 
-These are the 59 tools the agent model is offered. Each one belongs to a group, and the model first picks 1 to 3 groups for the request, so it only sees a handful of tools at a time.
+Written from the code by `rory tools > docs/tools.md`. Don't edit it by hand.
 
-Permission classes:
+These are the 69 tools the model is offered, in 12 groups. For each request, code narrows them to the ones that can matter and
+that work in the current session, and the model plans with those.
 
-- **read**: only looks. Always allowed.
-- **reversible**: changes something you can change back. Allowed.
-- **asks first**: restarts, deletes, sends, account or system changes. Rory asks out loud and waits for a yes every time.
+- **looks**: changes nothing.
+- **changes**: runs straight away; you can change it back.
+- **asks**: Rory asks and waits for your yes, every time.
 
-Some tools only work in one session type (KDE desktop or Gamescope Game Mode). If a tool can't work where you are, it says so and Rory tells you why.
-
-Generated from the tool registry (`voicepilot/capabilities/`). If this list and the code disagree, the code is right.
+A tool with several actions can have more than one: "changes; asks for: remove" runs most actions and asks before removing.
+Your own tools appear under "plugins" on your PC ([extending.md](extending.md)).
 
 
 ## apps
 
 | Tool | Permission | What it does |
 |---|---|---|
-| `app_close` | reversible | Close a desktop app's window (not a game: use game_close). |
-| `app_open` | reversible | Start a desktop app that is not a game (browser, Discord, file manager, ...). |
-| `window_focus` | reversible | Bring an open app or window to the front. |
-| `window_minimize` | reversible | Minimize one window, or all of them (name = "all"). |
-| `windows` | read | The open windows or apps, and which one is focused. |
-
-## assistant
-
-| Tool | Permission | What it does |
-|---|---|---|
-| `assistant_help` | read | Answers “what can you do?” / “what can you do with X?”: what Rory supports on this machine, with example phrases |
-| `assistant_what_happened` | read | What Rory itself did recently in this conversation: each request, the actions it took (tools and arguments) and what it replied |
-| `memory_save_preference` | asks first | Remember a preference the user just stated, in their own words: scope = the game or area it applies to, key = what it is about, value = what they want |
-| `memory_search` | read | Look up what the assistant remembers about a topic. |
-
-## audio
-
-| Tool | Permission | What it does |
-|---|---|---|
-| `audio_mute` | reversible | Mute or unmute: app = one app, empty = the PC's output. |
-| `audio_output` | reversible | Switch the sound to another output device (TV/HDMI, speakers, headset, Bluetooth headphones). |
-| `audio_state` | read | Sound devices, the default output, volumes and which apps are playing. |
-| `audio_volume` | reversible | Set or change the volume: percent (0-100) or change = up / down; app = one app only (empty = the whole PC). |
-| `bluetooth` | reversible | Bluetooth: list devices, connect or disconnect one. |
-
-## display
-
-| Tool | Permission | What it does |
-|---|---|---|
-| `display_set` | reversible | Change the screen: resolution ('1080p', '4k', '2560x1440'), refresh (Hz), hdr (on/off), scale (desktop only). |
-| `display_state` | read | The screen's current resolution, refresh rate, HDR and scale. |
-| `display_tune` | reversible | Game Mode picture options: fps_limit (0 = none), vrr, night_mode (0-100), brightness (%), low_latency, tearing, scaling (fsr, nis, linear, nearest, pixel). |
+| `app_close` | changes | Close a desktop app's window (not a game: use game_close). |
+| `app_open` | changes | Start a desktop app that is not a game (browser, Discord, file manager, ...). |
+| `window_focus` | changes | Bring an open app or window to the front (a page inside Steam: use steam_page). |
+| `window_minimize` | changes | Minimize one window, or all of them (name = "all"). |
+| `windows` | looks | The open windows or apps, and which one is focused. |
 
 ## games
 
 | Tool | Permission | What it does |
 |---|---|---|
-| `game_close` | reversible | Quit a running game (game = "" for the one running now). |
-| `game_controls` | read | The running game's controller layout from Steam Input: what each button, stick, pad, trigger and grip does (for 'how do I open the map?' or before navigating a game menu) |
-| `game_info` | read | Facts about a game: will it run (ProtonDB), how long to beat, patch notes, status. |
-| `game_launch` | reversible | Start an installed game. |
-| `game_menu` | reversible | Open or leave the running game's own menu with the keys its controller layout uses (not Steam's) |
-| `game_rebind` | reversible | Change a key or button binding in a game |
-| `game_setting` | reversible | Change a setting inside a game (graphics, resolution, in-game audio, fps...). |
-
-## mail
-
-| Tool | Permission | What it does |
-|---|---|---|
-| `calendar_create` | asks first | Fill in a new Google Calendar event (title, start as said: 'tomorrow at 3', duration in minutes, guests' emails, details) and save it. |
-| `calendar_open` | read | Open Google Calendar in the browser on a view: day, week, month or agenda |
-| `mail_draft` | reversible | Start an email with recipient, subject and body filled in (not sent). |
-| `mail_open` | read | Open Gmail in Rory's browser: the inbox, or a search (query) |
-| `mail_send` | asks first | Send the email open in Gmail's compose window. |
-
-## notes
-
-| Tool | Permission | What it does |
-|---|---|---|
-| `note` | reversible | Notes: create (title, text), append (title, text), show on screen (title), hide, list (query in text), delete (title). |
-| `reminder` | reversible | Reminders and timers: set (text, when as said), list, cancel (text = words in it). |
-
-## screen
-
-| Tool | Permission | What it does |
-|---|---|---|
-| `screen_task` | reversible | Work out a task on screen by looking and using mouse and keyboard, step by step |
-| `ui_click` | read | Click something on screen with the mouse: a button, link, banner option, close button, menu item or field |
-| `ui_key` | read | Press keys on whatever has focus: 'enter', 'esc', 'tab', 'ctrl+l', 'down x3' |
-| `ui_look` | read | Look at the screen now: the focused window and the visible text elements, each with a number and its position (x, y from 0 to 1000) |
-| `ui_scroll` | read | Scroll the focused window |
-| `ui_type` | read | Type text into a field on screen |
+| `game_close` | changes | Quit, exit or close a running game (game empty = the one running now). |
+| `game_controls` | looks | The running game's controller layout from Steam Input: what each button, stick, pad, trigger and grip does (for 'how do I open the map?' or before navigating a game menu). game = name or app id, empty = the running game. |
+| `game_info` | looks | Facts about a game: will it run (ProtonDB), how long to beat, patch notes, status. |
+| `game_launch` | changes | Start an installed game. |
+| `game_menu` | changes | Open or leave the running game's own menu with the keys its controller layout uses (not Steam's). action = open (the pause/main menu), back (one level up) or close. Looks at the screen afterwards and reports whether it changed. Menus only: it never presses gameplay buttons. |
+| `game_progress` | looks | The user's own progress in a game: hours played, last played, achievements. |
+| `game_rebind` | changes | Change a key or button binding in a game. goal = e.g. 'bind jump to B'. |
+| `game_setting` | changes | Change a setting inside a game (graphics, resolution, in-game audio, fps...). |
 
 ## steam
 
 | Tool | Permission | What it does |
 |---|---|---|
-| `steam_download` | reversible | Downloads and updates: list, pause, resume, queue or remove one game's. |
-| `steam_friends` | read | The user's Steam friends and what they're playing. |
-| `steam_install` | asks first | Open Steam's install dialog for a game the user owns. |
-| `steam_launch_options` | reversible | Set a game's launch options ('' clears them). |
-| `steam_message` | asks first | Send a Steam chat message to a friend. |
-| `steam_music` | reversible | Steam music: play or pause, next or previous track. |
-| `steam_page` | read | Open a Steam client page: library, store, downloads, friends (the friends list), profile, news, screenshots, settings (tab = a settings tab), or a game's page (game, section = page, properties, controller, achievements, ...). |
-| `steam_setting` | reversible | Change one of Steam's own settings, in words ('turn on Reduce Motion'). |
-| `steam_state` | read | Steam's state: mode (desktop or Big Picture), online, which page is open. |
-| `steam_uninstall` | asks first | Uninstall a game. |
-| `steam_verify` | asks first | Verify a game's files (repairs broken ones). |
+| `controller` | changes; only looks for: list | The gamepad: list = which are connected, turn_off, identify (it rumbles). |
+| `game_library` | changes | Where a game sits in the Steam library: favorite, unfavorite, hide, unhide; or when Steam updates it: update_always, update_on_launch, update_first. |
+| `steam_add_app` | changes | Add an installed Linux app (not a Steam game) to the Steam library. |
+| `steam_client` | changes | The Steam client itself: go offline or online, check for client updates, restart Steam, open or leave Big Picture. |
+| `steam_download` | changes; only looks for: list | Downloads and updates: list, pause, resume, queue or remove. game = only that game's; empty = all of them. |
+| `steam_friends` | looks | The user's Steam friends and what they're playing. |
+| `steam_install` | asks | Open Steam's install dialog for a game the user owns. |
+| `steam_invite` | asks | Invite a Steam friend to the running game. |
+| `steam_launch_options` | changes | Set a game's launch options ('' clears them). |
+| `steam_message` | asks | Send a Steam chat message to a friend. |
+| `steam_music` | changes | Steam music: play or pause, next or previous track, louder, quieter, shuffle on or off. |
+| `steam_page` | looks | Open a Steam client page: library, store, downloads, friends (the friends list), profile, news, screenshots, settings (tab = a settings tab), or a game's page (game, section = page, properties, controller, achievements, ...). |
+| `steam_proton` | changes | Choose the Proton version (compatibility tool) a game runs with, e.g. 'Proton Experimental' or 'GE-Proton'. version 'default' = Steam's choice. |
+| `steam_setting` | changes | Change one of Steam's own settings, in words: startup movie, overlay, Reduce Motion, download limits, notifications, language... |
+| `steam_state` | looks | Steam's state: mode (desktop or Big Picture), online, which page is open. |
+| `steam_uninstall` | asks | Uninstall a game. |
+| `steam_verify` | asks | Verify a game's files (repairs broken ones). |
 
-## system
+## screen
 
 | Tool | Permission | What it does |
 |---|---|---|
-| `power` | asks first | Restart or shut down the PC. |
-| `system_info` | read | Facts about this PC: hardware, OS, drivers, uptime. |
+| `screen_task` | changes | Work out a task on screen by looking and using mouse and keyboard, step by step. Use when no other tool fits. |
+| `ui_click` | looks | Click something on screen with the mouse: a button, link, banner option, close button, menu item or field. target = its visible text (e.g. a button's label), '#<n>' from ui_look, or a short description for an icon ('the X in the top right of the popup'). expect = text that should appear after the click, if you know it. It looks again afterwards and reports whether the screen changed; if nothing changed it tries the next match. |
+| `ui_key` | looks | Press keys on whatever has focus: 'enter', 'esc', 'tab', 'ctrl+l', 'down x3'. Looks again afterwards and reports whether the screen changed. |
+| `ui_look` | looks | Look at the screen now: the focused window and the visible text elements, each with a number and its position (x, y from 0 to 1000). Use before ui_click when you need to see the screen. |
+| `ui_scroll` | looks | Scroll the focused window. direction = up or down; amount = notches (default 5). |
+| `ui_type` | looks | Type text into a field on screen. field = the field's visible label or placeholder to click first (empty = whatever has focus). submit=true presses Enter afterwards. |
 
 ## typing
 
 | Tool | Permission | What it does |
 |---|---|---|
-| `game_chat` | reversible | Say something in the running game's text chat: opens chat with the game's chat key, types the text and presses Enter |
-| `press_keys` | reversible | Press keys in order: 'enter', 'esc', 'tab', 'ctrl+l', ... |
-| `type_text` | reversible | Type text where the focus is now; submit = press Enter after. |
+| `game_chat` | changes | Say something in the running game's text chat: opens chat with the game's chat key, types the text and presses Enter. key = the key that opens chat (Enter, Y, T, ...) only when the user just told you; Rory remembers it per game. team=true for team chat when the game has a separate key. |
+| `press_keys` | changes | Press keys in order: 'enter', 'esc', 'tab', 'ctrl+l', ... |
+| `type_text` | changes | Type text where the focus is now; submit = press Enter after. |
 
 ## web
 
 | Tool | Permission | What it does |
 |---|---|---|
-| `search_web` | reversible | Search the web for something; returns the results page's text and links. |
-| `web_click` | reversible | Click a button or link on the web page: target = its text or its #id from web_look |
-| `web_look` | read | The web page open in Rory's browser: its buttons, links and fields as #ids (overlays such as cookie banners and dialogs first), plus its text. |
-| `web_open` | reversible | Open a website by name or address in Rory's browser |
-| `web_read` | read | Read the text of the web page open in Rory's browser (articles, results, mail lists). |
-| `web_type` | reversible | Type into a field on the web page: field = its label or #id (empty = the focused one); submit = press Enter after. |
+| `search_web` | changes | Search the web for something in the browser. |
+| `web_click` | changes | Click a button or link on the web page: target = its visible text or #id from web_look. Reports whether the page changed. |
+| `web_look` | looks | What the browser page shows now: its buttons, links, fields and text, each with a #id (popups and cookie banners included). |
+| `web_open` | changes | Open a website by name or address in the browser. |
+| `web_read` | looks | Read the text of the web page open in the browser (articles, results, mail lists). |
+| `web_type` | changes | Type into a field on the web page: field = its label or #id (empty = the focused one); submit = press Enter after. |
 
-## Below the 59
+## mail
 
-Behind these sit 244 registered tools (Steam client 69, KDE desktop 43, Gamescope 36, audio 19, and so on). Rory's model never sees most of them directly. The 59 above call into them. They are the building blocks if you want to write a new capability, see [extending.md](extending.md).
+| Tool | Permission | What it does |
+|---|---|---|
+| `calendar_create` | asks | Fill in a new Google Calendar event (title, start as said: 'tomorrow at 3', duration in minutes, guests' emails, details) and save it. |
+| `calendar_open` | looks | Open Google Calendar in the browser on a view: day, week, month or agenda. Returns the text on screen (the events) so you can read them to the user. |
+| `mail_draft` | changes | Start an email with recipient, subject and body filled in (not sent). |
+| `mail_open` | looks | Open Gmail in the browser: the inbox, or a search (query). Returns what it shows. |
+| `mail_send` | asks | Send the email open in Gmail's compose window. |
+
+## notes
+
+| Tool | Permission | What it does |
+|---|---|---|
+| `note` | changes; only looks for: list, show; asks for: delete | Notes: create (title, text), append (title, text), show on screen (title), hide, list (query in text), delete (title). |
+| `reminder` | changes; only looks for: list | Reminders and timers: set (text, when as said), list, cancel (text = words in it). |
+
+## audio
+
+| Tool | Permission | What it does |
+|---|---|---|
+| `audio_mute` | changes | Mute or unmute: app = one app, empty = the PC's output. |
+| `audio_output` | changes | Switch the sound to another output device (TV/HDMI, speakers, headset, Bluetooth headphones). |
+| `audio_state` | looks | Sound devices, the default output, volumes and which apps are playing. |
+| `audio_volume` | changes | Set or change the volume: percent (0-100) when a number is said, or change = up / down; app = one app only (empty = the whole PC). |
+| `bluetooth` | changes; only looks for: list | Bluetooth: list devices, connect or disconnect one. |
+
+## display
+
+| Tool | Permission | What it does |
+|---|---|---|
+| `display_set` | changes | Change the screen: resolution ('1080p', '4k', '2560x1440'), refresh (Hz), hdr (turn HDR on or off), scale (desktop only). |
+| `display_state` | looks | The screen's current resolution, refresh rate, HDR and scale. |
+| `display_tune` | changes | Picture options: hdr (on/off), and in Game Mode fps_limit (0 = none), vrr, night_mode (0-100), brightness (%), low_latency, tearing, scaling (fsr, nis, sgsr, linear, nearest, pixel). |
+| `screenshot` | changes | Take a screenshot of the screen and save it in Pictures. |
+
+## system
+
+| Tool | Permission | What it does |
+|---|---|---|
+| `network` | changes; only looks for: status; asks for: connect, wifi_on, wifi_off | Internet and Wi-Fi: status (online? which network?), connect to a known network, wifi_on, wifi_off. |
+| `power` | asks | Put the PC to sleep, restart it or shut it down. |
+| `session_mode` | asks | Switch the PC to Game Mode or to the desktop (closes all apps). |
+| `system_info` | looks | Facts about this PC: hardware, OS, drivers, uptime. |
+
+## assistant
+
+| Tool | Permission | What it does |
+|---|---|---|
+| `assistant_help` | looks | Answers “what can you do?” / “what can you do with X?”: what Rory supports on this machine, with example phrases. topic = a game or area, or empty. |
+| `assistant_what_happened` | looks | What Rory itself did recently in this conversation: each request, the actions it took (tools and arguments) and what it replied. Use it to answer questions about Rory's own behaviour ("why did you…", "what did you just do"); explain from these facts only. |
+| `memory_save_preference` | asks | Remember a preference the user just stated, in their own words: scope = the game or area it applies to, key = what it is about, value = what they want. Use only what the user said in this request. |
+| `memory_search` | looks | Look up what the assistant remembers about a topic. |

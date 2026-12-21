@@ -440,6 +440,8 @@ def _mail_send(to="", subject=""):
      reads=("list", "show"), asks=("delete",))
 def _note(action, title="", text=""):
     if action == "create":
+        if not text:
+            title, text = "", title  # a note with only a title: those words are the note
         return call("notes_create", title=title, body=text)
     if action == "append":
         return call("notes_append", title=title, text=text)
@@ -470,8 +472,8 @@ def _audio_state():
     return {"ok": True, "devices": call("audio_get_devices"), "apps": call("audio_get_app_streams")}
 
 
-@cap("audio_volume", "audio", "Set or change the volume: percent (0-100) or change = up / down; app = one app "
-     "only (empty = the whole PC).", {"percent": I, "change": enum("", "up", "down"), "app": S}, [], "reversible")
+@cap("audio_volume", "audio", "Set or change the volume: percent (0-100) when a number is said, or change = up / down; app = one "
+     "app only (empty = the whole PC).", {"percent": I, "change": enum("", "up", "down"), "app": S}, [], "reversible")
 def _audio_volume(percent=None, change="", app=""):
     if app and percent is not None:
         return call("audio_set_app_volume", app=app, percent=int(percent))

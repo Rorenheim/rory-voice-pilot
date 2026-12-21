@@ -3,11 +3,16 @@
 import unittest
 from unittest import mock
 
+import steam_catalog
+
 from voicepilot.router import rules
 from voicepilot.skills import steam_settings
 
 
 class MatchRequestTest(unittest.TestCase):
+    def setUp(self):
+        steam_catalog.use(self)
+
     def test_startup_screen_does_not_select_the_startup_radio(self):
         found = steam_settings.match_request(
             "Go to Settings, Open Customization, and then change my Startup Screen to Special Delivery.")
@@ -46,6 +51,9 @@ class MatchRequestTest(unittest.TestCase):
 
 
 class FollowupRouteTest(unittest.TestCase):
+    def setUp(self):
+        steam_catalog.use(self)
+
     def test_followup_stays_off_the_screen_agent(self):
         from voicepilot.router import router
 

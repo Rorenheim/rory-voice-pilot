@@ -105,6 +105,11 @@ def install() -> str:
     return path
 
 
+def run_app() -> int:
+    """The `rory-panel` command."""
+    return main(sys.argv)
+
+
 def main(argv: list[str]) -> int:
     if argv[1:2] == ["install"]:
         print("Added to the app menu:", install())
