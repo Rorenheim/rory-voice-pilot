@@ -29,6 +29,7 @@ STEAMS_ORIGIN = "https://steamloopback.host"
 # Rory's icon is one more tab in Steam's own column, right above Decky's, with the class names Steam's tabs have. Steam doesn't
 # know that tab, so the D-pad steps next to it are handled here. The page is far wider than what is on screen: nothing may be
 # placed by its right edge, and the panel covers the area where Steam's tabs show theirs.
+# Steam's own elements are never changed: no sizes, no classes, no attributes.
 BUTTON = """(() => {
   const pads = { 1: "a", 2: "b", 9: "up", 10: "down", 11: "left", 12: "right" }, VIEW = 13;
   const STEAMS = '[id^="quickaccess_tab_"]', DECKY = "quickaccess_tab_999";
@@ -56,16 +57,15 @@ BUTTON = """(() => {
   let panel = null, open = false;
   let inside = false;  // the D-pad moves in the panel; otherwise it is on Rory's tab
   let from = null;     // the Steam tab next to Rory's that the D-pad came from; Steam's own focus stays on it
-  let lent = null;     // Steam's selected tab and the classes Rory's tab wears meanwhile
 
   const tabs = () => [...document.querySelectorAll(STEAMS)];
-  const size = document.createElement("style");  // on a small screen all tabs get a bit lower, so that one more fits
-  const fit = (count) => {
-    const css = `@media (max-height: ${count * 64 + 8}px) { ${STEAMS}, #rory-panel-button {
-      height: calc((100vh - 8px) / ${count}) !important; min-height: 0 !important; } }`;
-    if (size.textContent !== css) size.textContent = css;
-    if (!size.isConnected) document.head.append(size);
+  const selected = () => tabs().find((x) => x.getAttribute("aria-selected") === "true");
+  const plain = () => {  // the look of a Steam tab that isn't selected
+    const tab = tabs().find((x) => x.getAttribute("aria-selected") !== "true");
+    return tab ? [...tab.classList].filter((c) => !c.startsWith("gpfocus")) : [];
   };
+  const dim = document.createElement("style");  // in the page only while Rory is open: just one tab looks selected
+  dim.textContent = `${STEAMS} { background: none !important; color: #8b929a !important; }`;
   const inPlace = () => {
     const all = tabs();
     if (!all.length) return button.isConnected;
@@ -77,16 +77,14 @@ BUTTON = """(() => {
     const all = tabs();
     if (!all.length) {  // the menu wasn't opened yet: wait out of sight
       if (!button.isConnected) { button.style.display = "none"; document.body.append(button); }
+      observe(document.body);
       return;
     }
     const list = all[0].parentElement;
     if (!inPlace()) list.insertBefore(button, document.getElementById(DECKY));  // no Decky: at the end
     button.style.display = "";
-    if (!open) {
-      const plain = all.find((x) => x.getAttribute("aria-selected") !== "true") || all[0];
-      button.className = [...plain.classList].filter((c) => !c.startsWith("gpfocus")).join(" ");
-    }
-    fit(all.length + 1);
+    if (!open) button.className = plain().join(" ");
+    observe(list);
     const menu = document.getElementById("QuickAccess-Menu");
     const slid = menu ? menu.getBoundingClientRect().left : 0;  // the menu may still be sliding in; at rest it is at 0
     const column = list.getBoundingClientRect();
@@ -96,37 +94,26 @@ BUTTON = """(() => {
       width: (area ? area.right - column.right : 300) + "px" });
   };
   const settle = () => [0, 300, 1000].forEach((ms) => setTimeout(() => { if (!over.signal.aborted) place(); }, ms));
-  const selected = () => tabs().find((x) => x.getAttribute("aria-selected") === "true");
   const slidOut = () => {
     const menu = document.getElementById("QuickAccess-Menu");
     return !menu || menu.getBoundingClientRect().left > 100;
   };
-  let due = 0, closing = 0;
-  const watch = new MutationObserver(() => {  // Steam rebuilds its tabs now and then, and Decky's may come later
-    if (open && !closing) closing = setTimeout(() => { closing = 0; if (open && slidOut()) show(false); }, 500);
-    if (lent && selected() !== lent.tab) show(false);  // Steam went to another tab
-    const again = lent ? lent.classes.filter((c) => lent.tab.classList.contains(c)) : [];
-    if (again.length) lent.tab.classList.remove(...again);  // Steam drew its tab as selected again
+  let due = 0, closing = 0, seen = null, was = null;
+  const watch = new MutationObserver(() => {
+    if (open && selected() !== was) show(false);  // Steam went to another tab
+    if (open && !closing) closing = setTimeout(() => { closing = 0; if (open && slidOut()) show(false); }, 400);
     if (!due && !inPlace()) due = setTimeout(() => { due = 0; if (!over.signal.aborted) place(); }, 50);
   });
+  const observe = (list) => {  // Steam's column of tabs, and the menu opening or closing; the whole page until it has one
+    if (seen === list) return;
+    seen = list;
+    watch.disconnect();
+    if (list === document.body) return watch.observe(list, { childList: true, subtree: true });
+    watch.observe(list, { childList: true, subtree: true, attributes: true, attributeFilter: ["aria-selected"] });
+    const menu = document.getElementById("QuickAccess-Menu");
+    if (menu) watch.observe(menu.parentElement, { attributes: true, attributeFilter: ["class"] });
+  };
 
-  const giveBack = () => {
-    if (!lent) return;
-    button.classList.remove(...lent.classes);
-    const focused = lent.tab === document.activeElement;
-    if (lent.tab === selected()) lent.tab.classList.add(...lent.classes.filter((c) => focused || !c.startsWith("gpfocus")));
-    lent = null;
-  };
-  const borrow = () => {  // Rory's tab looks selected, and Steam's selected one doesn't
-    giveBack();
-    const tab = selected();
-    if (!tab) return;
-    const classes = [...tab.classList].filter((c) => !button.classList.contains(c));
-    if (!classes.length) return;
-    tab.classList.remove(...classes);
-    button.classList.add(...classes);
-    lent = { tab, classes };
-  };
   let had = null;  // what had the focus before the panel took it
   const release = () => {
     const at = box.shadowRoot && box.shadowRoot.activeElement;
@@ -139,7 +126,11 @@ BUTTON = """(() => {
     inside = on && !!enter;
     from = (on && tab) || null;
     box.style.display = on ? "block" : "none";
-    if (on) borrow(); else giveBack();
+    was = selected();
+    const base = plain();
+    if (on && was) button.classList.add(...[...was.classList].filter((c) => !c.startsWith("gpfocus") && !base.includes(c)));
+    else if (base.length) button.className = base.join(" ");
+    if (on) document.head.append(dim); else dim.remove();
     button.setAttribute("aria-selected", String(on));
     if (on && !panel) panel = window.__rory.start(box, (m) => window.%s(m), leave);
   };
@@ -195,14 +186,12 @@ BUTTON = """(() => {
     show(false);
     over.abort();
     watch.disconnect();
-    size.remove();
     if (panel) panel.stop();
     box.remove();
     button.remove();
     delete window.__rory;
   };
   document.body.append(box);
-  watch.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["class"] });
   place();
   settle();
 })()""" % BINDING

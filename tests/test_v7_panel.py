@@ -123,6 +123,12 @@ class InSteam(unittest.TestCase):
         self.assertIn('button.setAttribute("role", "tab")', steam.BUTTON)
         self.assertIn('button.id = "rory-panel-button"', steam.BUTTON)
 
+    def test_steams_own_tabs_are_left_alone(self):
+        """Changed sizes or classes once broke Steam's menu: only Rory's two elements and `dim` may be touched."""
+        changed = re.findall(r"([\w.()]+?)\.(?:style\.\w+ = |classList\.(?:add|remove|toggle)|className = |setAttribute)", steam.BUTTON)
+        self.assertEqual(set(changed) - {"button", "box", "el"}, set())
+        self.assertNotIn("height:", steam.BUTTON.split("dim.textContent", 1)[1].split("\n", 1)[0])
+
     def test_a_web_page_with_the_same_title_gets_nothing(self):
         page = self.attach("https://example.com", [True])
         self.assertEqual(page.sent, ["self.origin"])
