@@ -36,7 +36,9 @@ MAX_REPLANS = 3
 REPLANNER = """You revise the remaining plan of a task for Rory (Linux gaming PC assistant) after new results.
 Given the request, the steps done with their results, and the old remaining steps, return the remaining
 steps that now make sense. If a cause was found, the next steps fix that cause and then verify it.
-Drop steps that no longer apply. Return [] if the request is fully handled. JSON only."""
+A setting in a game's config file can be fixed while the game is closed. If "Not done yet" says what is
+missing, return the steps that do it. Drop steps that no longer apply. Return [] only if the request is
+fully handled. JSON only."""
 APPROVAL_TIMEOUT_S = 120
 
 CONTROL = [
@@ -59,7 +61,9 @@ CONTROL_NAMES = {c["function"]["name"] for c in CONTROL}
 PLANNER = """You plan tasks for Rory, an assistant that manages a Linux gaming PC (Steam, Game Mode/gamescope,
 KDE, PipeWire audio, game config files). You do not play games.
 Write the shortest ordered plan of concrete steps that fully achieves the request, ending with a step
-that checks the result when something is changed. Each step is one short goal that the listed tools can do.
+that checks the result when something is changed. Each step is one short goal in plain words with the
+concrete names and values from the request (e.g. "Move Deadlock's audio to the USB Headset"), never a bare
+tool name.
 For "find out why / fix" requests: inspect first (state, settings, logs), then fix the cause, then verify.
 Follow the user's remembered procedures and constraints when they apply.
 Never start, close, pause or restart a game, Steam or the PC unless the request asks for exactly that.
@@ -185,6 +189,17 @@ def _given(task_id: int, key: str) -> dict | None:
     return None
 
 
+def _done_before(task_id: int, tool: str) -> bool:
+    """Whether this task already ran the tool successfully: an approved sensitive action runs once per task."""
+    for row in store.rows("SELECT data FROM events WHERE task_id=? AND kind='tool'", task_id):
+        data = store.loads(row["data"], {})
+        result = data.get("result") or {}
+        if data.get("tool") == tool and result.get("ok") and result.get("verified") is not False \
+                and not result.get("repeat"):
+            return True
+    return False
+
+
 def _wait_for_user(task_id: int, step_id: int, kind: str, question: str, token, progress, key: str = "",
                    extra: dict | None = None) -> dict:
     """Return the user's answer if they already gave it (on resume); otherwise save the question and stop."""
@@ -258,6 +273,10 @@ def _run_tool(task_id: int, step: dict, t, args: dict, token, progress, tried: d
         return {"ok": False, "error": "this exact call already failed; use a different approach"}
     if t.permission == "blocked":
         return {"ok": False, "error": "not allowed"}
+    if t.permission == "sensitive" and _done_before(task_id, t.name):
+        return {"ok": True, "repeat": True, "change": False,
+                "note": "Already done once in this task with the user's approval; it is not repeated. "
+                "Use its result, try something else, or report what is still wrong."}
     if t.permission == "sensitive":
         what = re.split(r"(?<!e\.g)(?<!i\.e)\.\s|[,:;(]", t.description.strip(), maxsplit=1)[0].strip().rstrip(".")
         reply = _wait_for_user(task_id, step["id"], "approval", f"May I {what[:1].lower()}{what[1:]}? "
@@ -320,6 +339,50 @@ def _replan(task_id: int, request: str, env: dict, found: dict, tools: list, obs
     _event(task_id, "replan", {"after": after_idx + 1, "old": remaining, "new": new})
     log.info("task %d: replanned after step %d: %s", task_id, after_idx + 1, new)
     return new
+
+
+_NEGATED = re.compile(r"\b(never|don'?t|do not|no|avoid|without)\b", re.I)
+_CONDITIONAL = re.compile(r"\b(without (asking|approval|confirm\w*|permission|checking)|unless|ask (me )?first|"
+                          r"check with me|before asking)\b", re.I)
+_SKIP_WORDS = {"the", "and", "for", "with", "this", "that", "only", "when", "from", "into", "your", "user", "first",
+               "audio", "item", "stream", "device", "app", "set", "get", "never", "dont", "avoid", "without", "ever"}
+
+
+def _words_of(text: str) -> set[str]:
+    out = set()
+    for w in re.findall(r"[a-z]+", (text or "").lower().replace("'", "")):
+        w = w[:-1] if len(w) > 4 and w.endswith("s") else w
+        w = w[:-3] if len(w) > 6 and w.endswith("ing") else (w[:-2] if len(w) > 5 and w.endswith("ed") else w)
+        if (len(w) > 3 or w in ("pc", "os", "hdr", "vrr", "fps")) and w not in _SKIP_WORDS:
+            out.add(w)
+    return out
+
+
+def forbidden_by_memory(found: dict, tools: list) -> dict[str, str]:
+    """Tools a remembered "never / don't" rule rules out, enforced here rather than left to the model.
+    A rule rules out a tool when it names the tool's action (a word of its name) and its subject (another
+    word of its name or description), e.g. "never restart PipeWire" -> audio_restart_services."""
+    rules = []
+    for p in found.get("procedures") or []:
+        rules += [str(c) for c in p.get("constraints") or []]
+    for p in found.get("preferences") or []:
+        text = f"{p.get('key', '')} {p.get('value', '')}"
+        if _NEGATED.search(text):
+            rules.append(text)
+    out = {}
+    for rule in rules:
+        if not _NEGATED.search(rule) or _CONDITIONAL.search(rule):
+            continue  # "never X without asking" is already how sensitive tools work
+        said = _words_of(rule)
+        for t in tools:
+            if t.permission == "read":
+                continue
+            name = _words_of(" ".join(t.name.split("_")[1:]))
+            action = name & said
+            subject = (name | _words_of(t.description)) & said - action
+            if len(action) >= 2 or (action and subject):
+                out[t.name] = rule
+    return out
 
 
 def _apply_approved(task_id: int, tools: list, observations: list[str], token, progress) -> None:
@@ -458,7 +521,15 @@ def run(request: str, source: str, token, progress=None, task_id: int | None = N
     if context.is_teaching(request):
         # Teaching is saved, not acted on: memory tools plus read-only tools to look things up.
         tools = [t for t in tools if t.domain == "memory" or t.permission == "read"]
+    elif _only_inspects(request):
+        # "check / is / what / show ..." with no fix asked: look, never change.
+        tools = [t for t in tools if t.permission == "read"]
     found = memory.retrieve(request, _scopes(request, env, domains))
+    if not context.is_teaching(request):
+        forbidden = forbidden_by_memory(found, tools)
+        if forbidden:
+            tools = [t for t in tools if t.name not in forbidden]
+            log.info("task %d: tools off because of the user's rules: %s", task_id, forbidden)
     _set_task(task_id, status="running", environment=env, domain=",".join(domains), memories=found, pid=os.getpid())
     _event(task_id, "context", {"domains": domains, "tools": [t.name for t in tools], "resumed": resumed})
     log.info("task %d: domains=%s tools=%d memories=%s", task_id, domains, len(tools),
@@ -539,7 +610,28 @@ information is enough: the reply will present it to the user. Answer achieved=fa
 the user asked for was not done, and say in a few words what is still missing."""
 
 
+def _unfixed_problems(task_id: int) -> list[str]:
+    """Problems a tool reported that no later successful change addressed."""
+    open_problems: list[str] = []
+    for row in store.rows("SELECT data FROM events WHERE task_id=? AND kind='tool' ORDER BY id", task_id):
+        d = store.loads(row["data"], {})
+        r = d.get("result") or {}
+        t = registry.get(d.get("tool", ""))
+        if r.get("problems"):
+            open_problems = [str(p) for p in r["problems"]]
+        elif t is not None and t.permission != "read" and r.get("ok") and r.get("verified") is not False \
+                and r.get("before") != r.get("after"):
+            open_problems = []
+    return open_problems
+
+
 def _goal_check(task_id: int, request: str, observations: list[str]) -> dict:
+    if _asks_for_change(request):
+        unfixed = _unfixed_problems(task_id)
+        if unfixed:  # found the cause but never changed anything: not done, whatever the model thinks
+            goal = {"achieved": False, "missing": "fix what was found: " + "; ".join(unfixed)[:180]}
+            _event(task_id, "goal", dict(goal, rule="unfixed problems"))
+            return goal
     schema = {"type": "object", "properties": {"achieved": {"type": "boolean"}, "missing": {"type": "string"}},
               "required": ["achieved", "missing"]}
     try:
@@ -579,8 +671,17 @@ _CHANGE_WORDS = re.compile(
     r"remember|forget|add|create|rename|clear|reset|toggle|activate|deactivate)\b", re.I)
 
 
+_INSPECT = re.compile(r"^\W*(please )?(check|verify|inspect|look( at)?|is|are|does|do|did|was|which|what|"
+                      r"why|how|show|list|tell me|find out|see|can you see)\b", re.I)
+
+
 def _asks_for_change(request: str) -> bool:
-    return bool(_CHANGE_WORDS.search(request or ""))
+    text = re.sub(r"\bset ?up\b", "", request or "", flags=re.I)  # "is it set up right" asks, it doesn't set
+    return bool(_CHANGE_WORDS.search(text))
+
+
+def _only_inspects(request: str) -> bool:
+    return bool(_INSPECT.search(request or "")) and not _asks_for_change(request)
 
 
 def _changed_anything(task_id: int) -> bool:

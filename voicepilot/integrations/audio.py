@@ -7,6 +7,7 @@ The backend is swappable (BACKEND) so the benchmark can run against a fake PipeW
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 
 from voicepilot.agent.tools import tool
@@ -104,11 +105,40 @@ def find_streams(app: str) -> list[dict]:
     return out
 
 
+_FILLER = {"my", "the", "a", "an", "to", "on", "output", "device", "audio", "sound", "out", "of", "usb"}
+_SAME = [{"headset", "headphone", "headphones", "earphones", "earbuds", "phones"}, {"tv", "television", "hdmi"},
+         {"speaker", "speakers"}, {"monitor", "screen", "display"}]
+
+
+def _tokens(text: str) -> set[str]:
+    out = set()
+    for w in re.findall(r"[a-z0-9]+", (text or "").lower()):
+        if w in _FILLER:
+            continue
+        out.add(w)
+        for group in _SAME:
+            if w in group:
+                out |= group
+    return out
+
+
 def _sink(name: str) -> dict | None:
-    want = (name or "").lower()
+    """A device by exact name, by description, or by its words ("my headset" -> USB Headset)."""
+    want = (name or "").lower().strip()
     sinks = snapshot()["sinks"]
-    return next((s for s in sinks if s["name"].lower() == want), None) or \
+    exact = next((s for s in sinks if s["name"].lower() == want), None) or \
         next((s for s in sinks if want and want in (s["description"] or "").lower()), None)
+    if exact or not want:
+        return exact
+    said = _tokens(want)
+    scored = sorted(((len(said & _tokens(f"{s['description']} {s['name']}")), s) for s in sinks),
+                    key=lambda x: -x[0])
+    return scored[0][1] if scored and scored[0][0] > 0 else None
+
+
+def _no_device(name: str) -> dict:
+    return {"ok": False, "error": f"no output device matching {name!r}",
+            "devices": [s["description"] for s in snapshot()["sinks"]]}
 
 
 @tool("audio_get_devices", "audio", "List output devices (sinks): name, description, state, muted, volume, "
@@ -121,8 +151,21 @@ def get_devices() -> dict:
 @tool("audio_get_app_streams", "audio", "List apps currently playing audio and the device each is routed to. "
       "app = filter by app/game name (optional).", {"app": {"type": "string"}})
 def get_app_streams(app: str = "") -> dict:
-    streams = find_streams(app) if app else snapshot()["streams"]
-    return {"ok": True, "streams": streams, "note": "" if streams else
+    snap = snapshot()
+    streams = find_streams(app) if app else snap["streams"]
+    sinks = {s["name"]: s for s in snap["sinks"]}
+    problems = []
+    for s in streams:
+        who, out = s.get("app") or f"stream {s['index']}", sinks.get(s.get("sink") or "", {})
+        if s.get("muted"):
+            problems.append(f"{who}'s stream is muted (audio_set_app_mute)")
+        if s.get("volume") == 0:
+            problems.append(f"{who}'s stream volume is 0 (audio_set_app_volume)")
+        if out and not out.get("port_available"):
+            problems.append(f"{who} plays on {out.get('description')}, which is unplugged (audio_route_app)")
+        if out.get("muted"):
+            problems.append(f"{who} plays on {out.get('description')}, which is muted (audio_set_device_mute)")
+    return {"ok": True, "streams": streams, "problems": problems, "note": "" if streams else
             (f"No audio stream from '{app}'. The game may not be running, may be silent right now, "
              "or its audio failed to start." if app else "No app is playing audio.")}
 
@@ -145,7 +188,7 @@ def route_app(app: str, sink: str) -> dict:
     if not streams:
         return {"ok": False, "error": f"no audio stream from {app}"}
     if not target:
-        return {"ok": False, "error": f"no output device matching {sink}"}
+        return _no_device(sink)
     before = [s["sink"] for s in streams]
     for s in streams:
         BACKEND.move(s["index"], target["name"])
@@ -163,7 +206,7 @@ def _verify_default(args: dict, _r: dict) -> tuple[bool, str]:
 def set_default_device(sink: str) -> dict:
     target = _sink(sink)
     if not target:
-        return {"ok": False, "error": f"no output device matching {sink}"}
+        return _no_device(sink)
     before = BACKEND.default_sink()
     BACKEND.set_default(target["name"])
     return {"ok": True, "before": before, "after": BACKEND.default_sink()}
@@ -184,6 +227,8 @@ def set_app_mute(app: str, mute: bool) -> dict:
     if not streams:
         return {"ok": False, "error": f"no audio stream from {app}"}
     before = [s["muted"] for s in streams]
+    if all(m == bool(mute) for m in before):
+        return {"ok": True, "before": before, "after": before, "note": "already " + ("muted" if mute else "unmuted")}
     for s in streams:
         BACKEND.mute_stream(s["index"], bool(mute))
     return {"ok": True, "before": before, "after": [s["muted"] for s in find_streams(app)]}
@@ -201,8 +246,10 @@ def _verify_device_mute(args: dict, _r: dict) -> tuple[bool, str]:
 def set_device_mute(mute: bool, sink: str = "") -> dict:
     target = _sink(sink) if sink else _sink(BACKEND.default_sink())
     if not target:
-        return {"ok": False, "error": "device not found"}
+        return _no_device(sink)
     before = target["muted"]
+    if before == bool(mute):
+        return {"ok": True, "before": before, "after": before, "note": "already " + ("muted" if mute else "unmuted")}
     BACKEND.mute_sink(target["name"], bool(mute))
     return {"ok": True, "before": before, "after": _sink(target["name"])["muted"]}
 
@@ -223,6 +270,8 @@ def set_app_volume(app: str, percent: int) -> dict:
         return {"ok": False, "error": f"no audio stream from {app}"}
     percent = max(0, min(150, int(percent)))
     before = [s["volume"] for s in streams]
+    if all(abs(v - percent) <= 1 for v in before):
+        return {"ok": True, "before": before, "after": before, "note": f"already at {percent}%"}
     for s in streams:
         BACKEND.stream_volume(s["index"], percent)
     return {"ok": True, "before": before, "after": [s["volume"] for s in find_streams(app)]}

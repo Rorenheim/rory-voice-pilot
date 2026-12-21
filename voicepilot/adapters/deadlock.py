@@ -68,7 +68,8 @@ def audio_settings() -> dict:
     for key in ("snd_gamevolume", "snd_gain", "dsp_volume"):
         try:
             if key in audio and float(audio[key]) <= 0.01:
-                problems.append(f"{key} is {audio[key]} ({AUDIO_KEYS[key]}): the game is silent")
+                problems.append(f"{key} is {audio[key]} ({AUDIO_KEYS[key]}): the game is silent. Fix: "
+                                f"deadlock_set_audio_setting {key} to a value above 0 (works while the game is closed)")
         except ValueError:
             pass
     if str(audio.get("snd_mute_losefocus", "")).lower() == "true":
@@ -143,8 +144,9 @@ def recent_logs(grep: str = "") -> dict:
             "for a full Proton log, launch with PROTON_LOG=1 %command%"}
 
 
-@tool("game_capabilities", "game", "What Rory can do with a game (from its adapter and the capability index). "
-      "game = name or app id.", {"game": {"type": "string"}}, ["game"])
+@tool("game_capabilities", "game", "Answers \"what can you do with <game>?\": the list of what Rory can do "
+      "with a game, from its adapter and the capability index. Use this for that question instead of "
+      "inspecting the game. game = name or app id.", {"game": {"type": "string"}}, ["game"])
 def game_capabilities(game: str) -> dict:
     from voicepilot.agent import store
 

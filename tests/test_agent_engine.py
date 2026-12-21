@@ -112,6 +112,18 @@ class EngineTest(unittest.TestCase):
         self.assertEqual(engine.get(waiting["task_id"])["status"], "done")
         self.assertIsNone(engine.pending_approval())
 
+    def test_approved_sensitive_call_is_not_repeated_after_a_replan(self):
+        fake = FakeModel(["send hi"], [call("t_send", text="hi"), call("t_send", text="hi again"),
+                                       call("step_done", summary="already sent")],
+                         goals=[{"achieved": False, "missing": "no reply yet"}, {"achieved": True, "missing": ""}],
+                         replans=[["send it again"]])
+        self.run_with(fake, "send hi")
+        waiting = engine.pending_approval()
+        engine.answer(waiting["task_id"], True, "yes")
+        self.run_with(fake, "send hi", task_id=waiting["task_id"])
+        self.assertEqual(self.calls, [("send", "hi")])
+        self.assertIsNone(engine.pending_approval(), "it must not ask a second time either")
+
     def test_declined_call_is_not_made(self):
         fake = FakeModel(["send hi"], [call("t_send", text="hi")])
         self.run_with(fake, "send hi")
@@ -143,6 +155,20 @@ class EngineTest(unittest.TestCase):
         ok, _ = self.run_with(fake, "show me the state")
         self.assertTrue(ok)
         self.assertEqual(len(fake.goals), 1, "a pure question must not go through the goal check")
+
+    def test_remembered_never_rule_removes_the_tool(self):
+        from voicepilot import memory
+
+        memory.add_procedure("quiet", "test", ["send"], ["tell the user"], ["never send a message"])
+        fake = FakeModel(["send hi"], [call("step_failed", reason="not allowed")], replans=[[]])
+        with mock.patch.object(memory, "retrieve", lambda *a, **k: {
+                "procedures": [{"name": "quiet", "scope": "test", "steps": [], "constraints": ["never send a message"]}],
+                "preferences": [], "episodes": []}):
+            self.run_with(fake, "send hi")
+        offered = next(e["data"]["tools"] for e in engine.get(engine.recent(1)[0]["id"])["events"] if e["kind"] == "context")
+        self.assertNotIn("t_send", offered)
+        self.assertIn("t_read", offered)
+        self.assertEqual(self.calls, [])
 
     def test_failed_call_can_be_retried_after_a_change(self):
         fake = FakeModel(["open the tab"], [call("t_tab"), call("t_mode"), call("t_tab"),
