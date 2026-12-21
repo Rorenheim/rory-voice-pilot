@@ -31,7 +31,7 @@ GROUPS = {
     "audio": "volume, mute, sound output device, Bluetooth headphones and devices, their battery, pairing",
     "display": "resolution, refresh rate, HDR, scaling, fps limit, VRR, night mode, performance overlay",
     "system": "PC facts (hardware, OS), why it is slow or hot, restart or shut down the PC, sleep timer",
-    "assistant": "what Rory can do, what it just did, what it remembers, remember a preference",
+    "assistant": "what Rory can do, what it just did, what it remembers, remember a preference, scenes (several settings under one name)",
 }
 CORE = ["ui_look", "ui_click", "assistant_what_happened", "memory_search"]
 # Existing tools offered as they are (already one per capability), with their group.
@@ -171,10 +171,13 @@ def _game_launch(game):
 
 
 @cap("games_list", "games", "The user's games by name: which = installed, recent (last played), unplayed, biggest (by disk "
-     "space), running, or all (the whole library). For 'what do I have', 'what did I play', 'what should I play'.",
-     {"which": enum("installed", "recent", "unplayed", "biggest", "running", "all")}, ["which"])
-def _games_list(which="installed"):
+     "space), running, all (the whole library), or suggest = up to three to play now, with the reason ('what should I play'); "
+     "max_hours = only games that can be finished in that time.",
+     {"which": enum("installed", "recent", "unplayed", "biggest", "running", "all", "suggest"), "max_hours": I}, ["which"])
+def _games_list(which="installed", max_hours=None):
     from voicepilot.skills import games
+
+    pick = which == "suggest" or bool(max_hours)
 
     sizes = games.sizes()
     out = call("steam_list_games", which={"recent": "recent", "running": "running", "all": "all"}.get(which, "installed"),
@@ -186,6 +189,12 @@ def _games_list(which="installed"):
         rows = [{"name": g["name"], "gb": sizes.get(str(g["appid"]))} for g in games.installed()]
     else:
         return out
+    if pick:
+        from voicepilot.skills import pick as picker
+
+        rows = [r for r in rows if r.get("hours") is not None and (which != "unplayed" or not r["hours"])]
+        return picker.suggest(rows, max_hours, lambda name: call("game_hours", game=name).get("hours")) if rows else \
+            unsupported("I need Steam running to see what you have played")
     if which == "unplayed":
         rows = [r for r in rows if not r.get("hours")]
     if which == "biggest":
@@ -441,6 +450,23 @@ def _media(action, player="", seconds=0):
     if action in ("playing", "seek"):
         return unsupported("Steam's music player doesn't say what it plays" if action == "playing" else "Steam's music player can't skip")
     return call("steam_music_play_pause" if action in ("play", "pause") else f"steam_music_{action}")
+
+
+@cap("scene", "assistant", "Scenes: several settings under one name. run = do it, list, delete, save (steps = what it should do "
+     "in words; empty = what the last request did).",
+     {"action": enum("run", "save", "list", "delete"), "name": S, "steps": S}, ["action"], "reversible", reads=("list",))
+def _scene(action, name="", steps=""):
+    from voicepilot.agent import scenes
+
+    if action == "save":
+        return scenes.save(name, steps)
+    if action == "delete":
+        return scenes.delete(name)
+    if action == "run":
+        return scenes._unknown(name)  # a known one was replaced by its steps before this could run
+    known = scenes.every()
+    return {"ok": True, "scenes": [{"name": s["name"], "steps": [scenes.describe(*x) for x in s["steps"]]} for s in known],
+            "message": ("Your scenes: " + ", ".join(s["name"] for s in known) + ".") if known else "You have no scenes yet."}
 
 
 @cap("undo", "assistant", "Undo what the last request changed: put the old volume, sound output, display setting or text back. "

@@ -57,6 +57,8 @@ CREATE TABLE IF NOT EXISTS power_timers (
   id INTEGER PRIMARY KEY, action TEXT NOT NULL, due REAL, created REAL, done REAL, note TEXT);
 CREATE TABLE IF NOT EXISTS game_profiles (
   appid TEXT PRIMARY KEY, game TEXT NOT NULL, settings TEXT, updated REAL);
+CREATE TABLE IF NOT EXISTS scenes (
+  id INTEGER PRIMARY KEY, name TEXT NOT NULL, steps TEXT, created REAL);
 CREATE TABLE IF NOT EXISTS profile_active (
   id INTEGER PRIMARY KEY, appid TEXT NOT NULL, old TEXT, applied TEXT);
 CREATE INDEX IF NOT EXISTS steps_task ON steps(task_id, idx);

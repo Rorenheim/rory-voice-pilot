@@ -533,6 +533,8 @@ async def get_downloads() -> dict:
     names = {str(g["appid"]): g["name"] for g in games.installed()}
     for item in found["items"]:
         item["game"] = names.get(str(item["appid"]), f"app {item['appid']}")
+        item["state"] = ("done" if item["completed"] else "downloading" if item["active"] else "paused" if item["paused"] else
+                         "queued" if (item["queue_index"] or 0) >= 0 else "update available, not queued")
     return {"ok": True, **found}
 
 

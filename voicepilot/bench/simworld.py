@@ -204,8 +204,12 @@ class SimWorld:
 
     def steam_get_downloads(self):
         return {"ok": True, "active": "downloading" in self.downloads.values(),
-                "items": [{"game": g, "active": s == "downloading", "paused": s == "paused", "completed": s == "done",
-                           "percent": 100 if s == "done" else 40} for g, s in self.downloads.items()]}
+                "items": [{"game": g, "state": s, "queue_index": -1 if s == "done" else i, "active": s == "downloading", "paused": s == "paused", "completed": s == "done",
+                           "percent": 100 if s == "done" else 40} for i, (g, s) in enumerate(self.downloads.items())]}
+
+    def game_hours(self, game):
+        name = self._game(game)
+        return {"ok": True, "hours": {"Hades": 23.5, "Cuphead": 10, "Stardew Valley": 53}.get(name)}
 
     def _download(self, game, state):
         name = self._game(game)
@@ -761,6 +765,10 @@ class SimWorld:
 
     def system_facts(self):
         return {"ok": True, "cpu": "AMD Ryzen 7 7800X3D", "gpu": "Radeon RX 7900 XT", "ram_gb": 30, "os": "Nobara 44"}
+
+    def steam_suspend(self):
+        self.power.append("sleep")
+        return {"ok": True}
 
     def steam_restart_pc(self):
         self.power.append("restart")

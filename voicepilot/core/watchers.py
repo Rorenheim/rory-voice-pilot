@@ -84,7 +84,8 @@ def _unfinished() -> list[dict] | None:
     got = capabilities.call("steam_get_downloads")
     if not got.get("ok") or got.get("active") is None or not isinstance(got.get("items"), list):
         return None
-    return [i for i in got["items"] if not i.get("completed")]
+    # Steam also lists updates nobody queued (queue_index -1): those would never finish
+    return [i for i in got["items"] if not i.get("completed") and (i.get("active") or i.get("paused") or i.get("queue_index", -1) >= 0)]
 
 
 def set_timer(action: str, when: str) -> dict:

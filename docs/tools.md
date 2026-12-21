@@ -2,7 +2,7 @@
 
 Written from the code by `rory tools > docs/tools.md`. Don't edit it by hand.
 
-These are the 79 tools the model is offered, in 12 groups. For each request, code narrows them to the ones that can matter and
+These are the 80 tools the model is offered, in 12 groups. For each request, code narrows them to the ones that can matter and
 that work in the current session, and the model plans with those.
 
 - **looks**: changes nothing.
@@ -39,7 +39,7 @@ Your own tools appear under "plugins" on your PC ([write-a-tool.md](write-a-tool
 | `game_progress` | looks | The user's own progress in a game: hours played, last played, achievements. |
 | `game_rebind` | changes | Change a key or button binding in a game. goal = e.g. 'bind jump to B'. |
 | `game_setting` | changes | Change a setting inside a game (graphics, resolution, in-game audio, fps...). |
-| `games_list` | looks | The user's games by name: which = installed, recent (last played), unplayed, biggest (by disk space), running, or all (the whole library). For 'what do I have', 'what did I play', 'what should I play'. |
+| `games_list` | looks | The user's games by name: which = installed, recent (last played), unplayed, biggest (by disk space), running, all (the whole library), or suggest = up to three to play now, with the reason ('what should I play'); max_hours = only games that can be finished in that time. |
 
 ## steam
 
@@ -150,4 +150,5 @@ Your own tools appear under "plugins" on your PC ([write-a-tool.md](write-a-tool
 | `assistant_what_happened` | looks | What Rory itself did recently in this conversation: each request, the actions it took (tools and arguments) and what it replied. Use it to answer questions about Rory's own behaviour ("why did you…", "what did you just do"); explain from these facts only. |
 | `memory_save_preference` | asks | Remember a preference the user just stated, in their own words: scope = the game or area it applies to, key = what it is about, value = what they want. Use only what the user said in this request. |
 | `memory_search` | looks | Look up what the assistant remembers about a topic. |
+| `scene` | changes; only looks for: list | Scenes: several settings under one name. run = do it, list, delete, save (steps = what it should do in words; empty = what the last request did). |
 | `undo` | changes | Undo what the last request changed: put the old volume, sound output, display setting or text back. Only when the user says undo, revert or put it back. |

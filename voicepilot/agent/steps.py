@@ -22,7 +22,7 @@ import re
 import time
 
 from voicepilot import memory
-from voicepilot.agent import context, model, say, state, store
+from voicepilot.agent import context, model, say, scenes, state, store
 from voicepilot.agent import engine as E
 from voicepilot.agent import tools as registry
 from voicepilot.core.tasks import Cancelled
@@ -219,6 +219,8 @@ _CHOICE_ASKED = {
     ("steam_client", "quick_access_menu"): re.compile(r"\b(menu|quick ?access|qam)\b", re.I),
     ("steam_client", "steam_menu"): re.compile(r"\b(menu|steam button)\b", re.I),
     ("steam_download", "remove"): re.compile(r"\b(remove|cancel|delete|clear|drop|stop)\b", re.I),
+    ("scene", "save"): re.compile(r"\b(save|store|make|create|new|add|set ?up|remember|keep|call|name)\b", re.I),
+    ("scene", "delete"): re.compile(r"\b(delete|remove|forget|get rid|erase|drop)\b", re.I),
     ("bluetooth", "pair"): re.compile(r"\b(pair|add|set ?up|new)\b", re.I),
     ("note", "delete"): re.compile(r"\b(delete|remove|trash|throw|get rid|erase|clear)\b", re.I),
     # "add milk to my shopping note" is not a new note
@@ -570,6 +572,9 @@ def run(request: str, source: str, token, progress=None, task_id: int | None = N
     remembered = E._memory_text(found)
     if remembered != "(nothing relevant)":
         background += f"What the user told Rory before:\n{remembered}\n"
+    saved = [s["name"] for s in scenes.every()]
+    if saved:
+        background += f"Saved scenes: {', '.join(saved[:20])}\n"
     tools = allowed_tools(request, found, task_id)
     by_name = {t.name: t for t in tools}
     E._set_task(task_id, status="running", environment=env, memories=found, pid=os.getpid())
@@ -679,6 +684,9 @@ def _carry_out(job: Run, tools: list, by_name: dict, background: str) -> tuple[b
             log.info("task %d plan %d: %s", job.id, job.rounds, E._compact(steps, 400))
             if not steps:
                 break
+            steps, own = scenes.expand(steps)
+            if own:  # a scene brings its own tools; noted with the task, so a yes given later still finds them
+                E._event(job.id, "scene", {"tools": own})
             job.add(steps)
             continue
         name, args = step["tool"], store.loads(step["args"], {}) or {}
@@ -711,7 +719,7 @@ def _carry_out(job: Run, tools: list, by_name: dict, background: str) -> tuple[b
             job.drop_pending()
             problem = "The user answered your question. Plan the steps that are left; don't ask it again."
             continue
-        t = by_name.get(name)
+        t = by_name.get(name) or _from_scene(job.id, name)
         if t is None:
             job.close(step, False, "not available for this request")
             continue
@@ -731,6 +739,14 @@ def _carry_out(job: Run, tools: list, by_name: dict, background: str) -> tuple[b
         job.drop_pending()
         problem = _repair(job)
     return _finish(job)
+
+
+def _from_scene(task_id: int, name: str):
+    """The tool, when a scene that runs in this task uses it."""
+    from voicepilot import capabilities
+
+    used = store.rows("SELECT data FROM events WHERE task_id=? AND kind='scene'", task_id)
+    return capabilities.CAPS.get(name) if any(name in store.loads(r["data"], {}).get("tools", []) for r in used) else None
 
 
 def _before_and_after(made: dict, odd: tuple) -> tuple[list, str] | None:

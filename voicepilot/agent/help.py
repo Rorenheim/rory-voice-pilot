@@ -18,6 +18,8 @@ FEATURES = [
         ("Chain steps with “and”, “then”, “after that”", "Open Steam settings and then go to Customization", ()),
         ("Asks before anything risky and waits for your yes or no", "Uninstall {game2}", ()),
         ("Stop whatever is running", "Stop", ()),
+        ("Undo the last change to volume, sound output, display or text", "Undo that", ("undo",)),
+        ("Save several settings under one name and run them together", "Save this as movie night", ("scene",)),
     ]),
     ("Games", ("game", "games", "launch", "play"), [
         ("Your library: what you played last, what you never played, the biggest games", "What did I play last?",
@@ -26,6 +28,8 @@ FEATURES = [
          ("steam_get_game",)),
         ("Start, close, pause and resume games", "Open {game2}", ("do_open_game", "steam_launch")),
         ("Settings a game always gets while it runs: FPS limit, HDR, sound output", "Always run {game} with HDR on", ()),
+        ("Suggest what to play from your installed games, also by how long they take", "What should I play tonight?",
+         ("steam_list_games",)),
         ("Tell you what it can do with a game", "What can you do with {game}?", ()),
         ("Change in-game settings through the game's menus", "Set the resolution in Hades to 1440p",
          ("do_change_setting",)),

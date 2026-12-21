@@ -78,3 +78,11 @@ def game_status(game: str) -> dict:
     return {"ok": True, "appid": found["appid"], "name": found["name"], "install_dir": found["install_dir"],
             "running": bool(running), "pid": running[0]["pid"] if running else None,
             "proton": os.path.isdir(found["compatdata"]), "session": session.session()}
+
+
+@tool("game_hours", "steam", "How many hours a game's main story takes (looked up once, then remembered).",
+      {"game": {"type": "string"}}, ["game"])
+def game_hours(game: str) -> dict:
+    from voicepilot.skills import pick
+
+    return {"ok": True, "hours": pick.hours(game)}
