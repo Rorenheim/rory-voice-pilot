@@ -39,7 +39,7 @@ REUSE = {"ui_look": "screen", "ui_click": "screen", "ui_type": "screen", "ui_key
          "memory_search": "assistant", "memory_save_preference": "assistant",
          "assistant_help": "assistant", "assistant_what_happened": "assistant"}
 CAPS: dict[str, Tool] = {}
-INTERNAL: dict[str, Tool] = {}  # internal tools a capability of the same name replaced in the registry
+INTERNAL = registry.SHADOWED  # internal tools that share a capability's name
 
 
 def _session() -> str:
@@ -68,8 +68,8 @@ def call(name: str, **args) -> dict:
     if t.verify is not None and result.get("ok"):
         try:
             good, why = t.verify(args, result)
-            result.setdefault("verified", bool(good))
-            if not good:
+            result.setdefault("verified", None if good is None else bool(good))  # None: nothing reports it
+            if good is not None and not good:
                 result.update(ok=False, why=why)
         except Exception:  # noqa: BLE001 - a verify probe never breaks the action
             log.exception("verify of %s failed", name)
@@ -85,9 +85,6 @@ def cap(name: str, group: str, description: str, params: dict | None = None, req
         t = Tool(name, group, description, run, params or {}, required or [], permission)
         t.cap = True
         CAPS[name] = t
-        old = registry.TOOLS.get(name)
-        if old is not None and not getattr(old, "cap", False):
-            INTERNAL[name] = old
         registry.add(t)
         return fn
     return register

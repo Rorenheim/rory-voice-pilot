@@ -590,7 +590,8 @@ def _run_tool(task_id: int, step: dict, t, args: dict, token, progress, tried: d
             verified, observed = t.verify(args, result)
         except Exception as error:  # noqa: BLE001
             verified, observed = False, f"check failed: {error}"
-        result["verified"] = bool(verified)
+        verified = None if verified is None else bool(verified)  # None: accepted, but nothing reports the effect
+        result["verified"] = verified
         result["check"] = observed
     ok = bool(result.get("ok")) and verified is not False
     if ok and t.permission != "read":

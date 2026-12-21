@@ -63,19 +63,28 @@ class Tool:
 
 
 TOOLS: dict[str, Tool] = {}
+# Internal tools that share their name with a capability. The capability is what the model sees under that
+# name and calls the internal one; which of the two was imported first must not matter.
+SHADOWED: dict[str, Tool] = {}
 
 
 def tool(name: str, domain: str, description: str, params: dict | None = None,
          required: list | None = None, permission: str = "read", verify=None, available=None):
     """Decorator: register fn as a tool."""
     def register(fn):
-        TOOLS[name] = Tool(name, domain, description, fn, params or {}, required or [],
-                           permission, verify, available)
+        add(Tool(name, domain, description, fn, params or {}, required or [], permission, verify, available))
         return fn
     return register
 
 
 def add(t: Tool) -> None:
+    old = TOOLS.get(t.name)
+    if old is not None and old is not t:
+        if getattr(old, "cap", False) and not getattr(t, "cap", False):
+            SHADOWED[t.name] = t  # an internal tool arriving after its capability
+            return
+        if getattr(t, "cap", False) and not getattr(old, "cap", False):
+            SHADOWED[t.name] = old
     TOOLS[t.name] = t
 
 

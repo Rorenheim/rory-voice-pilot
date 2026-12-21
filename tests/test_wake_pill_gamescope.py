@@ -91,12 +91,42 @@ class GamescopeTools(unittest.TestCase):
 
     def test_fps_limit_verifies(self):
         result = self.g.set_fps_limit(40)
-        self.assertTrue(result["verified"])
+        self.assertTrue(result["ok"])
+        self.assertIsNone(result["verified"])  # accepted; gamescope has no feedback for it
         self.assertEqual(result["after"], 40)
+
+    def test_value_that_does_not_stick_is_a_failure(self):
+        with mock.patch.object(self.g, "_set_atom", side_effect=lambda a, v: self.fake.atoms.update({a: 60}) or ""):
+            result = self.g.set_fps_limit(40)
+        self.assertFalse(result["ok"])
+        self.assertIs(result["verified"], False)
+
+    def test_vrr_uses_gamescopes_feedback(self):
+        self.fake.atoms.update(GAMESCOPE_VRR_CAPABLE=1, GAMESCOPE_VRR_FEEDBACK=1)
+        self.assertIs(self.g.set_vrr(True)["verified"], True)
+        self.assertEqual(self.g.get_display_state()["vrr_in_use"], 1)
+        self.fake.atoms["GAMESCOPE_VRR_CAPABLE"] = 0
+        self.assertEqual(self.g.set_vrr(True)["status"], "unsupported")
+
+    def test_tv_refresh_rate_allows_mode_switching_once(self):
+        self.fake.atoms.update(GAMESCOPE_DISPLAY_IS_EXTERNAL=1, GAMESCOPE_DISPLAY_REFRESH_RATE_FEEDBACK=60)
+        ran = []
+
+        def ctl(*args):
+            ran.append(args)
+            if len(args) == 2:
+                self.fake.atoms["GAMESCOPE_DISPLAY_REFRESH_RATE_FEEDBACK"] = 120
+            return 0, f"[gamescope] Info console: {args[0]}: false\nAllow dynamic mode switching"
+        clock = iter(range(0, 1000, 2))
+        with mock.patch.object(self.g, "_gamescopectl", ctl), \
+                mock.patch.object(self.g.time, "monotonic", lambda: next(clock)):
+            result = self.g.set_refresh_rate(120)
+        self.assertEqual(ran, [(self.g.EXTERNAL_MODES,), (self.g.EXTERNAL_MODES, "true")])
+        self.assertIs(result["verified"], True)
 
     def test_night_mode_floats_round_trip(self):
         result = self.g.set_night_mode(35)
-        self.assertTrue(result["verified"])
+        self.assertTrue(result["ok"])
         self.assertAlmostEqual(result["after"][0], 0.35, places=3)
 
     def test_float_packing(self):

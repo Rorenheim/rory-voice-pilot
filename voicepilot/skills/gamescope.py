@@ -29,7 +29,7 @@ from voicepilot.control import session
 
 log = logging.getLogger("voicepilot")
 
-FILTERS = {"linear": 0, "bilinear": 0, "nearest": 1, "fsr": 2, "amd": 2, "nis": 3, "nvidia": 3, "pixel": 4}
+FILTERS = {"linear": 0, "bilinear": 0, "nearest": 1, "fsr": 2, "amd": 2, "nis": 3, "nvidia": 3, "pixel": 4, "sgsr": 5}
 SCALERS = {"auto": 0, "integer": 1, "fit": 2, "fill": 3, "stretch": 4}
 SETTINGS = ("fps limit", "scaling filter", "scaler", "sharpness", "vrr", "tearing", "hdr", "night mode",
             "force composition")

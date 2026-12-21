@@ -81,7 +81,30 @@ def _user_pids() -> list[int]:
     return found
 
 
+_DESKTOPS = {"kwin_wayland", "kwin_x11", "gnome-shell", "mutter", "Hyprland", "sway", "cosmic-comp", "niri",
+             "wayfire", "labwc", "xfwm4", "cinnamon", "weston"}
+
+
+def _is_nested(pid: int) -> bool:
+    """A gamescope window on a desktop (a game's launch option, or started by hand) is not Game Mode.
+    Game Mode's gamescope has Steam inside it; a nested one has Steam or the desktop above it."""
+    parent, hops = _ppid(pid), 0
+    while parent and parent > 1 and hops < 30:
+        if _proc_name(parent) in _DESKTOPS | {"steam", "plasmashell", "reaper", "pressure-vessel", "konsole"}:
+            return True
+        parent, hops = _ppid(parent), hops + 1
+    args = _cmdline(pid).split(" -- ", 1)[0].split()
+    if "--steam" in args or "-e" in args:
+        return False
+    return any(_proc_name(p) in _DESKTOPS for p in _user_pids())
+
+
 def gamescope_pids() -> list[int]:
+    """Game Mode's compositor processes; nested gamescope windows are left out."""
+    return [p for p in all_gamescope_pids() if not _is_nested(p)]
+
+
+def all_gamescope_pids() -> list[int]:
     pids = []
     for pid in _user_pids():
         name = _proc_name(pid)
@@ -206,7 +229,7 @@ def gamescope_ei_socket() -> str | None:
 
 
 def session() -> str:
-    return "gamescope" if gamescope_socket() or gamescope_pids() else "desktop"
+    return "gamescope" if gamescope_pids() else "desktop"
 
 
 def _systemd_env() -> dict[str, str]:

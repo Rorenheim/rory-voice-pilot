@@ -1,10 +1,17 @@
-"""MCP client for the agent: starts Rory's MCP servers over stdio and exposes their tools.
+"""Tools from Rory's own servers and from external MCP servers, in one registry.
 
-One background asyncio thread holds a session per server for the life of the process, so a
-tool call costs one round trip, not a Python start-up. Each MCP tool becomes an agent Tool in
-the server's domain; its permission class comes from the tool's meta ("read" / "reversible" /
-"sensitive" / "blocked"), and set tools are verified by the server itself (they return
-"verified"), which the engine's verification gate reads.
+Steam and Gamescope are Rory's own code, so their tools run in this process: no child process to
+die, no pipe to hang on. The same modules still run as stand-alone MCP servers for other clients
+(python3 -m voicepilot.integrations.steam_mcp.server).
+
+External servers (kwin-mcp, and remote ones the user added) are supervised: each has its own task
+on one background event loop that connects, watches for a lost connection and reconnects with
+backoff. kwin-mcp is connected only while the KDE desktop is live, so switching between Game Mode
+and the desktop works without restarting Rory.
+
+Each tool's permission class comes from its meta ("read" / "reversible" / "sensitive" / "blocked").
+A set tool reports "verified": True (read back from the system), False (it did not take) or None
+(accepted, but nothing reports the effect).
 """
 
 from __future__ import annotations
@@ -15,10 +22,15 @@ import logging
 import os
 import sys
 import threading
+import time
 from concurrent.futures import Future
+from concurrent.futures import TimeoutError as FutureTimeout
+
+from voicepilot.core.tasks import Cancelled
 
 log = logging.getLogger("voicepilot")
 
+# Rory's own servers: name -> (module, tool domain). They run in this process.
 SERVERS = {
     "gamescope": ("voicepilot.integrations.gamescope_mcp.server", "gamescope"),
     "steam": ("voicepilot.integrations.steam_mcp.server", "steam"),
@@ -83,8 +95,7 @@ def _gs_type(text: str) -> dict:
     return {"ok": True, "typed": len(str(text)[:500])}
 
 
-# Input tools run on the daemon's own virtual devices (one keyboard and pad, already known to
-# Steam), not on new ones the MCP server process would have to create.
+# Input tools use the daemon's own virtual devices (one keyboard and pad, already known to Steam).
 LOCAL = {("gamescope", "click"): _gs_click, ("gamescope", "press"): _gs_press,
          ("gamescope", "key"): _gs_key, ("gamescope", "type_text"): _gs_type}
 
@@ -100,125 +111,213 @@ def _add_click_points(result: dict) -> dict:
 
 
 def _kde_wayland() -> bool:
-    if os.environ.get("XDG_SESSION_TYPE") != "wayland" or "KDE" not in os.environ.get("XDG_CURRENT_DESKTOP", ""):
-        return False
+    """The KDE Plasma Wayland desktop is what is on screen right now (asked again on every check)."""
     try:
         from voicepilot.control import session
 
-        return session.session() == "desktop"
+        if session.session() != "desktop":
+            return False
+        env = session.env()
     except Exception:  # noqa: BLE001
         return False
+    return env.get("XDG_SESSION_TYPE") == "wayland" and "KDE" in env.get("XDG_CURRENT_DESKTOP", "")
 
 
-def _wanted_external() -> dict:
+def _external_wanted(name: str) -> bool:
     import shutil
 
     from voicepilot.core import config
 
-    if str(config.load().get("kwin_mcp", "auto")) == "off" or not _kde_wayland():
-        return {}
-    return {name: spec for name, spec in EXTERNAL.items() if shutil.which(spec["command"])}
+    spec = EXTERNAL[name]
+    if name == "kwin" and (str(config.load().get("kwin_mcp", "auto")) == "off" or not _kde_wayland()):
+        return False
+    return bool(shutil.which(spec["command"]))
+
+
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 CALL_TIMEOUT_S = 30
+WATCH_S = 15            # how often an idle connection checks whether it is still wanted
+BACKOFF_S = (2, 5, 15, 60)
+
+
+class Link:
+    """One external server: its live session, and the switches its supervising task listens to."""
+
+    def __init__(self, name: str, connect, wanted):
+        self.name, self.connect, self.wanted = name, connect, wanted
+        self.session = None
+        self.tools: list = []
+        self.error = ""
+        self.settled = threading.Event()    # the first attempt is over (connected, failed or not wanted)
+        self.up = threading.Event()
+        self.lost: asyncio.Event | None = None
+        self.wake: asyncio.Event | None = None
 
 
 class Bridge:
     def __init__(self):
         self.loop: asyncio.AbstractEventLoop | None = None
-        self.sessions: dict = {}
-        self.tools: dict[str, list] = {}
+        self.links: dict[str, Link] = {}
         self.remote: dict[str, dict] = {}  # name -> server entry, for connected remote (HTTP) servers
-        self.ready = threading.Event()
         self.thread: threading.Thread | None = None
+        self.on_tools = None               # called with (name, tools) whenever a server connects
 
     def start(self) -> None:
         if self.thread is not None:
             return
+        for name in EXTERNAL:
+            self.links[name] = Link(name, lambda stack, n=name: self._open_external(stack, n),
+                                    lambda n=name: _external_wanted(n))
+        for spec in self._remote_specs():
+            if spec["name"] not in self.links:
+                self.links[spec["name"]] = Link(spec["name"], lambda stack, s=spec: self._open_remote(stack, s),
+                                                lambda: True)
+        self.loop = asyncio.new_event_loop()
         self.thread = threading.Thread(target=self._run, daemon=True, name="mcp-bridge")
         self.thread.start()
-        self.ready.wait(20)
+        deadline = time.monotonic() + 20
+        for link in self.links.values():
+            link.settled.wait(max(0.0, deadline - time.monotonic()))
+
+    def _remote_specs(self) -> list[dict]:
+        try:
+            from voicepilot.integrations import mcp_remote
+
+            return [s for s in mcp_remote.servers() if s.get("enabled", True)]
+        except Exception:  # noqa: BLE001 - remote servers are optional
+            log.exception("mcp: the list of remote servers could not be read")
+            return []
 
     def _run(self) -> None:
-        self.loop = asyncio.new_event_loop()
         asyncio.set_event_loop(self.loop)
-        self.loop.run_until_complete(self._main())
+        for link in self.links.values():
+            self.loop.create_task(self._supervise(link))
+        self.loop.run_forever()
 
-    async def _main(self) -> None:
+    async def _supervise(self, link: Link) -> None:
+        """Keep one server connected while it is wanted. Connect and close happen in this one task, which
+        the MCP client's cancel scopes require."""
         from contextlib import AsyncExitStack
 
+        link.lost, link.wake = asyncio.Event(), asyncio.Event()
+        failures = 0
+        while True:
+            link.wake.clear()
+            if not await asyncio.to_thread(link.wanted):
+                link.settled.set()
+                await self._pause(link.wake, WATCH_S)
+                continue
+            try:
+                async with AsyncExitStack() as stack:
+                    link.session, link.tools = await asyncio.wait_for(link.connect(stack), 20)
+                    link.lost.clear()
+                    link.error, failures = "", 0
+                    if self.on_tools is not None:
+                        await asyncio.to_thread(self.on_tools, link.name, link.tools)
+                    link.up.set()
+                    link.settled.set()
+                    log.info("mcp: %s ready with %d tools", link.name, len(link.tools))
+                    while not link.lost.is_set():
+                        await self._pause(link.lost, WATCH_S)
+                        if not link.lost.is_set() and not await asyncio.to_thread(link.wanted):
+                            log.info("mcp: %s closed, it is not needed in this session", link.name)
+                            break
+            except PermissionError as why:
+                link.error = str(why)
+                log.info("mcp: %s not connected (%s)", link.name, why)
+                failures = len(BACKOFF_S)      # signing in needs the user: check rarely
+            except asyncio.CancelledError:
+                raise
+            except BaseException as exc:  # noqa: BLE001 - anyio reports a dead child as an exception group
+                link.error = f"{type(exc).__name__}: {exc}"[:200]
+                failures += 1
+                log.warning("mcp: %s connection failed: %s", link.name, link.error)
+            finally:
+                link.session = None
+                link.up.clear()
+                link.settled.set()
+            if failures:
+                await self._pause(link.wake, BACKOFF_S[min(failures, len(BACKOFF_S)) - 1])
+
+    @staticmethod
+    async def _pause(event: asyncio.Event, seconds: float) -> None:
+        try:
+            await asyncio.wait_for(event.wait(), seconds)
+        except (asyncio.TimeoutError, TimeoutError):
+            pass
+
+    async def _open_external(self, stack, name: str):
         from mcp import ClientSession, StdioServerParameters
         from mcp.client.stdio import stdio_client
 
-        async with AsyncExitStack() as stack:
-            env = dict(os.environ, PYTHONPATH=ROOT + os.pathsep + os.environ.get("PYTHONPATH", ""))
-            import importlib.util
+        from voicepilot.control import session as live
 
-            for name, (module, _domain) in SERVERS.items():
-                if importlib.util.find_spec(module) is None:
-                    continue
-                try:
-                    params = StdioServerParameters(command=sys.executable, args=["-m", module], env=env, cwd=ROOT)
-                    read, write = await stack.enter_async_context(stdio_client(params))
-                    client = await stack.enter_async_context(ClientSession(read, write))
-                    await client.initialize()
-                    listed = await client.list_tools()
-                    self.sessions[name] = client
-                    self.tools[name] = listed.tools
-                    log.info("mcp: %s ready with %d tools", name, len(listed.tools))
-                except Exception:  # noqa: BLE001 - one broken server must not take the others down
-                    log.exception("mcp: %s failed to start", name)
-            for name, spec in _wanted_external().items():
-                try:
-                    params = StdioServerParameters(command=spec["command"], args=list(spec["args"]), env=dict(os.environ))
-                    read, write = await stack.enter_async_context(stdio_client(params))
-                    client = await stack.enter_async_context(ClientSession(read, write))
-                    await client.initialize()
-                    if spec.get("init"):
-                        tool, args = spec["init"]
-                        result = await client.call_tool(tool, args)
-                        if getattr(result, "is_error", False):
-                            raise RuntimeError(_decode(result).get("text") or f"{tool} failed")
-                    listed = await client.list_tools()
-                    keep = [t for t in listed.tools if spec["permission"](t.name)]
-                    self.sessions[name] = client
-                    self.tools[name] = keep
-                    log.info("mcp: %s ready with %d tools", name, len(keep))
-                except Exception:  # noqa: BLE001
-                    log.exception("mcp: %s failed to start", name)
-            await self._remote(stack)
-            self.ready.set()
-            await asyncio.Event().wait()  # keep the sessions open
+        spec = EXTERNAL[name]
+        params = StdioServerParameters(command=spec["command"], args=list(spec["args"]), env=live.env())
+        read, write = await stack.enter_async_context(stdio_client(params))
+        client = await stack.enter_async_context(ClientSession(read, write))
+        await client.initialize()
+        if spec.get("init"):
+            tool, args = spec["init"]
+            result = await client.call_tool(tool, args)
+            if getattr(result, "is_error", False):
+                raise RuntimeError(_decode(result).get("text") or f"{tool} failed")
+        listed = await client.list_tools()
+        return client, [t for t in listed.tools if spec["permission"](t.name)]
 
-    async def _remote(self, stack) -> None:
-        """Remote MCP servers the user added (mcp_remote); only those that need no sign-in or have tokens."""
+    async def _open_remote(self, stack, spec: dict):
         from voicepilot.integrations import mcp_remote
 
-        for spec in mcp_remote.servers():
-            name = spec["name"]
-            if not spec.get("enabled", True) or name in self.sessions:
-                continue
-            try:
-                session, tools = await asyncio.wait_for(mcp_remote.open_session(stack, spec), 20)
-            except PermissionError as why:
-                log.info("mcp: %s not connected (%s)", name, why)
-                continue
-            except Exception as exc:  # noqa: BLE001 - one unreachable service never blocks the rest
-                log.warning("mcp: %s failed to connect: %s", name, type(exc).__name__)
-                continue
-            self.sessions[name] = session
-            self.tools[name] = tools
-            self.remote[name] = spec
-            log.info("mcp: %s (remote) ready with %d tools", name, len(tools))
+        session, tools = await mcp_remote.open_session(stack, spec)
+        self.remote[spec["name"]] = spec
+        return session, tools
 
-    def call(self, server: str, tool: str, args: dict) -> dict:
-        client = self.sessions.get(server)
-        if client is None or self.loop is None:
+    def available(self, server: str) -> bool:
+        link = self.links.get(server)
+        return link is not None and link.session is not None
+
+    def _signal(self, event: asyncio.Event | None) -> None:
+        if event is not None and self.loop is not None:
+            self.loop.call_soon_threadsafe(event.set)
+
+    def call(self, server: str, tool: str, args: dict, read_only: bool = False) -> dict:
+        """One call. A lost connection is re-opened; only a read-only call is then sent again, because a
+        change may have happened before the connection dropped."""
+        link = self.links.get(server)
+        if link is None or self.loop is None:
             return {"ok": False, "status": "unsupported", "reason": f"the {server} MCP server is not running"}
-        future: Future = asyncio.run_coroutine_threadsafe(client.call_tool(tool, args), self.loop)
         from voicepilot.core.tasks import abandonable
 
-        result = abandonable(future.result, CALL_TIMEOUT_S)
-        return _decode(result)
+        for attempt in (0, 1):
+            session = link.session
+            if session is None:
+                self._signal(link.wake)
+                link.up.wait(6)
+                session = link.session
+            if session is None:
+                return {"ok": False, "retryable": True, "status": "unsupported",
+                        "reason": f"{server} is not connected" + (f" ({link.error})" if link.error else "")}
+            future: Future = asyncio.run_coroutine_threadsafe(session.call_tool(tool, args), self.loop)
+            try:
+                return _decode(abandonable(future.result, CALL_TIMEOUT_S))
+            except (TimeoutError, FutureTimeout):
+                future.cancel()
+                link.session = None
+                link.up.clear()
+                self._signal(link.lost)
+                return {"ok": False, "retryable": read_only, "error": f"{server} did not answer in {CALL_TIMEOUT_S} s"}
+            except Cancelled:
+                future.cancel()
+                raise
+            except Exception as exc:  # noqa: BLE001 - the connection is gone
+                log.warning("mcp: %s.%s failed: %s", server, tool, type(exc).__name__)
+                link.session = None
+                link.up.clear()
+                self._signal(link.lost)
+                if not read_only or attempt:
+                    return {"ok": False, "retryable": read_only,
+                            "error": f"the connection to {server} dropped during {tool}; check whether it happened"}
+        return {"ok": False, "error": f"{server} is not reachable"}
 
 
 def _decode(result) -> dict:
@@ -250,48 +349,89 @@ def bridge() -> Bridge:
     return _bridge
 
 
-def register_all() -> None:
-    """Start the servers and add their tools to the agent registry."""
+def _verify(_args, result):
+    """The server already read the state back: pass its answer on. None = accepted, effect not reported."""
+    if "verified" in result:
+        v = result["verified"]
+        return (None if v is None else bool(v)), str(result.get("check") or result.get("after") or "")
+    return True, ""
+
+
+def _local_runner(module, name: str):
+    import inspect
+
+    fn = getattr(module, name)
+    if not inspect.iscoroutinefunction(fn):
+        return fn
+
+    def run(**args):
+        from voicepilot.core.tasks import abandonable
+
+        return abandonable(lambda: asyncio.run(fn(**args)))
+    return run
+
+
+def _register(server: str, domain: str, listed: list, permission, runner, describe=None, available=None) -> None:
     from voicepilot.agent.tools import Tool, add
 
+    for t in listed:
+        schema = t.input_schema or {}
+        props = schema.get("properties") or {}
+        for prop in props.values():  # keep the schema small for the model
+            prop.pop("title", None)
+        allowed = permission(t)
+        text = (t.description or "").strip()
+        add(Tool(name=f"{server}_{t.name}", domain=domain, description=describe(text, props) if describe else text,
+                 run=runner(t.name, allowed), params=props, required=list(schema.get("required") or []),
+                 permission=allowed, verify=_verify if allowed != "read" else None, available=available))
+
+
+def _register_own() -> None:
+    import importlib
+
+    for server, (path, domain) in SERVERS.items():
+        try:
+            module = importlib.import_module(path)
+            listed = asyncio.run(module.server.list_tools())
+        except Exception:  # noqa: BLE001 - one broken server must not take the others down
+            log.exception("tools: %s failed to load", server)
+            continue
+        _register(server, domain, listed, lambda t: str((t.meta or {}).get("permission") or "read"),
+                  lambda name, _p, s=server, m=module: LOCAL.get((s, name)) or _local_runner(m, name))
+
+
+def _register_external(name: str, listed: list) -> None:
+    """A server connected (or came back, maybe with other tools): put its tools in the registry."""
+    def runner(tool, permission):
+        def run(**args):
+            result = _bridge.call(name, tool, args, read_only=permission == "read")
+            return _add_click_points(result) if name == "kwin" else result
+        return run
+
+    def available():
+        return _bridge.available(name)
+
+    remote = _bridge.remote.get(name)
+    if remote is None:
+        spec = EXTERNAL[name]
+        _register(name, spec["domain"], listed, lambda t: spec["permission"](t.name), runner, available=available)
+        return
+    from voicepilot.integrations import mcp_remote
+
+    def describe(text, props):  # text from a third-party server: label it, keep it short
+        _trim_schema(props)
+        return f"[{name} service] " + text[:300]
+    _register(name, "services", listed, lambda t: mcp_remote.permission(remote, t), runner, describe, available)
+    capabilities = sys.modules.get("voicepilot.capabilities")
+    if capabilities is not None:  # otherwise still loading: tools.load() installs them at the end
+        capabilities.install()
+
+
+def register_all() -> None:
+    """Add Rory's own tools, then connect the external servers and add theirs."""
+    _register_own()
+    _bridge.on_tools = _register_external
     _bridge.start()
-    for server, listed in _bridge.tools.items():
-        spec = EXTERNAL.get(server)
-        remote = _bridge.remote.get(server)
-        domain = "services" if remote else spec["domain"] if spec else SERVERS[server][1]
-        for t in listed:
-            meta = t.meta or {}
-            if remote:
-                from voicepilot.integrations import mcp_remote
-
-                permission = mcp_remote.permission(remote, t)
-            else:
-                permission = spec["permission"](t.name) if spec else str(meta.get("permission") or "read")
-            schema = t.input_schema or {}
-            props = schema.get("properties") or {}
-            for prop in props.values():  # keep the schema small for the model
-                prop.pop("title", None)
-            if remote:
-                _trim_schema(props)
-
-            def run(_server=server, _name=t.name, **args):
-                local = LOCAL.get((_server, _name))
-                if local is not None:
-                    return local(**args)
-                result = _bridge.call(_server, _name, args)
-                return _add_click_points(result) if _server == "kwin" else result
-
-            def verify(_args, result):
-                if "verified" in result:
-                    return bool(result["verified"]), str(result.get("check") or result.get("after") or "")
-                return True, ""
-
-            description = (t.description or "").strip()
-            if remote:  # text from a third-party server: label it, keep it short
-                description = f"[{server} service] " + description[:300]
-            add(Tool(name=f"{server}_{t.name}", domain=domain, description=description,
-                     run=run, params=props, required=list(schema.get("required") or []), permission=permission,
-                     verify=verify if permission != "read" else None))
 
 
 def _trim_schema(node, depth: int = 0) -> None:

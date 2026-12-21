@@ -25,6 +25,12 @@ def _other_heavy_jobs() -> list[str]:
             found.append(f"another benchmark (pid {pid}): {args[:60]}")
         elif cpu > 300:
             found.append(f"{args.split()[0].rsplit('/', 1)[-1]} (pid {pid}) at {cpu:.0f}% CPU")
+    try:
+        from voicepilot.skills import games
+
+        found += [f"a running game ({g['name']})" for g in games.running()]
+    except Exception:  # noqa: BLE001
+        pass
     load = os.getloadavg()[0]
     if load > 0.6 * (os.cpu_count() or 8):
         found.append(f"CPU load {load:.1f}")
@@ -50,17 +56,52 @@ def wait_for_quiet_machine(max_wait_s: float = 1200) -> None:
         time.sleep(30)
 
 
+class Pace:
+    """Keeps benchmark model calls from hammering the GPU: a gap before every call, and a longer rest after a
+    stretch of work. Back-to-back short calls swing the GPU between idle and full power many times a second,
+    and this PC has lost power during exactly that. VP_BENCH_GAP / VP_BENCH_REST change the seconds."""
+
+    def __init__(self, gap: float | None = None, rest: float | None = None, every: int = 40):
+        import os
+
+        self.gap = float(os.environ.get("VP_BENCH_GAP", 0.8)) if gap is None else gap
+        self.rest = float(os.environ.get("VP_BENCH_REST", 8)) if rest is None else rest
+        self.every, self.calls, self.slept = every, 0, 0.0
+
+    def wait(self) -> None:
+        import time
+
+        pause = self.gap + (self.rest if self.calls and self.calls % self.every == 0 else 0)
+        self.calls += 1
+        self.slept += pause
+        time.sleep(pause)
+
+    def wrap(self, fn):
+        def paced(*args, **kwargs):
+            self.wait()
+            return fn(*args, **kwargs)
+        return paced
+
+
 @contextmanager
 def using_model(name: str | None):
-    """Run the agent on another Ollama model for the length of a benchmark (after the PC is idle)."""
-    wait_for_quiet_machine()
-    if not name:
-        yield
-        return
+    """Run the agent on another Ollama model for the length of a benchmark (after the PC is idle), paced."""
+    from voicepilot.agent import model
     from voicepilot.core import llm
 
-    with mock.patch.object(llm, "agent_model", lambda: name):
-        yield
+    wait_for_quiet_machine()
+    pace = Pace()
+    patches = [mock.patch.object(model, "_post", pace.wrap(model._post)),
+               mock.patch.object(llm, "_stream", pace.wrap(llm._stream))]
+    if name:
+        patches.append(mock.patch.object(llm, "agent_model", lambda: name))
+    for p in patches:
+        p.start()
+    try:
+        yield pace
+    finally:
+        for p in reversed(patches):
+            p.stop()
 
 
 def model_memory(name: str) -> str:

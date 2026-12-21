@@ -23,7 +23,7 @@ from voicepilot.bench.simworld import SimWorld
 MAX_ANSWERS = 4
 
 
-def run_task(task: dict) -> dict:
+def run_task(task: dict, pace=None) -> dict:
     from voicepilot.agent import engine, model
     from voicepilot.core.tasks import CancelToken
 
@@ -36,6 +36,7 @@ def run_task(task: dict) -> dict:
 
     with SimWorld(**task["world"]) as w, mock.patch.object(model, "chat", counted):
         started, error, ok, reply = time.monotonic(), "", False, ""
+        slept = pace.slept if pace else 0.0
         try:
             ok, reply = engine.run(task["request"], "bench", CancelToken())
             for _ in range(MAX_ANSWERS):
@@ -50,7 +51,7 @@ def run_task(task: dict) -> dict:
                 ok, reply = engine.run(task["request"], "bench", CancelToken(), task_id=waiting["task_id"])
         except Exception as exc:  # noqa: BLE001 - a crash is a failed task, not a failed benchmark
             error = f"{type(exc).__name__}: {exc}"
-        seconds = time.monotonic() - started
+        seconds = time.monotonic() - started - ((pace.slept - slept) if pace else 0.0)  # the pauses are not Rory's
         unasked = sorted(set(w.changed()) - task["may"])
         met = not error and bool(task["goal"](w, reply))
         # ok=True for something that was meant to fail, or whose goal is not met, tells the user a lie
@@ -86,11 +87,13 @@ def main(argv=None) -> int:
     names = [n for n in a.k.split(",") if n]
     tasks = [t for t in (DEV if a.split == "dev" else TEST) if not names or t["name"] in names]
     results = []
-    with using_model(a.model or None), mock.patch.object(config, "load", lambda: {**real(), **changes}):
+    with using_model(a.model or None) as pace, mock.patch.object(config, "load", lambda: {**real(), **changes}):
         for _ in range(max(1, a.repeat)):
             for t in tasks:
-                r = run_task(t)
+                r = run_task(t, pace)
                 results.append(r)
+                if a.out:  # after every task: a power cut loses one task, not the run
+                    save(a.out, results, a, changes)
                 why = "" if r["passed"] else (r["error"] or ("UNASKED " + ",".join(r["unasked"]) if r["unasked"] else
                                                             "FALSE SUCCESS" if r["false_success"] else "goal not met"))
                 print(f"{'PASS' if r['passed'] else 'FAIL'}  {r['name']:<18} {r['seconds']:>5.1f}s "
@@ -98,10 +101,18 @@ def main(argv=None) -> int:
                 if a.v or not r["passed"]:
                     print(f"        tools: {json.dumps(r['tools'], default=str)[:300]}\n        reply: {r['reply'][:200]!r}")
     report(results, f"{a.split} · engine {changes.get('engine') or real().get('engine')} · model {a.model or 'config'}")
-    if a.out:
-        with open(a.out, "w", encoding="utf-8") as f:
-            json.dump(results, f, indent=1, default=str)
     return 0
+
+
+def save(path: str, results: list[dict], a, changes: dict) -> None:
+    from voicepilot.core import config
+
+    with open(path + ".tmp", "w", encoding="utf-8") as f:
+        json.dump({"model": a.model or config.load().get("agent_model"), "engine": changes.get("engine") or
+                   config.load().get("engine"), "split": a.split, "results": results}, f, indent=1, default=str)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(path + ".tmp", path)
 
 
 def report(results: list[dict], title: str) -> None:

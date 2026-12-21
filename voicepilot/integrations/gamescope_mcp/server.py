@@ -3,8 +3,10 @@
 Run: python3 -m voicepilot.integrations.gamescope_mcp.server   (stdio)
 
 Gamescope is controlled through X properties on the root window of its own Xwayland display
-(the same atoms Steam's Game Mode writes) and `gamescopectl` convars. Every set tool reads the
-atom back and returns before / after / verified. Outside a gamescope session every tool answers
+(the same atoms Steam's Game Mode writes) and `gamescopectl` convars. Reading a property back only
+proves that nobody overwrote it, so "verified" is True only when gamescope's own feedback (VRR, FSR,
+HDR output, refresh rate, focused app) shows the effect. Without such feedback it is None: accepted,
+effect not reported. It is False when the value did not stick. Outside a gamescope session every tool answers
 status "unsupported" with the reason; nothing pretends to succeed.
 """
 
@@ -22,10 +24,10 @@ from voicepilot.control import session
 
 server = MCPServer("rory-gamescope", instructions="Game Mode (gamescope) display and session controls.")
 
-FILTERS = {"linear": 0, "nearest": 1, "fsr": 2, "nis": 3, "pixel": 4}
+FILTERS = {"linear": 0, "nearest": 1, "fsr": 2, "nis": 3, "pixel": 4, "sgsr": 5}
 SCALERS = {"auto": 0, "integer": 1, "fit": 2, "fill": 3, "stretch": 4}
 WATCH = ("GAMESCOPE_FPS_LIMIT", "GAMESCOPE_NEW_SCALING_FILTER", "GAMESCOPE_NEW_SCALING_SCALER",
-         "GAMESCOPE_FSR_SHARPNESS", "GAMESCOPE_VRR_ENABLED", "GAMESCOPE_VRR_CAPABLE", "GAMESCOPE_VRR_IN_USE",
+         "GAMESCOPE_FSR_SHARPNESS", "GAMESCOPE_FSR_FEEDBACK", "GAMESCOPE_VRR_ENABLED", "GAMESCOPE_VRR_CAPABLE", "GAMESCOPE_VRR_FEEDBACK",
          "GAMESCOPE_ALLOW_TEARING", "GAMESCOPE_COMPOSITE_FORCE", "GAMESCOPE_HDR_OUTPUT_FEEDBACK",
          "GAMESCOPE_DISPLAY_REFRESH_RATE_FEEDBACK", "GAMESCOPE_FOCUSED_APP", "GAMESCOPE_FOCUSED_APP_GFX",
          "GAMESCOPE_FOCUSED_WINDOW", "GAMESCOPE_DISPLAY_IS_EXTERNAL", "GAMESCOPE_COLOR_NIGHT_MODE")
@@ -51,7 +53,8 @@ def _control_display() -> dict:
     """Env for Steam's control display (atoms live on gamescope's first Xwayland, where Steam runs)."""
     env = session.env()
     gs = session._gamescope_env()  # noqa: SLF001 - shared helper
-    env["DISPLAY"] = gs.get("DISPLAY") or env.get("DISPLAY") or ":0"
+    # Games may run on a second Xwayland; gamescope listens to its settings on the first one.
+    env["DISPLAY"] = gs.get("STEAM_GAME_DISPLAY_0") or gs.get("DISPLAY") or env.get("DISPLAY") or ":0"
     return env
 
 
@@ -102,17 +105,45 @@ def _remove_atom(atom: str) -> str:
     return "" if proc.returncode == 0 else (proc.stderr or proc.stdout).strip()[:200]
 
 
-def _change(atom: str, values: list, check) -> dict:
+def _change(atom: str, values: list, check, effect=None) -> dict:
+    """Write one property. check(after) = our value is still there; effect() = (True / False / None, words) from
+    gamescope's own feedback, when it has any for this setting."""
     if not _active():
         return _unsupported()
     before = _atoms((atom,)).get(atom)
     error = _set_atom(atom, values)
     if error:
-        return {"ok": False, "error": error, "before": before}
+        return {"ok": False, "retryable": True, "error": error, "before": before}
     time.sleep(0.25)
     after = _atoms((atom,)).get(atom)
-    return {"ok": True, "before": before, "after": after, "verified": bool(check(after)),
-            "check": f"{atom} reads {after}"}
+    if not check(after):
+        return {"ok": False, "retryable": True, "before": before, "after": after, "verified": False,
+                "error": "the setting did not stick; Steam may have set its own value again"}
+    seen, words = effect() if effect is not None else (None, "")
+    return {"ok": seen is not False, "before": before, "after": after, "verified": seen,
+            "check": words or "gamescope accepted it; it doesn't report the effect of this setting"}
+
+
+def _feedback(atom: str, want, seconds: float = 1.5):
+    """Wait for a feedback property to reach a value; returns (reached, last value)."""
+    end = time.monotonic() + seconds
+    while True:
+        now = _atoms((atom,)).get(atom)
+        if now == want:
+            return True, now
+        if time.monotonic() >= end:
+            return False, now
+        time.sleep(0.2)
+
+
+EXTERNAL_MODES = "drm_allow_dynamic_modes_for_external_display"
+
+
+def _convar(name: str) -> str | None:
+    """A console variable's value: gamescope prints "name: value" and then its description."""
+    code, out = _gamescopectl(name)
+    m = re.search(rf"\b{re.escape(name)}: *(\S+)", re.sub(r"\x1b\[[0-9;]*m", "", out))
+    return m.group(1).lower() if code == 0 and m else None
 
 
 def _gamescopectl(*args: str) -> tuple[int, str]:
@@ -166,14 +197,15 @@ def get_display_state() -> dict:
     a = _atoms()
     inv_f = {v: k for k, v in FILTERS.items()}
     inv_s = {v: k for k, v in SCALERS.items()}
-    code, hdr = _gamescopectl("hdr_enabled")
+    hdr = _convar("hdr_enabled")
     return {"ok": True, "fps_limit": a.get("GAMESCOPE_FPS_LIMIT", 0) or "off",
             "scaling_filter": inv_f.get(a.get("GAMESCOPE_NEW_SCALING_FILTER"), a.get("GAMESCOPE_NEW_SCALING_FILTER")),
             "scaler": inv_s.get(a.get("GAMESCOPE_NEW_SCALING_SCALER"), a.get("GAMESCOPE_NEW_SCALING_SCALER")),
             "fsr_sharpness": a.get("GAMESCOPE_FSR_SHARPNESS"), "vrr_enabled": a.get("GAMESCOPE_VRR_ENABLED"),
-            "vrr_capable": a.get("GAMESCOPE_VRR_CAPABLE"), "vrr_in_use": a.get("GAMESCOPE_VRR_IN_USE"),
+            "vrr_capable": a.get("GAMESCOPE_VRR_CAPABLE"), "vrr_in_use": a.get("GAMESCOPE_VRR_FEEDBACK"),
             "tearing_allowed": a.get("GAMESCOPE_ALLOW_TEARING"), "hdr_output": a.get("GAMESCOPE_HDR_OUTPUT_FEEDBACK"),
-            "hdr_enabled": hdr if code == 0 else None,
+            "hdr_enabled": hdr,
+            "fsr_in_use": a.get("GAMESCOPE_FSR_FEEDBACK"),
             "refresh_hz": a.get("GAMESCOPE_DISPLAY_REFRESH_RATE_FEEDBACK"),
             "external_display": a.get("GAMESCOPE_DISPLAY_IS_EXTERNAL")}
 
@@ -184,7 +216,7 @@ def get_performance() -> dict:
     if not _active():
         return _unsupported()
     a = _atoms()
-    return {"ok": True, "fps_limit": a.get("GAMESCOPE_FPS_LIMIT", 0) or "off", "vrr_in_use": a.get("GAMESCOPE_VRR_IN_USE"),
+    return {"ok": True, "fps_limit": a.get("GAMESCOPE_FPS_LIMIT", 0) or "off", "vrr_in_use": a.get("GAMESCOPE_VRR_FEEDBACK"),
             "refresh_hz": a.get("GAMESCOPE_DISPLAY_REFRESH_RATE_FEEDBACK"),
             "frame_times": "unsupported: gamescope does not publish frame times; enable the MangoHud overlay"}
 
@@ -213,14 +245,18 @@ def set_fps_limit(fps: int) -> dict:
 
 @server.tool(meta={"permission": "reversible"})
 def set_scaling(filter: str = "", scaler: str = "", sharpness: int = -1) -> dict:  # noqa: A002 - MCP arg name
-    """Upscaling: filter = fsr, nis, linear, nearest or pixel; scaler = auto, integer, fit, fill or stretch;
+    """Upscaling: filter = fsr, nis, sgsr, linear, nearest or pixel; scaler = auto, integer, fit, fill or stretch;
     sharpness = 0 (sharpest) .. 20 for FSR/NIS. Give any of them."""
     results = {}
     if filter:
         key = filter.lower().strip()
         if key not in FILTERS:
             return {"ok": False, "error": f"filter must be one of {list(FILTERS)}"}
-        results["filter"] = _change("GAMESCOPE_NEW_SCALING_FILTER", [FILTERS[key]], lambda a: a == FILTERS[key])
+        def fsr():
+            on = key == "fsr" and _atoms(("GAMESCOPE_FSR_FEEDBACK",)).get("GAMESCOPE_FSR_FEEDBACK") == 1
+            return (True, "FSR is upscaling now") if on else (None, "it shows when a game renders below the screen's "
+                                                                    "resolution")
+        results["filter"] = _change("GAMESCOPE_NEW_SCALING_FILTER", [FILTERS[key]], lambda a: a == FILTERS[key], fsr)
     if scaler:
         key = scaler.lower().strip()
         if key not in SCALERS:
@@ -233,15 +269,24 @@ def set_scaling(filter: str = "", scaler: str = "", sharpness: int = -1) -> dict
         return {"ok": False, "error": "give filter, scaler or sharpness"}
     if any(r.get("status") == "unsupported" for r in results.values()):
         return _unsupported()
+    marks = [r.get("verified") for r in results.values()]
     return {"ok": all(r.get("ok") for r in results.values()),
-            "verified": all(r.get("verified") for r in results.values()), "changes": results}
+            "verified": False if False in marks else None if None in marks else True, "changes": results}
 
 
 @server.tool(meta={"permission": "reversible"})
 def set_vrr(enabled: bool) -> dict:
     """Turn variable refresh rate (FreeSync/VRR) on or off."""
     want = 1 if enabled else 0
-    return _change("GAMESCOPE_VRR_ENABLED", [want], lambda a: a == want)
+    if enabled and _active() and _atoms(("GAMESCOPE_VRR_CAPABLE",)).get("GAMESCOPE_VRR_CAPABLE") == 0:
+        return _unsupported("This screen, or its cable or port, doesn't offer VRR to gamescope.")
+
+    def effect():
+        reached, _now = _feedback("GAMESCOPE_VRR_FEEDBACK", want)
+        if reached:
+            return True, f"VRR is {'in use' if want else 'off'}"
+        return None, "it is allowed; it becomes active while a game is drawing" if want else "switching off"
+    return _change("GAMESCOPE_VRR_ENABLED", [want], lambda a: a == want, effect)
 
 
 @server.tool(meta={"permission": "reversible"})
@@ -377,11 +422,30 @@ def set_refresh_rate(hz: int) -> dict:
     hz = max(0, int(hz))
     external = _atoms(("GAMESCOPE_DISPLAY_IS_EXTERNAL",)).get("GAMESCOPE_DISPLAY_IS_EXTERNAL") == 1
     atom = "GAMESCOPE_DYNAMIC_REFRESH_EXTERNAL" if external else "GAMESCOPE_DYNAMIC_REFRESH"
+
+    def reads() -> tuple[bool, object]:
+        end = time.monotonic() + 2.5
+        while True:
+            now = _atoms(("GAMESCOPE_DISPLAY_REFRESH_RATE_FEEDBACK",)).get("GAMESCOPE_DISPLAY_REFRESH_RATE_FEEDBACK")
+            if (now is not None and abs(int(now) - hz) <= 1) or time.monotonic() >= end:
+                return now is not None and abs(int(now) - hz) <= 1, now
+            time.sleep(0.25)
+
     result = _change(atom, [hz], lambda a: a == hz)
-    time.sleep(0.5)
-    now = _atoms(("GAMESCOPE_DISPLAY_REFRESH_RATE_FEEDBACK",)).get("GAMESCOPE_DISPLAY_REFRESH_RATE_FEEDBACK")
-    if hz and now is not None:
-        result.update(verified=abs(int(now) - hz) <= 1, check=f"screen runs at {now} Hz")
+    if not hz or not result.get("ok"):
+        return result
+    good, now = reads()
+    if not good and external and _convar(EXTERNAL_MODES) == "false":
+        # gamescope refuses to switch TVs and monitors unless this is on (its default is off)
+        _gamescopectl(EXTERNAL_MODES, "true")
+        _set_atom(atom, [0])
+        time.sleep(0.2)
+        result = _change(atom, [hz], lambda a: a == hz)
+        good, now = reads()
+        result["note"] = "allowed gamescope to switch the mode of external screens (until Game Mode restarts)"
+    result.update(ok=good, verified=good, check=f"the screen runs at {now} Hz")
+    if not good:
+        result["error"] = f"the screen stayed at {now} Hz; it may not offer {hz} Hz at this resolution"
     return result
 
 
