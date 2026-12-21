@@ -32,7 +32,8 @@ def installed() -> list[dict]:
     for lib in libraries():
         for manifest in glob.glob(os.path.join(lib, "steamapps", "appmanifest_*.acf")):
             try:
-                text = open(manifest, encoding="utf-8", errors="replace").read()
+                with open(manifest, encoding="utf-8", errors="replace") as handle:
+                    text = handle.read()
             except OSError:
                 continue
             appid = (_vdf_values(text, "appid") or [""])[0]
