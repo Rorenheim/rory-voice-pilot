@@ -23,6 +23,7 @@ DONE = {
     "mail_draft": "A draft to {to} is open; nothing is sent yet.", "mail_send": "The email is sent.",
     "calendar_create": "{title} is in your calendar.", "audio_output": "The sound now comes from {device}.",
     "mail_open": "Gmail is open.", "calendar_open": "Your calendar is open.",
+    "steam_add_app": "{app} is in your Steam library.", "steam_invite": "Invited {friend}.",
     "steam_proton": "{game} will run with {version}.", 
     "memory_save_preference": "I'll remember that.",
 }
@@ -34,6 +35,9 @@ TRY = {
     "steam_install": "install {game}", "steam_uninstall": "uninstall {game}", "steam_verify": "check {game}'s files",
     "steam_message": "send that to {friend}", "steam_download": "{action} the download",
     "steam_proton": "change {game}'s Proton version", "steam_client": "{action} in Steam",
+    "game_library": "change {game} in your library", "steam_add_app": "add {app} to Steam",
+    "steam_invite": "invite {friend}", "controller": "{action} the controller", "network": "change the network",
+    "session_mode": "switch to {to}", "screenshot": "take a screenshot",
     "audio_output": "switch the sound to {device}", "audio_volume": "change the volume",
     "bluetooth": "{action} {device}", "display_set": "change the display", "display_tune": "change {setting}",
     "web_open": "open {site}", "search_web": "search for {query}", "ui_click": "click {target}",
@@ -72,6 +76,21 @@ def _special(name: str, a: dict, result: dict) -> str:
         done = {"pause": "paused", "resume": "running again", "queue": "queued", "remove": "removed from the list"}
         if a.get("action") in done:
             return (f"{a['game']}'s download is" if a.get("game") else "All downloads are") + f" {done[a['action']]}."
+    if name == "steam_launch_options" and not str(a.get("options") or "").strip():
+        return f"{a.get('game') or 'The game'}'s launch options are cleared."
+    if name == "game_library":
+        text = {"favorite": "is in your favorites", "unfavorite": "is out of your favorites", "hide": "is hidden",
+                "unhide": "is visible again", "update_always": "will always be kept up to date",
+                "update_on_launch": "will only update when you start it", "update_first": "will update before other games"}
+        return f"{a.get('game') or 'It'} {text.get(str(a.get('action')), 'is changed')}."
+    if name == "controller":
+        return {"turn_off": "The controller is off.", "identify": "The controller is rumbling now."}.get(
+            str(a.get("action")), "")
+    if name == "network":
+        return {"wifi_on": "Wi-Fi is on.", "wifi_off": "Wi-Fi is off.",
+                "connect": f"Connected to {a.get('network') or 'it'}."}.get(str(a.get("action")), "")
+    if name == "session_mode":
+        return result.get("message") or f"Switching to {'Game Mode' if a.get('to') == 'game_mode' else 'the desktop'}."
     if name == "steam_music":
         return {"next": "Next track.", "previous": "Previous track."}.get(str(a.get("action")), "Done.")
     if name == "note":

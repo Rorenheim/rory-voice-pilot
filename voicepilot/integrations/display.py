@@ -71,6 +71,25 @@ def _pick_mode(o: dict, resolution: str, refresh: int) -> dict | None:
     return max(modes, key=lambda m: float(m["refreshRate"]))
 
 
+@tool("display_vrr", "system", "Variable refresh rate on the desktop's screens.", {"enabled": {"type": "boolean"}},
+      ["enabled"], permission="reversible")
+def display_vrr(enabled: bool) -> dict:
+    screens = [o for o in _outputs() if o.get("enabled")]
+    if not screens:
+        return {"ok": False, "error": "kscreen-doctor reports no screen"}
+    policy = "automatic" if enabled else "never"
+    done = all([_apply([f"output.{o['name']}.vrrpolicy.{policy}"]) for o in screens])
+    return {"ok": done, **({} if done else {"error": "the screen doesn't support VRR"})}
+
+
+@tool("display_screenshot", "system", "Save a screenshot in Pictures/Screenshots.", permission="reversible")
+def display_screenshot() -> dict:
+    from voicepilot.skills import htpc
+
+    ok, message = htpc.screenshot()
+    return {"ok": bool(ok), "message": message}
+
+
 def keep() -> bool:
     with _lock:
         timer, _pending["timer"], _pending["undo"] = _pending["timer"], None, None

@@ -84,6 +84,8 @@ class SimWorld:
         self.steam_page, self.steam_settings, self.launch_options, self.compat = "", [], {}, {}
         self.downloads = {"Hades": "downloading", "Stardew Valley": "queued"}
         self.offline = False
+        self.library_tags, self.shortcuts, self.invited = {}, [], []
+        self.controller_on, self.wifi, self.network, self.switched_to, self.screenshots = True, True, "Homebase", "", 0
         self.notes, self.shown_note = {}, None
         self.reminders, self.events, self.drafts, self.sent = [], [], [], []
         self.typed, self.keys, self.urls, self.searches = [], [], [], []
@@ -265,6 +267,75 @@ class SimWorld:
             return {"ok": False, "error": f"no friend called {friend}"}
         self.sent.append((name, text))
         return self._ok(None, text)
+
+    def steam_set_favorite(self, game, favorite=True):
+        return self._tag(game, "favorite", favorite)
+
+    def steam_set_hidden(self, game, hidden=True):
+        return self._tag(game, "hidden", hidden)
+
+    def _tag(self, game, tag, on):
+        name = self._game(game)
+        if not name:
+            return {"ok": False, "error": f"no game matches {game}"}
+        tags = self.library_tags.setdefault(name, [])
+        if on and tag not in tags:
+            tags.append(tag)
+        elif not on and tag in tags:
+            tags.remove(tag)
+        return self._ok(not on, on)
+
+    def steam_set_auto_update(self, game, when="always"):
+        self.library_tags.setdefault(self._game(game), []).append(f"update {when}")
+        return self._ok("always", when)
+
+    def steam_get_progress(self, game):
+        return {"ok": True, "game": self._game(game), "hours_played": 42.5, "last_played": "2026-12-19",
+                "achievements": {"unlocked": 17, "total": 49, "latest": ["Escaped"]}}
+
+    def steam_add_shortcut(self, app):
+        name = _pick(app, APPS)
+        if not name:
+            return {"ok": False, "error": f"no installed app is called {app}"}
+        self.shortcuts.append(name)
+        return self._ok(None, name)
+
+    def steam_invite_to_game(self, friend, game=""):
+        self.invited.append(friend)
+        return {"ok": True, "friend": friend}
+
+    def steam_get_controllers(self):
+        return {"ok": True, "controllers": ["DualSense Wireless Controller"]}
+
+    def steam_turn_off_controller(self):
+        self.controller_on = False
+        return {"ok": True, "verified": None}
+
+    def steam_identify_controller(self):
+        return {"ok": True, "verified": None}
+
+    def network_status(self):
+        return {"ok": True, "online": True, "connected": [{"kind": "wifi", "network": "Homebase"}], "wifi": "on"}
+
+    def network_connect(self, network):
+        self.network = network
+        return self._ok("Homebase", network)
+
+    def network_wifi(self, on):
+        self.wifi = bool(on)
+        return self._ok(not on, on)
+
+    def session_switch(self, to):
+        self.switched_to = to
+        return {"ok": True, "verified": None}
+
+    def display_screenshot(self):
+        self.screenshots += 1
+        return {"ok": True, "message": "Screenshot saved."}
+
+    def display_vrr(self, enabled):
+        self.tune["vrr"] = bool(enabled)
+        return {"ok": True}
 
     def steam_get_client_state(self):
         return {"ok": True, "mode": "desktop", "offline": self.offline, "user": "player"}

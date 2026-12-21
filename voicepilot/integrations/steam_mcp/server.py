@@ -917,5 +917,112 @@ async def shutdown_pc() -> dict:
     return await _power("ShutdownPC", "shutdown")
 
 
+# ---------------------------------------------------------------- library: favourites, updates, achievements
+
+@server.tool(meta=REV)
+@guarded
+async def set_favorite(game: str, favorite: bool = True) -> dict:
+    """Add a game to Steam's favourites, or take it out."""
+    return await _in_collection(game, favorite, "SetAppsAsFavorite", "BIsFavorite")
+
+
+@server.tool(meta=REV)
+@guarded
+async def set_hidden(game: str, hidden: bool = True) -> dict:
+    """Hide a game in the library, or show it again."""
+    return await _in_collection(game, hidden, "SetAppsAsHidden", "BIsHidden")
+
+
+async def _in_collection(game: str, on: bool, change: str, check: str) -> dict:
+    appid, name = await _appid(game)
+    before = await js(f"return collectionStore.{check}({appid});")
+    await js(f"collectionStore.{change}([{appid}], {json.dumps(bool(on))}); return true;")
+
+    async def reached():
+        return await js(f"return collectionStore.{check}({appid});") == bool(on)
+    good = bool(await _wait(reached, 3))
+    return {"ok": good, "game": name, "before": before, "after": bool(on) if good else before, "verified": good}
+
+
+UPDATES = {"always": 0, "on_launch": 1, "first": 2}
+
+
+@server.tool(meta=REV)
+@guarded
+async def set_auto_update(game: str, when: str = "always") -> dict:
+    """When Steam updates a game: always, on_launch (only when it is started) or first (before other games)."""
+    if when not in UPDATES:
+        return {"ok": False, "error": "when must be one of: " + ", ".join(UPDATES)}
+    appid, name = await _appid(game)
+    before = await _detail(appid, "eAutoUpdateValue")
+    await js(f"SteamClient.Apps.SetAppAutoUpdateBehavior({appid}, {UPDATES[when]}); return true;")
+    await asyncio.sleep(0.5)
+    after = await _detail(appid, "eAutoUpdateValue")
+    return {"ok": after == UPDATES[when], "game": name, "before": before, "after": after,
+            "verified": after == UPDATES[when]}
+
+
+@server.tool(meta=READ)
+@guarded
+async def get_progress(game: str) -> dict:
+    """How far the user is in a game: hours played, last two weeks, last played, achievements."""
+    appid, name = await _appid(game)
+    d = await js(f"""const p = await SteamClient.Apps.GetPlaytime({appid});
+      const a = await SteamClient.Apps.GetMyAchievementsForApp(String({appid}));
+      const list = ((a && a.data && a.data.rgAchievements) || []);
+      const got = list.filter(x => x.bAchieved).sort((x, y) => y.rtUnlocked - x.rtUnlocked);
+      return {{minutes: p && p.nPlaytimeForever, recent: p && p.nPlaytimeLastTwoWeeks, last: p && p.rtLastTimePlayed,
+        total: list.length, unlocked: got.length, latest: got.slice(0, 3).map(x => x.strName)}};""", 12)
+    out = {"ok": True, "game": name, "hours_played": round((d.get("minutes") or 0) / 60, 1),
+           "hours_last_two_weeks": round((d.get("recent") or 0) / 60, 1),
+           "last_played": time.strftime("%Y-%m-%d", time.localtime(d["last"])) if d.get("last") else None}
+    if d.get("total"):
+        out["achievements"] = {"unlocked": d["unlocked"], "total": d["total"], "latest": d["latest"]}
+    return out
+
+
+@server.tool(meta=REV)
+@guarded
+async def add_shortcut(app: str) -> dict:
+    """Add an installed Linux app to the Steam library, so it can be started in Game Mode."""
+    from voicepilot.integrations import apps
+
+    found = await _blocking(apps.find, app)
+    if found is None:
+        return {"ok": False, "error": f"no installed app is called {app}"}
+    already = await js(f"return (appStore.allApps || []).some(a => a.display_name === {json.dumps(found['name'])});")
+    if already:
+        return {"ok": True, "app": found["name"], "note": "it is in the Steam library already", "verified": True}
+    appid = await js("return await SteamClient.Apps.AddShortcut("
+                     + ", ".join(json.dumps(found[k]) for k in ("name", "exe", "args", "command")) + ");")
+    return {"ok": bool(appid), "app": found["name"], "appid": appid, "verified": bool(appid)}
+
+
+# ---------------------------------------------------------------- controllers
+
+@server.tool(meta=REV)
+@guarded
+async def turn_off_controller() -> dict:
+    """Turn off the wireless controller in use."""
+    return await _controller("TurnOffController")
+
+
+@server.tool(meta=REV)
+@guarded
+async def identify_controller() -> dict:
+    """Make the controller in use rumble, to see which one it is."""
+    return await _controller("IdentifyController")
+
+
+async def _controller(fn: str) -> dict:
+    index = await js("""return await new Promise(done => {
+      const r = SteamClient.Input.RegisterForActiveControllerChanges(i => { done(i); });
+      setTimeout(() => done(null), 1500); });""")
+    if index is None or int(index) < 0:
+        return _unsupported("Steam reports no active controller; press a button on it first")
+    await js(f"SteamClient.Input.{fn}({int(index)}); return true;")
+    return {"ok": True, "verified": None}
+
+
 if __name__ == "__main__":
     server.run("stdio")

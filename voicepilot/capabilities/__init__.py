@@ -79,11 +79,12 @@ def call(name: str, **args) -> dict:
 
 
 def cap(name: str, group: str, description: str, params: dict | None = None, required: list | None = None,
-        permission: str = "read"):
+        permission: str = "read", reads: tuple = (), asks: tuple = ()):
     def register(fn):
         def run(**args):
             return fn(**{k: v for k, v in args.items() if k in (params or {})})
-        t = Tool(name, group, description, run, params or {}, required or [], permission)
+        t = Tool(name, group, description, run, params or {}, required or [], permission,
+                 reads=tuple(reads), asks=tuple(asks))
         t.cap = True
         CAPS[name] = t
         registry.add(t)
@@ -122,7 +123,7 @@ def _app_close(name):
     return _window("close", name)
 
 
-@cap("window_focus", "apps", "Bring an open app or window to the front.", {"name": S}, ["name"], "reversible")
+@cap("window_focus", "apps", "Bring an open app or window to the front (a page inside Steam: use steam_page).", {"name": S}, ["name"], "reversible")
 def _window_focus(name):
     if _session() == "gamescope":
         return call("gamescope_focus_app", app=name)
@@ -192,7 +193,8 @@ def _steam_setting(change):
 
 @cap("steam_download", "steam", "Downloads and updates: list, pause, resume, queue or remove. "
      "game = only that game's; empty = all of them.",
-     {"action": enum("list", "pause", "resume", "queue", "remove"), "game": S}, ["action"], "reversible")
+     {"action": enum("list", "pause", "resume", "queue", "remove"), "game": S}, ["action"], "reversible",
+     reads=("list",))
 def _steam_download(action, game=""):
     if str(game).strip().lower() in ("all", "everything", "all of them", "downloads", "all downloads"):
         game = ""
@@ -265,9 +267,49 @@ def _steam_state():
     return {"ok": bool(state.get("ok", True)), "client": state, "page": page}
 
 
-@cap("steam_music", "steam", "Steam music: play or pause, next or previous track.",
-     {"action": enum("play_pause", "next", "previous")}, ["action"], "reversible")
+@cap("game_library", "steam", "Where a game sits in the Steam library: favorite, unfavorite, hide, unhide; or when Steam "
+     "updates it: update_always, update_on_launch, update_first.",
+     {"game": S, "action": enum("favorite", "unfavorite", "hide", "unhide", "update_always", "update_on_launch",
+                                "update_first")}, ["game", "action"], "reversible")
+def _game_library(game, action):
+    if action.startswith("update_"):
+        return call("steam_set_auto_update", game=game, when=action.removeprefix("update_"))
+    if action in ("hide", "unhide"):
+        return call("steam_set_hidden", game=game, hidden=action == "hide")
+    return call("steam_set_favorite", game=game, favorite=action == "favorite")
+
+
+@cap("game_progress", "games", "The user's own progress in a game: hours played, last played, achievements.",
+     {"game": S}, ["game"])
+def _game_progress(game):
+    return call("steam_get_progress", game=game)
+
+
+@cap("steam_add_app", "steam", "Add an installed Linux app (not a Steam game) to the Steam library.", {"app": S}, ["app"],
+     "reversible")
+def _steam_add_app(app):
+    return call("steam_add_shortcut", app=app)
+
+
+@cap("steam_invite", "steam", "Invite a Steam friend to the running game.", {"friend": S}, ["friend"], "sensitive")
+def _steam_invite(friend):
+    return call("steam_invite_to_game", friend=friend)
+
+
+@cap("controller", "steam", "The gamepad: list = which are connected, turn_off, identify (it rumbles).",
+     {"action": enum("list", "turn_off", "identify")}, ["action"], "reversible", reads=("list",))
+def _controller(action):
+    return call("steam_get_controllers" if action == "list" else f"steam_{action}_controller")
+
+
+@cap("steam_music", "steam", "Steam music: play or pause, next or previous track, louder, quieter, shuffle on or off.",
+     {"action": enum("play_pause", "next", "previous", "louder", "quieter", "shuffle_on", "shuffle_off")}, ["action"],
+     "reversible")
 def _steam_music(action):
+    if action in ("louder", "quieter"):
+        return call("steam_music_volume", direction="up" if action == "louder" else "down")
+    if action.startswith("shuffle"):
+        return call("steam_music_shuffle", on=action == "shuffle_on")
     return call(f"steam_music_{action}")
 
 
@@ -394,7 +436,8 @@ def _mail_send(to="", subject=""):
 
 @cap("note", "notes", "Notes: create (title, text), append (title, text), show on screen (title), hide, list "
      "(query in text), delete (title).", {"action": enum("create", "append", "show", "hide", "list", "delete"),
-                                           "title": S, "text": S}, ["action"], "reversible")
+                                           "title": S, "text": S}, ["action"], "reversible",
+     reads=("list", "show"), asks=("delete",))
 def _note(action, title="", text=""):
     if action == "create":
         return call("notes_create", title=title, body=text)
@@ -410,7 +453,8 @@ def _note(action, title="", text=""):
 
 
 @cap("reminder", "notes", "Reminders and timers: set (text, when as said), list, cancel (text = words in it).",
-     {"action": enum("set", "list", "cancel"), "text": S, "when": S}, ["action"], "reversible")
+     {"action": enum("set", "list", "cancel"), "text": S, "when": S}, ["action"], "reversible",
+     reads=("list",))
 def _reminder(action, text="", when=""):
     if action == "set":
         return call("reminder_set", text=text or "reminder", when=when)
@@ -453,7 +497,7 @@ def _audio_output(device):
 
 
 @cap("bluetooth", "audio", "Bluetooth: list devices, connect or disconnect one.",
-     {"action": enum("list", "connect", "disconnect"), "device": S}, ["action"], "reversible")
+     {"action": enum("list", "connect", "disconnect"), "device": S}, ["action"], "reversible", reads=("list",))
 def _bluetooth(action, device=""):
     if action == "list" or not device:
         return call("bluetooth_devices")
@@ -511,9 +555,11 @@ _OFF = {"0", "false", "off", "no", "none", "disable", "disabled", "unlimited", "
 
 
 @cap("display_tune", "display", "Picture options: hdr (on/off), and in Game Mode fps_limit (0 = none), vrr, night_mode (0-100), "
-     "brightness (%), low_latency, tearing, scaling (fsr, nis, linear, nearest, pixel).",
+     "brightness (%), low_latency, tearing, scaling (fsr, nis, sgsr, linear, nearest, pixel).",
      {"setting": enum("hdr", *_TUNE), "value": S}, ["setting", "value"], "reversible")
 def _display_tune(setting, value):
+    if setting == "vrr" and _session() != "gamescope" and str(value).strip().lower() in _ON | _OFF:
+        return call("display_vrr", enabled=str(value).strip().lower() in _ON)
     if setting == "hdr":
         text = str(value).strip().lower()
         return _display_set(hdr=text in _ON) if text in _ON | _OFF else {"ok": False, "error": "hdr needs on or off"}
@@ -539,7 +585,29 @@ def _display_tune(setting, value):
     return call(tool, **{arg: v})
 
 
+@cap("screenshot", "display", "Take a screenshot of the screen and save it in Pictures.", {}, [], "reversible")
+def _screenshot():
+    return call("display_screenshot")
+
+
 # ---- system
+
+@cap("network", "system", "Internet and Wi-Fi: status (online? which network?), connect to a known network, "
+     "wifi_on, wifi_off.", {"action": enum("status", "connect", "wifi_on", "wifi_off"), "network": S}, ["action"],
+     "reversible", reads=("status",), asks=("connect", "wifi_on", "wifi_off"))
+def _network(action, network=""):
+    if action == "status":
+        return call("network_status")
+    if action == "connect":
+        return call("network_connect", network=network) if network else unsupported("which network?")
+    return call("network_wifi", on=action == "wifi_on")
+
+
+@cap("session_mode", "system", "Switch the PC to Game Mode or to the desktop (closes all apps).",
+     {"to": enum("game_mode", "desktop")}, ["to"], "sensitive")
+def _session_mode(to):
+    return call("session_switch", to=to)
+
 
 @cap("system_info", "system", "Facts about this PC: hardware, OS, drivers, uptime.")
 def _system_info():

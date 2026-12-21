@@ -52,6 +52,28 @@ class Tool:
     permission: str = "read"
     verify: object = None                             # (args, result) -> (bool, str)
     available: object = None                          # () -> bool; None = always
+    # For a tool with an "action" argument, where one permission doesn't fit every action:
+    reads: tuple = ()                                 # actions that only look
+    asks: tuple = ()                                  # actions the user has to approve each time
+
+    def needs_approval(self, args: dict | None) -> bool:
+        return self.permission == "sensitive" or str((args or {}).get("action") or "") in self.asks
+
+    def only_reads(self, args: dict | None) -> bool:
+        return self.permission == "read" or str((args or {}).get("action") or "") in self.reads
+
+    def read_only(self) -> "Tool | None":
+        """This tool with nothing but its reading actions, for requests that only ask something."""
+        if self.permission == "read":
+            return self
+        if not self.reads:
+            return None
+        import copy
+
+        t = copy.copy(self)
+        t.permission, t.asks = "read", ()
+        t.params = {**self.params, "action": {**self.params.get("action", {}), "enum": list(self.reads)}}
+        return t
 
     def spec(self) -> dict:
         """Ollama / OpenAI function-tool spec."""
@@ -135,7 +157,8 @@ def load() -> None:
                    "voicepilot.integrations.desktop", "voicepilot.memory.tools",
                    "voicepilot.notes.tools", "voicepilot.agent.help", "voicepilot.agent.conversation", "voicepilot.integrations.input_tools", "voicepilot.integrations.ui", "voicepilot.integrations.controller_layout", "voicepilot.reminders.tools",
                    "voicepilot.integrations.google_web", "voicepilot.integrations.bluetooth",
-                   "voicepilot.integrations.display",
+                   "voicepilot.integrations.display", "voicepilot.integrations.network",
+                   "voicepilot.integrations.session_switch",
                    "voicepilot.integrations.mcp_tools", "voicepilot.integrations.skills_tools",
                    "voicepilot.capabilities"):
         try:
@@ -148,3 +171,6 @@ def load() -> None:
         capabilities.install()
     except Exception:  # noqa: BLE001
         log.exception("tools: capabilities failed to install")
+    from voicepilot import sdk
+
+    sdk.load()

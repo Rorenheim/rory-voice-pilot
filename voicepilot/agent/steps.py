@@ -146,7 +146,7 @@ def allowed_tools(request: str, found: dict, task_id: int) -> list:
     off |= set(E.forbidden_by_memory(found, tools))
     tools = [t for t in tools if t.name not in off]
     if E._only_inspects(request, tools):
-        tools = [t for t in tools if t.permission == "read"]
+        tools = [r for r in (t.read_only() for t in tools) if r is not None]
     return loop._narrow_services(request, tools)
 
 
@@ -154,10 +154,14 @@ _ONLY_IF_ASKED = {
     "power": re.compile(r"\b(restart|reboot|shut|power|turn (it |everything |the (pc|computer|machine) )?off|sleep|suspend|"
                         r"good ?night|switch off)\b", re.I),
     "steam_install": re.compile(r"\b(install|download|reinstall|get)\b", re.I),
+    "steam_launch_options": re.compile(r"\b(options?|arguments?|args|parameters?|flags?|command)\b|(^|\s)-\w|%command%", re.I),
+    "steam_proton": re.compile(r"\b(proton|compat\w*|wine|ge|version|native|linux)\b", re.I),
+    "session_mode": re.compile(r"\b(mode|desktop|session|big picture)\b", re.I),
     "steam_uninstall": re.compile(r"\b(uninstall|remove|delete|get rid|free up)\b", re.I),
 }
 # Tools that act on the game they name.
-ON_GAME = {"game_launch", "game_close", "steam_uninstall", "steam_install", "steam_proton", "steam_launch_options"}
+ON_GAME = {"game_launch", "game_close", "steam_uninstall", "steam_install", "steam_proton", "steam_launch_options",
+           "game_library"}
 # Tools that take the wish in words: with a single step, the user's own words lose nothing.
 IN_WORDS = {"steam_setting": "change", "game_rebind": "goal", "screen_task": "goal"}
 
@@ -315,7 +319,7 @@ class Run:
 
     def record(self, name: str, args: dict, result: dict, ok: bool) -> None:
         self.outcomes.append({"tool": name, "args": args, "result": result, "ok": ok})
-        size = 1500 if registry.get(name) and registry.get(name).permission == "read" else 300
+        size = 1500 if registry.get(name) and registry.get(name).only_reads(args) else 300
         self.results.append(f"{'ok' if ok else 'FAILED'}: {name}({E._compact(args, 160)}) -> {E._compact(result, size)}")
 
     # ---- one tool step
@@ -323,7 +327,7 @@ class Run:
         self.actions += 1
         result = E._run_tool(self.id, step, t, args, self.token, self.progress, self.tried)
         ok = _ok(result, t)
-        if not ok and t.permission != "sensitive" and brief(result):
+        if not ok and not t.needs_approval(args) and brief(result):
             log.info("task %d: %s had a brief failure (%s): once more", self.id, t.name, say.why(result))
             self.token.check()
             time.sleep(RETRY_WAIT_S)
@@ -441,7 +445,7 @@ def _carry_out(job: Run, tools: list, by_name: dict, background: str) -> tuple[b
             job.rounds += 1
             # A small model repeats its plan when it is only told not to, so what must not come again is left
             # out of the schema: look-ups that are done, and a tool that was just turned down.
-            known = {o["tool"] for o in job.outcomes if o["ok"] and _is_read(o["tool"])} - LOOKS
+            known = {o["tool"] for o in job.outcomes if o["ok"] and _is_read(o)} - LOOKS - {t.name for t in tools if t.reads}
             offered = [t for t in tools if t.name not in known | refused]
             refused = set()
             made = plan(job.request, offered, background, job.results, problem, controls)
@@ -546,7 +550,7 @@ def _still_open(job: Run, parts: list[str]) -> str:
         job.repairs += 1
         return _repair(job)
     did = [o for o in job.outcomes if o["ok"]]
-    if did and all(_is_read(o["tool"]) for o in did) and not failed and E._asks_for_change(job.request) \
+    if did and all(_is_read(o) for o in did) and not failed and E._asks_for_change(job.request) \
             and not re.match(E._QUESTION, job.request) and job.rounds < 3 and not _asks_to_tell(job.request):
         return ("Only look-ups were done so far. If the request asks to do something, plan the step that does it, using "
                 "the results. If looking was all that was asked, use answer with what was found.")
@@ -559,7 +563,7 @@ def _compound(request: str) -> bool:
 
 def _gave_up_early(job: Run, by_name: dict) -> bool:
     """It looked something up, the request also asks to do something, and nothing was tried."""
-    return bool(job.outcomes) and all(o["ok"] and _is_read(o["tool"]) for o in job.outcomes) \
+    return bool(job.outcomes) and all(o["ok"] and _is_read(o) for o in job.outcomes) \
         and _compound(job.request) and E._asks_for_change(job.request)
 
 
@@ -569,9 +573,10 @@ def _asks_to_tell(request: str) -> bool:
     return bool(re.match(r"^\W*(please )?(tell me|show me|read|check|find out|look up|list)\b", request, re.I))
 
 
-def _is_read(name: str) -> bool:
-    t = registry.get(name)
-    return bool(t) and t.permission == "read" and name not in OPENS
+def _is_read(o: dict) -> bool:
+    """A finished step that only looked something up."""
+    t = registry.get(o["tool"])
+    return bool(t) and t.only_reads(o["args"]) and o["tool"] not in OPENS and o["args"].get("action") != "show"
 
 
 def _without_repeats(job: Run, steps: list) -> list:
@@ -606,7 +611,7 @@ def _finish(job: Run) -> tuple[bool, str]:
     # a failure that a later step of the same kind made good is not worth mentioning
     open_bad = [o for o in bad if not any(g["tool"] == o["tool"] and job.outcomes.index(g) > job.outcomes.index(o)
                                           for g in good) and not _covered(job, o)]
-    acted = [o for o in good if not _is_read(o["tool"]) and not _listing(o)]
+    acted = [o for o in good if not _is_read(o)]
     reads = [o for o in good if o not in acted]
     sentences = []
     for o in acted:
@@ -635,10 +640,6 @@ def _covered(job: Run, failed: dict) -> bool:
     """A screen step that failed on the way to one that worked."""
     after = job.outcomes[job.outcomes.index(failed) + 1:]
     return failed["tool"] in SCREEN | LOOKS and any(o["ok"] and o["tool"] in SCREEN | {"game_setting"} for o in after)
-
-
-def _listing(o: dict) -> bool:
-    return str(o["args"].get("action") or "") == "list"
 
 
 def _answer(job: Run) -> str:

@@ -88,14 +88,20 @@ _ARG_ERROR = __import__("re").compile(r"invalid|validation|argument|parameter|fi
 
 def _narrow_services(request: str, tools: list) -> list:
     """A connected service can bring dozens of tools: offer only the few that fit the request."""
-    svc = [t for t in tools if t.domain == "services"]
+    for domain in ("services", "plugins"):
+        tools = _narrow(request, tools, domain)
+    return tools
+
+
+def _narrow(request: str, tools: list, domain: str) -> list:
+    svc = [t for t in tools if t.domain == domain]
     if len(svc) <= MAX_SERVICE_TOOLS:
         return tools
     keep = set(id(t) for t in context.best_match(request, svc, MAX_SERVICE_TOOLS))
     reads = [t for t in svc if t.permission == "read" and id(t) not in keep]
     for t in reads[:max(0, MAX_SERVICE_TOOLS - len(keep))]:  # fill up with look-ups, never with changes
         keep.add(id(t))
-    return [t for t in tools if t.domain != "services" or id(t) in keep]
+    return [t for t in tools if t.domain != domain or id(t) in keep]
 
 
 def _choose_model(snap: dict) -> None:

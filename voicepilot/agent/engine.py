@@ -444,6 +444,10 @@ _APPROVALS = {
     "gmail_send": "Send the email to {to}?",
     "calendar_create": "Add {title!q} to your calendar for {start}?",
     "notes_delete": "Delete the note {title!q}?",
+    "note": "Delete the note {title!q}?",
+    "steam_invite": "Invite {friend} to your game?",
+    "session_mode": "Switch to {to}? This closes every open app and game.",
+    "network": "May I {action} {network}?",
 }
 
 
@@ -453,7 +457,11 @@ def _approval_text(t, args: dict) -> str:
     if template:
         def fill(match):
             value = str((args or {}).get(match.group(1)) or "").strip()
+            value = value.replace("_", " ") if match.group(1) == "to" and t.name == "session_mode" else value
             return f"'{value}'" if match.group(2) else (value or "that")
+        if t.name == "network":
+            template = {"wifi_off": "Turn Wi-Fi off? Without a cable this PC goes offline.", "wifi_on": "Turn Wi-Fi on?",
+                        "connect": "Connect to the Wi-Fi network {network!q}?"}.get(str(args.get("action")), template)
         try:
             return re.sub(r"\{(\w+)(!q)?\}", fill, template)
         except Exception:  # noqa: BLE001
@@ -554,11 +562,12 @@ def _run_tool(task_id: int, step: dict, t, args: dict, token, progress, tried: d
             return game  # not in the library, or the user said it wasn't that one
         args = dict(args, game=game)
         key = f"{t.name}:{json.dumps(args, sort_keys=True)}"
-    if t.permission == "sensitive" and _done_before(task_id, t.name):
+    asks = t.needs_approval(args)
+    if asks and _done_before(task_id, t.name):
         return {"ok": True, "repeat": True, "change": False,
                 "note": "Already done once in this task with the user's approval; it is not repeated. "
                 "Use its result, try something else, or report what is still wrong."}
-    if t.permission == "sensitive":
+    if asks:
         reply = _wait_for_user(task_id, step["id"], "approval", _approval_text(t, args), token, progress, key=key,
                                extra={"tool": t.name, "args": args})
         _event(task_id, "approval", {"tool": t.name, "args": args, "yes": reply.get("yes")})

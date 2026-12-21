@@ -140,7 +140,7 @@ class CapabilityTests(unittest.TestCase):
     def test_only_capabilities_are_offered(self):
         names = {t.name for t in capabilities.for_groups(list(capabilities.GROUPS))}
         self.assertFalse(any(n.startswith(("kwin_", "gamescope_", "do_")) for n in names))
-        self.assertLessEqual(len(names), 64)
+        self.assertLessEqual(len(names), 72)
 
 
 if __name__ == "__main__":
