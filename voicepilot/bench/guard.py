@@ -7,10 +7,12 @@ short moment, so a spike of a few milliseconds is not visible here.
 
 from __future__ import annotations
 
-import glob
 import os
 import threading
 import time
+
+from voicepilot.core import sensors
+from voicepilot.core.sensors import read as _read
 
 HOT_C = 90          # hotspot; the card's own limit is higher
 GREW_VRAM_GB = 1.5  # over what it used once the model was loaded
@@ -21,20 +23,6 @@ class Stop(RuntimeError):
     """The guard ended the run."""
 
 
-def _read(path: str) -> int | None:
-    try:
-        with open(path) as f:
-            return int(f.read())
-    except (OSError, ValueError):
-        return None
-
-
-def _card() -> str:
-    cards = glob.glob("/sys/class/drm/card[0-9]/device")
-    best = max(cards, key=lambda c: _read(c + "/mem_info_vram_total") or 0, default="")
-    return best if best and _read(best + "/mem_info_vram_total") else ""
-
-
 def _rss_mb() -> float:
     with open("/proc/self/statm") as f:
         return int(f.read().split()[1]) * os.sysconf("SC_PAGE_SIZE") / 1e6
@@ -42,8 +30,8 @@ def _rss_mb() -> float:
 
 class Guard:
     def __init__(self, card: str | None = None):
-        self.card = _card() if card is None else card
-        self.hw = next(iter(glob.glob(self.card + "/hwmon/hwmon*")), "") if self.card else ""
+        self.card = sensors.card() if card is None else card
+        self.hw = sensors.hwmon(self.card)
         self.watts: list[float] = []
         self.vram: list[float] = []
         self.rss: list[float] = []

@@ -45,7 +45,7 @@ TRY = {
     "web_open": "open {site}", "search_web": "search for {query}", "ui_click": "click {target}",
     "web_click": "click {target}", "type_text": "type that", "note": "{action} the note",
     "reminder": "{action} the reminder", "calendar_create": "add {title}", "mail_send": "send the email",
-    "mail_draft": "write the email", "power": "{action} the PC", "media": "{action} the music", "undo": "undo that", "screen_task": "{goal}",
+    "mail_draft": "write the email", "power": "{action} the PC", "media": "{action} the music", "undo": "undo that", "performance": "check the performance", "screen_task": "{goal}",
 }
 
 
@@ -128,6 +128,8 @@ def _special(name: str, a: dict, result: dict) -> str:
             return f"I'll remind you {a.get('when') or ''}: {a.get('text') or 'time is up'}.".replace("  ", " ")
         if a.get("action") == "cancel":
             return "The reminder is cancelled."
+    if name == "bluetooth" and a.get("action") == "pair" and result.get("device"):
+        return f"{result['device']} is paired" + (" and connected." if result.get("connected") else ".")
     if name == "bluetooth" and a.get("action") in ("connect", "disconnect"):
         return f"{a.get('device') or 'It'} is {a['action']}ed."
     if name == "display_set":
@@ -137,7 +139,7 @@ def _special(name: str, a: dict, result: dict) -> str:
         parts += [f"{a['scale']}x scaling"] if a.get("scale") else []
         return f"The display is set to {', '.join(parts)}." if parts else ""
     if name == "display_tune":
-        label = {"vrr": "VRR", "hdr": "HDR", "fps_limit": "The FPS limit"}.get(
+        label = {"vrr": "VRR", "hdr": "HDR", "fps_limit": "The FPS limit", "overlay": "The performance overlay"}.get(
             str(a.get("setting")), str(a.get("setting") or "It").replace("_", " ").capitalize())
         value = str(a.get("value") or "").strip()
         return f"{label} is {value.lower()}." if value.lower() in ("on", "off") else f"{label} is set to {value}."

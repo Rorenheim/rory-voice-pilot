@@ -283,6 +283,7 @@ _APPROVALS = {
     "steam_invite": "Invite {friend} to your game?",
     "session_mode": "Switch to {to}? This closes every open app and game.",
     "network": "May I {action} {network}?",
+    "bluetooth": "Pair this PC with {device}?",
 }
 
 

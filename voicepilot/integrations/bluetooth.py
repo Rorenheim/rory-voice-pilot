@@ -1,9 +1,10 @@
-"""Bluetooth (paired devices only) and "switch the sound to X", including a Bluetooth headset that is
+"""Bluetooth: paired devices, their battery, pairing a new one, and "switch the sound to X", including a Bluetooth headset that is
 paired but not connected yet: connect it, wait for its audio device, make it the default and move what is
 playing. PipeWire is the same in Game Mode, so this works there too."""
 
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 import time
@@ -29,9 +30,39 @@ def paired() -> list[dict]:
         if not m:
             continue
         info = _ctl("info", m.group(1), timeout=4)
+        level = re.search(r"Battery Percentage: \S+ \((\d+)\)", info)
         out.append({"mac": m.group(1), "name": m.group(2), "connected": "Connected: yes" in info,
+                    "battery": _percent(level.group(1)) if level else None,
                     "audio": bool(re.search(r"Audio Sink|0000110b|Headset|A2DP", info, re.I))
                     or bool(_AUDIO_HINTS.search(m.group(2)))})
+    return out
+
+
+def _percent(value) -> int | None:
+    """A battery level, or None: some keyboards report 206 percent."""
+    try:
+        number = round(float(value))
+    except (TypeError, ValueError):
+        return None
+    return number if 0 <= number <= 100 else None
+
+
+def batteries() -> list[dict]:
+    """[{name, mac, kind, percent}] for wireless devices, from UPower. percent is None when the value makes no sense."""
+    try:
+        dump = subprocess.run(["upower", "--dump"], capture_output=True, text=True, timeout=4,
+                              env={**os.environ, "LC_ALL": "C"}).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    out = []
+    for block in re.split(r"\n(?=Device: |Daemon:)", dump):
+        if not block.startswith("Device: ") or "DisplayDevice" in block:
+            continue
+        got = dict(re.findall(r"^ +(model|serial|percentage): +(.+?)\s*$", block, re.M))
+        kind = re.search(r"^  ([a-z][a-z -]*)$", block, re.M)
+        level = None if "should be ignored" in block else _percent(str(got.get("percentage", "")).split("%")[0])
+        out.append({"name": got.get("model", ""), "mac": got.get("serial", "").upper(),
+                    "kind": kind.group(1).strip() if kind else "", "percent": level})
     return out
 
 
@@ -56,6 +87,76 @@ def find(name: str) -> dict | None:
 @tool("bluetooth_devices", "audio", "Paired Bluetooth devices and whether each is connected.")
 def devices() -> dict:
     return {"ok": True, "devices": paired()}
+
+
+@tool("bluetooth_battery", "audio", "Battery level of wireless devices: headphones, controller, keyboard, mouse.",
+      {"device": {"type": "string"}})
+def battery(device: str = "") -> dict:
+    known = {d["mac"]: {"name": d["name"], "percent": d["battery"], "connected": d["connected"]} for d in paired()}
+    for b in batteries():
+        row = known.setdefault(b["mac"] or b["name"], {"name": b["name"], "percent": None, "connected": True})
+        row["percent"] = b["percent"] if b["percent"] is not None else row["percent"]
+        row["kind"] = b["kind"]
+    rows = list(known.values())
+    if device:
+        dev = find(device)
+        want = _tokens(device)
+        rows = [known[dev["mac"]]] if dev else [r for r in rows if want & (_tokens(r["name"]) | _tokens(r.get("kind", "")))]
+        if not rows:
+            return {"ok": False, "error": f"no wireless device like {device!r}"}
+    if not device:
+        rows = [r for r in rows if r["connected"]]
+    said = []
+    for r in rows:
+        said.append(f"{r['name']} is at {r['percent']} percent" if r["percent"] is not None else
+                    f"{r['name']} doesn't report a usable battery level" if r["connected"] else
+                    f"{r['name']} isn't connected, so I can't read its battery")
+    return {"ok": True, "devices": rows, "message": (". ".join(said) + ".") if said else "No wireless device is connected."}
+
+
+def _nearby(seconds: int = 10) -> list[dict]:
+    """Devices in pairing mode around here that are not paired yet. Nameless ones are left out."""
+    _ctl("--timeout", str(seconds), "scan", "on", timeout=seconds + 5)
+    have = {d["mac"] for d in paired()}
+    found = []
+    for line in _ctl("devices").splitlines():
+        m = re.match(r"Device ([0-9A-F:]{17}) (.+)", line.strip())
+        if m and m.group(1) not in have and m.group(2).replace("-", ":").upper() != m.group(1):
+            found.append({"mac": m.group(1), "name": m.group(2)})
+    return found
+
+
+@tool("bluetooth_scan", "audio", "Bluetooth devices nearby that could be paired.")
+def scan() -> dict:
+    found = [d["name"] for d in _nearby()]
+    return {"ok": True, "devices": found,
+            "message": f"I can see {', '.join(found[:6])}. Say pair and the name." if found else
+            "I can't see a new device. Put it in pairing mode and ask again."}
+
+
+@tool("bluetooth_pair", "audio", "Pair a new Bluetooth device by its name.",
+      {"device": {"type": "string"}}, ["device"], permission="sensitive")
+def pair(device: str) -> dict:
+    want = _tokens(device)
+    found = _nearby()
+    # every word must be in the name: the user said yes to this device, not to whatever is nearby
+    hits = [d for d in found if want and want <= _tokens(d["name"])]
+    if len(hits) != 1:
+        names = [d["name"] for d in hits or found]
+        return {"ok": False, "devices": names,
+                "error": ("I can see " + ", ".join(names[:6]) + "; say pair and the exact name") if names else
+                "I can't see it: is it in pairing mode?"}
+    dev = hits[0]
+    # this agent can't show or type a code, so a device that needs one is refused instead of paired unchecked
+    said = _ctl("--agent", "NoInputNoOutput", "--timeout", "20", "pair", dev["mac"], timeout=25)
+    if not any(d["mac"] == dev["mac"] for d in paired()):
+        pin = re.search(r"AuthenticationFailed|AuthenticationRejected|passkey|pin code", said, re.I)
+        return {"ok": False, "error": f"{dev['name']} " + ("needs a code to pair, which I don't support; use the system's "
+                                                          "Bluetooth settings" if pin else "didn't pair")}
+    _ctl("trust", dev["mac"])
+    _ctl("connect", dev["mac"], timeout=15)
+    now = next((d for d in paired() if d["mac"] == dev["mac"]), {})
+    return {"ok": True, "device": dev["name"], "connected": bool(now.get("connected")), "verified": True}
 
 
 @tool("bluetooth_connect", "audio", "Connect a paired Bluetooth device by name (headphones, controller, ...).",

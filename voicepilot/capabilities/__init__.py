@@ -28,9 +28,9 @@ GROUPS = {
            "results) in the browser",
     "mail": "Gmail and Google Calendar: read or draft mail, open the calendar, create events",
     "notes": "notes shown on screen, reminders and timers",
-    "audio": "volume, mute, sound output device, Bluetooth headphones and devices",
-    "display": "resolution, refresh rate, HDR, scaling, fps limit, VRR, night mode",
-    "system": "PC facts (hardware, OS), restart or shut down the PC",
+    "audio": "volume, mute, sound output device, Bluetooth headphones and devices, their battery, pairing",
+    "display": "resolution, refresh rate, HDR, scaling, fps limit, VRR, night mode, performance overlay",
+    "system": "PC facts (hardware, OS), why it is slow or hot, restart or shut down the PC",
     "assistant": "what Rory can do, what it just did, what it remembers, remember a preference",
 }
 CORE = ["ui_look", "ui_click", "assistant_what_happened", "memory_search"]
@@ -411,10 +411,17 @@ def _steam_invite(friend):
     return call("steam_invite_to_game", friend=friend)
 
 
-@cap("controller", "steam", "The gamepad: list = which are connected, turn_off, identify (it rumbles).",
+@cap("controller", "steam", "The gamepad: list = which are connected and their battery, turn_off, identify (it rumbles).",
      {"action": enum("list", "turn_off", "identify")}, ["action"], "reversible", reads=("list",))
 def _controller(action):
-    return call("steam_get_controllers" if action == "list" else f"steam_{action}_controller")
+    if action != "list":
+        return call(f"steam_{action}_controller")
+    out = call("steam_get_controllers")
+    if out.get("ok") and out.get("controllers"):
+        rows = call("bluetooth_battery").get("devices") or []
+        out["battery"] = {r["name"]: r["percent"] if r["percent"] is not None else "unknown" for r in rows
+                          if r["name"] in out["controllers"] or r.get("kind") == "gaming-input"}
+    return out
 
 
 @cap("media", "audio", "Music or video that is playing in any player (Spotify, browser, VLC, Steam music): play, pause, next, "
@@ -636,9 +643,15 @@ def _audio_output(device, app=""):
     return call("audio_switch_output", device=device)
 
 
-@cap("bluetooth", "audio", "Bluetooth: list devices, connect or disconnect one.",
-     {"action": enum("list", "connect", "disconnect"), "device": S}, ["action"], "reversible", reads=("list",))
+@cap("bluetooth", "audio", "Bluetooth: list devices, connect or disconnect one, battery level, scan = find new devices, "
+     "pair = add a new one by name.",
+     {"action": enum("list", "connect", "disconnect", "battery", "scan", "pair"), "device": S}, ["action"], "reversible",
+     reads=("list", "battery", "scan"), asks=("pair",))
 def _bluetooth(action, device=""):
+    if action == "battery":
+        return call("bluetooth_battery", device=device)
+    if action == "scan" or action == "pair" and not device:
+        return call("bluetooth_scan")
     if action == "list" or not device:
         return call("bluetooth_devices")
     return call(f"bluetooth_{action}", device=device)
@@ -692,14 +705,16 @@ _TUNE = {"fps_limit": ("gamescope_set_fps_limit", "fps", int), "vrr": ("gamescop
          "tearing": ("gamescope_set_tearing", "allowed", bool), "scaling": ("gamescope_set_scaling", "filter", str),
          "sharpness": ("gamescope_set_scaling", "sharpness", int),
          "vibrance": ("gamescope_set_color_vibrance", "percent", int), "underscan": ("gamescope_set_underscan", "level", int),
-         "fake_hdr": ("gamescope_set_hdr_itm", "enabled", bool)}
+         "fake_hdr": ("gamescope_set_hdr_itm", "enabled", bool),
+         "overlay": ("steam_set_performance_overlay", "level", int)}
 _ON = {"1", "true", "on", "yes", "enable", "enabled", "allow", "allowed"}
 _OFF = {"0", "false", "off", "no", "none", "disable", "disabled", "unlimited", "remove"}
 
 
 @cap("display_tune", "display", "Picture options: hdr (on/off), and in Game Mode fps_limit (0 = none), vrr, night_mode (0-100), "
      "brightness (%), low_latency, tearing, scaling (fsr, nis, sgsr, linear, nearest, pixel), sharpness (0-20, 0 = sharpest), "
-     "vibrance (0-100), underscan (0-50, when a TV cuts off the edges), fake_hdr (on/off: HDR look for SDR games).",
+     "vibrance (0-100), underscan (0-50, when a TV cuts off the edges), fake_hdr (on/off: HDR look for SDR games), "
+     "overlay (performance overlay, 0 = off to 4 = everything).",
      {"setting": enum("hdr", *_TUNE), "value": S}, ["setting", "value"], "reversible")
 def _display_tune(setting, value):
     if setting == "vrr" and _session() != "gamescope" and str(value).strip().lower() in _ON | _OFF:
@@ -720,7 +735,7 @@ def _display_tune(setting, value):
         v = True if text in _ON else False if text in _OFF else None
     elif kind is int:  # "on" has a sensible meaning only for night mode; never guess a number
         v = int(number.group(1)) if number else 0 if text in _OFF and setting != "brightness" else \
-            50 if text in _ON and setting == "night_mode" else None
+            {"night_mode": 50, "overlay": 1}.get(setting) if text in _ON else None
     else:
         v = text or None
     if v is None:
@@ -758,6 +773,12 @@ def _system_info():
     from voicepilot.integrations import system
 
     return {"ok": True, "now": system.now(), **{k: v for k, v in call("system_facts").items() if k != "ok"}}
+
+
+@cap("performance", "system", "Why the PC or a game is slow, stutters or is hot: checks load, temperatures, memory and busy "
+     "programs and names the likely cause.")
+def _performance():
+    return call("performance_check")
 
 
 @cap("power", "system", "Put the PC to sleep, restart it or shut it down.", {"action": enum("sleep", "restart", "shutdown")},

@@ -40,14 +40,22 @@ def vram() -> tuple[float, float]:
     return _cache["value"]
 
 
-def loaded() -> dict[str, float]:
-    """Models Ollama holds now -> share of each on the graphics card (0 to 1)."""
+def _models() -> list[dict]:
     try:
         with urllib.request.urlopen(config.load()["ollama_url"].rstrip("/") + "/api/ps", timeout=1.5) as res:
-            models = json.load(res).get("models") or []
+            return json.load(res).get("models") or []
     except Exception:  # noqa: BLE001 - not running: nothing is loaded
-        return {}
-    return {str(m.get("name")): (m.get("size_vram") or 0) / max(1, m.get("size") or 1) for m in models}
+        return []
+
+
+def held_gb() -> float:
+    """Graphics memory Ollama's models hold now."""
+    return sum(m.get("size_vram") or 0 for m in _models()) / 1e9
+
+
+def loaded() -> dict[str, float]:
+    """Models Ollama holds now -> share of each on the graphics card (0 to 1)."""
+    return {str(m.get("name")): (m.get("size_vram") or 0) / max(1, m.get("size") or 1) for m in _models()}
 
 
 def fits(model: str, in_game: bool = False) -> bool:

@@ -2,7 +2,7 @@
 
 Written from the code by `rory tools > docs/tools.md`. Don't edit it by hand.
 
-These are the 77 tools the model is offered, in 12 groups. For each request, code narrows them to the ones that can matter and
+These are the 78 tools the model is offered, in 12 groups. For each request, code narrows them to the ones that can matter and
 that work in the current session, and the model plans with those.
 
 - **looks**: changes nothing.
@@ -44,7 +44,7 @@ Your own tools appear under "plugins" on your PC ([write-a-tool.md](write-a-tool
 
 | Tool | Permission | What it does |
 |---|---|---|
-| `controller` | changes; only looks for: list | The gamepad: list = which are connected, turn_off, identify (it rumbles). |
+| `controller` | changes; only looks for: list | The gamepad: list = which are connected and their battery, turn_off, identify (it rumbles). |
 | `game_library` | changes | Where a game sits in the Steam library: favorite, unfavorite, hide, unhide; or when Steam updates it: update_always, update_on_launch, update_first. |
 | `steam_add_app` | changes | Add an installed Linux app (not a Steam game) to the Steam library. |
 | `steam_client` | changes | The Steam client itself: go offline or online, check for client updates, restart Steam, open or leave Big Picture, open the quick access (...) menu or the Steam menu. |
@@ -119,7 +119,7 @@ Your own tools appear under "plugins" on your PC ([write-a-tool.md](write-a-tool
 | `audio_output` | changes | Switch the sound to another output device (TV/HDMI, speakers, headset, Bluetooth headphones). app = move only that app or game there (empty = everything). |
 | `audio_state` | looks | Sound devices, the default output, volumes and which apps are playing. |
 | `audio_volume` | changes | Set or change the volume: percent (0-100) when a number is said, or change = up / down; app = one app only (empty = the whole PC). |
-| `bluetooth` | changes; only looks for: list | Bluetooth: list devices, connect or disconnect one. |
+| `bluetooth` | changes; only looks for: list, battery, scan; asks for: pair | Bluetooth: list devices, connect or disconnect one, battery level, scan = find new devices, pair = add a new one by name. |
 | `media` | changes; only looks for: playing | Music or video that is playing in any player (Spotify, browser, VLC, Steam music): play, pause, next, previous, seek (seconds, negative = back), louder, quieter, or playing = what is on now. player = only that one. |
 
 ## display
@@ -128,7 +128,7 @@ Your own tools appear under "plugins" on your PC ([write-a-tool.md](write-a-tool
 |---|---|---|
 | `display_set` | changes | Change the screen: resolution ('1080p', '4k', '2560x1440'), refresh (Hz), hdr (turn HDR on or off), scale (desktop only). |
 | `display_state` | looks | The screen's current resolution, refresh rate, HDR and scale. |
-| `display_tune` | changes | Picture options: hdr (on/off), and in Game Mode fps_limit (0 = none), vrr, night_mode (0-100), brightness (%), low_latency, tearing, scaling (fsr, nis, sgsr, linear, nearest, pixel), sharpness (0-20, 0 = sharpest), vibrance (0-100), underscan (0-50, when a TV cuts off the edges), fake_hdr (on/off: HDR look for SDR games). |
+| `display_tune` | changes | Picture options: hdr (on/off), and in Game Mode fps_limit (0 = none), vrr, night_mode (0-100), brightness (%), low_latency, tearing, scaling (fsr, nis, sgsr, linear, nearest, pixel), sharpness (0-20, 0 = sharpest), vibrance (0-100), underscan (0-50, when a TV cuts off the edges), fake_hdr (on/off: HDR look for SDR games), overlay (performance overlay, 0 = off to 4 = everything). |
 | `screenshot` | changes | Take a screenshot of the screen and save it in Pictures. |
 
 ## system
@@ -136,6 +136,7 @@ Your own tools appear under "plugins" on your PC ([write-a-tool.md](write-a-tool
 | Tool | Permission | What it does |
 |---|---|---|
 | `network` | changes; only looks for: status; asks for: connect, wifi_on, wifi_off | Internet and Wi-Fi: status (online? which network?), connect to a known network, wifi_on, wifi_off. |
+| `performance` | looks | Why the PC or a game is slow, stutters or is hot: checks load, temperatures, memory and busy programs and names the likely cause. |
 | `power` | asks | Put the PC to sleep, restart it or shut it down. |
 | `session_mode` | asks | Switch the PC to Game Mode or to the desktop (closes all apps). |
 | `system_info` | looks | Facts about this PC: free disk space, memory, uptime, hardware, OS, drivers. |

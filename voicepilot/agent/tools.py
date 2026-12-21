@@ -138,7 +138,7 @@ def load() -> None:
     _loaded = True
     import importlib
 
-    for module in ("voicepilot.integrations.audio", "voicepilot.integrations.system",
+    for module in ("voicepilot.integrations.audio", "voicepilot.integrations.system", "voicepilot.integrations.performance",
                    "voicepilot.integrations.steam", "voicepilot.adapters.deadlock",
                    "voicepilot.integrations.desktop", "voicepilot.memory.tools",
                    "voicepilot.notes.tools", "voicepilot.agent.help", "voicepilot.agent.conversation", "voicepilot.integrations.input_tools", "voicepilot.integrations.ui", "voicepilot.integrations.controller_layout", "voicepilot.reminders.tools",

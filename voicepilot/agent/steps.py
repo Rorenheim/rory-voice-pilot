@@ -219,6 +219,7 @@ _CHOICE_ASKED = {
     ("steam_client", "quick_access_menu"): re.compile(r"\b(menu|quick ?access|qam)\b", re.I),
     ("steam_client", "steam_menu"): re.compile(r"\b(menu|steam button)\b", re.I),
     ("steam_download", "remove"): re.compile(r"\b(remove|cancel|delete|clear|drop|stop)\b", re.I),
+    ("bluetooth", "pair"): re.compile(r"\b(pair|add|set ?up|new)\b", re.I),
     ("note", "delete"): re.compile(r"\b(delete|remove|trash|throw|get rid|erase|clear)\b", re.I),
     # "add milk to my shopping note" is not a new note
     ("note", "create"): re.compile(r"^(?!.*\b(add|append|put|jot|write)\b.+\b(to|in|into|on|onto)\b(?!.*\bnew\b).+\b(note|list)\b)",
@@ -338,6 +339,8 @@ def _as_said(name: str, args: dict, request: str) -> dict:
         said, planned = re.findall(r"\d+", request), re.findall(r"\d+", str(args.get("value") or ""))
         if len(said) == 1 and planned and planned != said:
             return {**args, "value": said[0]}
+    if name == "bluetooth" and args.get("action") == "pair" and not args.get("device"):
+        return {**args, "action": "scan"}  # nothing to ask a yes for yet
     if name == "app_open" and re.search(r"\b(the|my|a) (web )?browser\b", request, re.I) \
             and str(args.get("name") or "").lower() not in request.lower():
         return {**args, "name": "browser"}

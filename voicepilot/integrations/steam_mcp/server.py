@@ -1026,6 +1026,97 @@ async def identify_controller() -> dict:
     return await _controller("IdentifyController")
 
 
+# ---- performance overlay: Steam's own slider. Its level and the value Steam stores are numbered differently.
+_OVERLAY = {0: 0, 1: 4, 2: 1, 3: 2, 4: 3}
+
+
+def _fields(data: bytes) -> dict[int, object]:
+    """The top-level fields of a protobuf message: numbers as int, nested messages as bytes."""
+    out, i = {}, 0
+
+    def varint() -> int:
+        nonlocal i
+        value = shift = 0
+        while True:
+            byte = data[i]
+            i += 1
+            value |= (byte & 127) << shift
+            shift += 7
+            if byte < 128:
+                return value
+
+    while i < len(data):
+        key = varint()
+        kind = key & 7
+        if kind == 0:
+            out[key >> 3] = varint()
+        else:
+            size = {1: 8, 5: 4}.get(kind) or (varint() if kind == 2 else 0)
+            if not size and kind != 2:
+                break
+            out[key >> 3] = data[i:i + size]
+            i += size
+    return out
+
+
+async def _overlay_level() -> int | None:
+    """The level Steam reports, None when it says nothing."""
+    import base64
+
+    raw = await js("""return await new Promise(done => {
+      let reg; const end = v => { try { reg && reg.unregister(); } catch (e) {} done(v); };
+      reg = SteamClient.System.Perf.RegisterForStateChanges(b => {
+        const u = new Uint8Array(b); let s = ''; for (const x of u) s += String.fromCharCode(x); end(btoa(s)); });
+      setTimeout(() => end(null), 1500); });""")
+    if not raw:
+        return None
+    try:
+        settings = _fields(base64.b64decode(raw)).get(2)
+        shared = _fields(settings).get(1) if isinstance(settings, bytes) else None
+        if not isinstance(shared, bytes):
+            return None
+        value = _fields(shared).get(5, 0)
+    except (IndexError, ValueError):
+        return None
+    return next((level for level, stored in _OVERLAY.items() if stored == value), None)
+
+
+async def _has_overlay() -> bool:
+    return bool(await js("return !!(SteamClient.System && SteamClient.System.Perf && SteamClient.System.Perf.UpdateSettings);"))
+
+
+@server.tool(meta=READ)
+@guarded
+async def get_performance_overlay() -> dict:
+    """The performance overlay's level, 0 (off) to 4."""
+    if not await _has_overlay():
+        return _unsupported("Steam's performance overlay exists only in Game Mode")
+    level = await _overlay_level()
+    return {"ok": True, "level": level} if level is not None else _unsupported("Steam doesn't report the overlay level")
+
+
+@server.tool(meta=REV)
+@guarded
+async def set_performance_overlay(level: int) -> dict:
+    """Set the performance overlay: 0 = off, 1 = FPS only, up to 4 = everything."""
+    import base64
+
+    if level not in _OVERLAY:
+        return {"ok": False, "error": "the performance overlay goes from 0 (off) to 4"}
+    if not await _has_overlay():
+        return _unsupported("Steam's performance overlay exists only in Game Mode")
+    before = await _overlay_level()
+    # CMsgSystemPerfUpdateSettings {gameid: 0, settings_delta {global {perf_overlay_level}}}
+    message = base64.b64encode(bytes([0x08, 0, 0x1A, 4, 0x0A, 2, 0x28, _OVERLAY[level]])).decode()
+    await js(f"SteamClient.System.Perf.UpdateSettings({json.dumps(message)}); return true;")
+    await asyncio.sleep(0.4)
+    after = await _overlay_level()
+    if after is None:
+        return {"ok": True, "before": before, "verified": None, "note": "Steam doesn't report the level, so I couldn't check it."}
+    return {"ok": after == level, "before": before, "after": after, "verified": after == level,
+            **({} if after == level else {"error": f"Steam kept the overlay at level {after}"})}
+
+
 async def _controller(fn: str) -> dict:
     index = await js("""return await new Promise(done => {
       const r = SteamClient.Input.RegisterForActiveControllerChanges(i => { done(i); });

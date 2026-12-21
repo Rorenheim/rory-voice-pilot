@@ -63,7 +63,7 @@ def _screen() -> dict:
     limit = got.get("fps_limit")
     return {"refresh": got.get("refresh_hz"), "hdr": got.get("hdr_enabled"), "fps_limit": 0 if limit == "off" else limit,
             "vrr": got.get("vrr_enabled"), "tearing": got.get("tearing_allowed"), "scaling": got.get("scaling_filter"),
-            "sharpness": got.get("fsr_sharpness"), "overlay": got.get("overlay")}
+            "sharpness": got.get("fsr_sharpness")}
 
 
 def _display_set(a: dict):
@@ -77,7 +77,10 @@ def _display_set(a: dict):
 
 
 def _display_tune(a: dict):
-    now = _screen().get(str(a.get("setting")))
+    if a.get("setting") == "overlay":
+        now = _call("steam_get_performance_overlay").get("level")
+    else:
+        now = _screen().get(str(a.get("setting")))
     if now is None:
         return None
     if a.get("setting") in ("hdr", "vrr", "tearing"):

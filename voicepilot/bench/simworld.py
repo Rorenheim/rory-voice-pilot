@@ -79,6 +79,7 @@ class SimWorld:
         self.volume, self.muted, self.sink = 50, False, "TV (HDMI)"
         self.app_volume, self.app_muted = {}, {}
         self.bluetooth = {"Pixel Buds Pro": False, "Xbox Wireless Controller": True}
+        self.nearby = ["JBL Flip 6"]        # in pairing mode, not paired yet
         self.resolution, self.refresh, self.hdr, self.scale = "3840x2160", 120, True, 1.0
         self.tune = {}                      # fps_limit, vrr, night_mode, ...
         self.steam_page, self.steam_settings, self.launch_options, self.compat = "", [], {}, {}
@@ -628,6 +629,40 @@ class SimWorld:
 
     def bluetooth_devices(self):
         return {"ok": True, "devices": [{"name": n, "connected": c} for n, c in self.bluetooth.items()]}
+
+    def bluetooth_battery(self, device=""):
+        rows = [{"name": n, "percent": 80 if "Xbox" in n else 55, "connected": c,
+                 "kind": "gaming-input" if "Controller" in n else "headset"} for n, c in self.bluetooth.items()]
+        if device:
+            name = _pick(device, list(self.bluetooth)) or ("Xbox Wireless Controller" if "control" in str(device).lower() else "")
+            rows = [r for r in rows if r["name"] == name]
+            if not rows:
+                return {"ok": False, "error": f"no wireless device like {device!r}"}
+        else:
+            rows = [r for r in rows if r["connected"]]
+        return {"ok": True, "devices": rows, "message": " ".join(f"{r['name']} is at {r['percent']} percent." for r in rows)}
+
+    def bluetooth_scan(self):
+        return {"ok": True, "devices": list(self.nearby), "message": f"I can see {', '.join(self.nearby)}."}
+
+    def bluetooth_pair(self, device):
+        name = _pick(device, self.nearby)
+        if not name:
+            return {"ok": False, "error": f"I can see {', '.join(self.nearby)}; say pair and the exact name"}
+        self.nearby.remove(name)
+        self.bluetooth[name] = True
+        return self._ok(None, True, device=name, connected=True)
+
+    def performance_check(self):
+        return {"ok": True, "message": "The graphics card's memory is full: 21.0 of 21.4 GB. Lower texture quality helps."}
+
+    def steam_get_performance_overlay(self):
+        return {"ok": True, "level": self.tune.get("overlay", 0)}
+
+    def steam_set_performance_overlay(self, level):
+        if level not in range(5):
+            return {"ok": False, "error": "the performance overlay goes from 0 (off) to 4"}
+        return self._tuned("overlay", level)
 
     def bluetooth_connect(self, device):
         name = _pick(device, list(self.bluetooth) + ["USB Headset"])
