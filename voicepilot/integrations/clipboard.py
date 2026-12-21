@@ -6,14 +6,13 @@ Rory owns the X11 selection (games, Game Mode), and Klipper or wl-copy the Wayla
 from __future__ import annotations
 
 import logging
-import os
 import queue
 import select
 import shutil
 import subprocess
 import threading
 
-from voicepilot.control import session
+from voicepilot.control import session, x11
 
 log = logging.getLogger("voicepilot")
 LIMIT = 4000
@@ -56,8 +55,9 @@ def _put_wl_copy(text: str) -> bool:
 class _Owner(threading.Thread):
     """X11 has no stored clipboard: the program that offers the text must stay and hand it out."""
 
-    def __init__(self, display_name: str, selection: str = "CLIPBOARD"):
+    def __init__(self, display_name: str, authority: str = "", selection: str = "CLIPBOARD"):
         super().__init__(daemon=True, name="clipboard")
+        self.authority = authority
         self.display_name, self.selection, self.jobs = display_name, selection, queue.Queue()
 
     def offer(self, text: str) -> bool:
@@ -69,12 +69,12 @@ class _Owner(threading.Thread):
             return False
 
     def run(self) -> None:
-        from Xlib import X, Xatom, display
+        from Xlib import X, Xatom
         from Xlib.protocol import event
 
         text = ""
         try:
-            d = display.Display(self.display_name)
+            d = x11.open_display(self.display_name, self.authority)
             window = d.screen().root.create_window(0, 0, 1, 1, 0, X.CopyFromParent)
             clipboard, utf8, targets = (d.intern_atom(n) for n in (self.selection, "UTF8_STRING", "TARGETS"))
             while True:
@@ -113,10 +113,8 @@ def _put_x11(text: str) -> bool:
     name = env.get("DISPLAY") or ""
     if not name:
         return False
-    if env.get("XAUTHORITY"):
-        os.environ["XAUTHORITY"] = env["XAUTHORITY"]  # python-xlib reads it from here
     with _lock:
         if _owner is None or not _owner.is_alive() or _owner.display_name != name:
-            _owner = _Owner(name)
+            _owner = _Owner(name, env.get("XAUTHORITY") or "")
             _owner.start()
         return _owner.offer(text)

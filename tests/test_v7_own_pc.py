@@ -39,6 +39,14 @@ class PowerLimit(unittest.TestCase):
 
 
 class Clipboard(unittest.TestCase):
+    def test_kdes_wild_authorization_entry_counts(self):
+        from voicepilot.control import x11
+
+        cookie = b"MIT-MAGIC-COOKIE-1"
+        entries = [(256, b"other-name", b"0", cookie, b"a"), (65535, b"", b"1", cookie, b"b"), (65535, b"", b"0", cookie, b"c")]
+        self.assertEqual(x11.wild_cookie(entries, 0), (cookie, b"c"))
+        self.assertIsNone(x11.wild_cookie(entries[:1], 0))
+
     def test_nothing_to_copy_and_no_clipboard(self):
         self.assertFalse(clipboard.put(" \x00 "))
         with mock.patch.multiple(clipboard, _put_x11=lambda t: False, _put_klipper=lambda t: False, _put_wl_copy=lambda t: False):
