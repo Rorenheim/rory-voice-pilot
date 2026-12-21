@@ -1,0 +1,110 @@
+"""Typed tools the agent can call, grouped by domain, each with a permission class.
+
+A tool is a plain function run(**args) -> dict. The dict should carry "ok" and whatever the
+model needs to see (keep it small). Tools that change state also return "before" / "after"
+and may have verify(args, result) -> (ok, observed) that re-reads the real state; the
+engine only marks a step done when that check passes.
+
+Permission classes:
+  read        inspect only; always allowed
+  reversible  changes something that can be changed back; allowed
+  sensitive   restarts, deletes, account/system changes; needs the user's approval each time
+  blocked     never offered to the model
+"""
+
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass, field
+
+log = logging.getLogger("voicepilot")
+
+DOMAINS = {
+    "audio": "sound devices, per-app audio streams, volume, PipeWire",
+    "system": "processes, logs, hardware, the Linux system",
+    "steam": "the Steam client: library, game properties, downloads, Steam settings, Steam Input, "
+             "friends, screenshots, music, Big Picture / Game Mode pages",
+    "game": "a specific game's own files: its config, logs, in-game settings, what the game supports",
+    "gamescope": "Game Mode compositor: FPS limit, scaling/FSR, HDR, VRR, tearing, focused app",
+    "desktop": "KDE desktop: windows and apps",
+    "memory": "the assistant's memory: preferences and procedures the user teaches",
+}
+
+
+@dataclass
+class Tool:
+    name: str
+    domain: str
+    description: str
+    run: object
+    params: dict = field(default_factory=dict)       # JSON-schema properties
+    required: list = field(default_factory=list)
+    permission: str = "read"
+    verify: object = None                             # (args, result) -> (bool, str)
+    available: object = None                          # () -> bool; None = always
+
+    def spec(self) -> dict:
+        """Ollama / OpenAI function-tool spec."""
+        return {"type": "function", "function": {
+            "name": self.name,
+            "description": f"[{self.permission}] {self.description}",
+            "parameters": {"type": "object", "properties": self.params, "required": self.required},
+        }}
+
+
+TOOLS: dict[str, Tool] = {}
+
+
+def tool(name: str, domain: str, description: str, params: dict | None = None,
+         required: list | None = None, permission: str = "read", verify=None, available=None):
+    """Decorator: register fn as a tool."""
+    def register(fn):
+        TOOLS[name] = Tool(name, domain, description, fn, params or {}, required or [],
+                           permission, verify, available)
+        return fn
+    return register
+
+
+def add(t: Tool) -> None:
+    TOOLS[t.name] = t
+
+
+def get(name: str) -> Tool | None:
+    load()
+    return TOOLS.get(name)
+
+
+def for_domains(domains: list[str]) -> list[Tool]:
+    load()
+    out = []
+    for t in TOOLS.values():
+        if t.domain not in domains or t.permission == "blocked":
+            continue
+        try:
+            if t.available is not None and not t.available():
+                continue
+        except Exception:  # noqa: BLE001 - an availability probe must never break planning
+            continue
+        out.append(t)
+    return out
+
+
+_loaded = False
+
+
+def load() -> None:
+    """Import every integration so its tools register (MCP tools register via the bridge)."""
+    global _loaded
+    if _loaded:
+        return
+    _loaded = True
+    import importlib
+
+    for module in ("voicepilot.integrations.audio", "voicepilot.integrations.system",
+                   "voicepilot.integrations.steam", "voicepilot.adapters.deadlock",
+                   "voicepilot.integrations.desktop", "voicepilot.memory.tools",
+                   "voicepilot.integrations.mcp_tools"):
+        try:
+            importlib.import_module(module)
+        except Exception:  # noqa: BLE001
+            log.exception("tools: %s failed to load", module)
