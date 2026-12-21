@@ -266,6 +266,8 @@ def register_all() -> None:
             props = schema.get("properties") or {}
             for prop in props.values():  # keep the schema small for the model
                 prop.pop("title", None)
+            if remote:
+                _trim_schema(props)
 
             def run(_server=server, _name=t.name, **args):
                 local = LOCAL.get((_server, _name))
@@ -285,3 +287,18 @@ def register_all() -> None:
             add(Tool(name=f"{server}_{t.name}", domain=domain, description=description,
                      run=run, params=props, required=list(schema.get("required") or []), permission=permission,
                      verify=verify if permission != "read" else None))
+
+
+def _trim_schema(node, depth: int = 0) -> None:
+    """Third-party schemas can be huge: shorten descriptions and drop examples, in place."""
+    if isinstance(node, dict):
+        for key in ("examples", "example", "default", "$comment"):
+            node.pop(key, None)
+        if isinstance(node.get("description"), str):
+            node["description"] = node["description"][:160]
+        for value in node.values():
+            if depth < 8:
+                _trim_schema(value, depth + 1)
+    elif isinstance(node, list):
+        for value in node:
+            _trim_schema(value, depth + 1)

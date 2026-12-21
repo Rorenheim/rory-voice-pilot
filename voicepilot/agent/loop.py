@@ -81,6 +81,21 @@ def _filter(request: str, tools: list, found: dict, task_id: int) -> list:
     return [t for t in tools if t.name not in forbidden]
 
 
+MAX_SERVICE_TOOLS = 8
+
+
+def _narrow_services(request: str, tools: list) -> list:
+    """A connected service can bring dozens of tools: offer only the few that fit the request."""
+    svc = [t for t in tools if t.domain == "services"]
+    if len(svc) <= MAX_SERVICE_TOOLS:
+        return tools
+    keep = set(id(t) for t in context.best_match(request, svc, MAX_SERVICE_TOOLS))
+    reads = [t for t in svc if t.permission == "read" and id(t) not in keep]
+    for t in reads[:max(0, MAX_SERVICE_TOOLS - len(keep))]:  # fill up with look-ups, never with changes
+        keep.add(id(t))
+    return [t for t in tools if t.domain != "services" or id(t) in keep]
+
+
 def _choose_model(snap: dict) -> None:
     """Bigger model and context on the desktop with no game running; the small one while gaming."""
     from voicepilot.core import config
@@ -134,7 +149,7 @@ def run(request: str, source: str, token, progress=None, task_id: int | None = N
         if not E._steps(task_id):
             E._write_plan(task_id, checklist or [request])
     found = memory.retrieve(request, E._scopes(request, env, groups))
-    tools = _filter(request, capabilities.for_groups(groups), found, task_id)
+    tools = _narrow_services(request, _filter(request, capabilities.for_groups(groups), found, task_id))
     E._set_task(task_id, status="running", environment=env, domain=",".join(groups), memories=found,
                 pid=os.getpid())
     E._event(task_id, "context", {"groups": groups, "tools": [t.name for t in tools], "resumed": resumed})
@@ -204,7 +219,7 @@ def run(request: str, source: str, token, progress=None, task_id: int | None = N
                 group = str(args.get("group") or "")
                 if group in capabilities.GROUPS and group not in groups:
                     groups.append(group)
-                    tools = _filter(request, capabilities.for_groups(groups), found, task_id)
+                    tools = _narrow_services(request, _filter(request, capabilities.for_groups(groups), found, task_id))
                     E._set_task(task_id, domain=",".join(groups))
                     E._event(task_id, "more_tools", {"group": group})
                     recent.append(f"more_tools({group}) -> added: {[t.name for t in tools if t.domain == group]}")
