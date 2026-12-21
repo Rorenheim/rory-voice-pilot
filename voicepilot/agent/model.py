@@ -1,4 +1,4 @@
-"""The agent's model calls: Ollama /api/chat with native tool calling, cancellable."""
+"""The agent's model calls: Ollama /api/chat with native tool calling, cancellable, or a cloud model."""
 
 from __future__ import annotations
 
@@ -37,7 +37,17 @@ def _post(body: dict, timeout: float) -> dict:
 
 def chat(messages: list[dict], tools: list[dict] | None = None, schema: dict | None = None,
          num_predict: int = 700, timeout: float = 120) -> dict:
-    """One model turn. Returns {"content": str, "tool_calls": [{"name", "arguments"}]}."""
+    """One model turn. Returns {"content": str, "tool_calls": [{"name", "arguments"}]}.
+    With a cloud provider set and signed in (config "cloud"), the turn runs there instead."""
+    from voicepilot import cloud
+
+    if cloud.active():
+        try:
+            return cloud.chat(messages, tools, schema, num_predict, timeout)
+        except cloud.CloudError as error:
+            if not cloud.fallback_local():
+                raise
+            log.warning("cloud agent failed, using the local model for this turn: %s", error)
     options = {"temperature": 0, "num_ctx": _task_ctx, "num_predict": num_predict}
     if not _gpu():
         options.update(num_gpu=0, num_thread=int(config.load().get("cpu_threads_in_game") or 6))

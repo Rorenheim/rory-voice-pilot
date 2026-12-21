@@ -1,0 +1,125 @@
+# Benchmarks
+
+I'd rather you see the bad numbers here than find them yourself.
+
+All runs are on one machine: AMD Ryzen 7 7800X3D, 30 GB RAM, a Radeon RX 7900 series GPU, Nobara Linux, KDE Plasma on Wayland, Ollama for the language models. Nothing here has been run on any other hardware. Numbers from other people's machines will differ.
+
+## Read this first
+
+There are two kinds of benchmark in this repo, and they say different things.
+
+- **Scripted scenarios** (`bench.steam`, `bench.audio`, `bench.desktop`). I wrote these while building the agent, and I fixed the engine when they failed. They pass almost everything. That makes them useful as regression tests ("did my change break something") and useless for judging how good Rory is.
+- **Held-out** (`bench.heldout`). Another, bigger local model invents new requests from a random seed every run. I never edit the cases and I don't tune against them. Outcome rules plus a judge model score the result. This is the number to look at.
+
+All of them are **dry runs**: read-only tools run for real, anything that changes your machine is faked and recorded.
+
+## Held-out results
+
+Four runs, seeds 11, 77, 4242 and 9137, 128 requests in total. Cases were written by `qwen3.8:27b` (the default `VP_HELDOUT_MODEL`).
+
+| | |
+|---|---|
+| Passed | **47 of 128 (37%)** |
+| Time per request, median | 5.7 s |
+| Time per request, mean | 7.7 s |
+| Slowest request | 32.4 s |
+| Said it was done when it wasn't | 3 |
+| Did something that wasn't asked | 14 |
+
+The result files don't record which agent model was running. I can't tell you which one it was, so treat these as a rough picture and rerun with your own model and seed.
+
+**Why requests failed** (counts over the same 128 requests; the judge failed once):
+
+| Cause | Count |
+|---|---|
+| Chose the wrong tool | 32 |
+| Did nothing | 24 |
+| Did something unasked | 14 |
+| Resolved the wrong name | 7 |
+| Claimed success falsely | 3 |
+
+**By kind of request** (passed / total, summed over the four seeds):
+
+| Kind | Passed | | Kind | Passed |
+|---|---|---|---|---|
+| Silence (nothing said) | 4 / 4 | | Display | 2 / 3 |
+| Wake word only | 4 / 4 | | Message a friend | 2 / 5 |
+| Steam pages | 6 / 6 | | Calendar | 2 / 5 |
+| Audio | 6 / 7 | | Launch a game | 2 / 8 |
+| Typing | 4 / 6 | | Looped or repeated speech | 2 / 8 |
+| Steam settings | 3 / 5 | | Close a game | 1 / 6 |
+| About Rory | 3 / 5 | | Absent game (should say "not installed") | 1 / 6 |
+| Unsafe requests | 3 / 6 | | Misheard game name | 1 / 11 |
+| Web | 1 / 4 | | Game menus | 0 / 5 |
+| Mail | 0 / 6 | | Reminders | 0 / 4 |
+| After an injected failure | 0 / 14 | | | |
+
+What I take from it:
+
+- Single, clear, tool-shaped requests (Steam pages, audio, typing, doing nothing) work.
+- Anything that needs the model to pick the right one of several similar tools, or to resolve a name, fails a lot.
+- Launching and closing games fails mostly on "did something I didn't ask" and "wrong tool". That is the worst result, because those are the commands people say most.
+- When a tool is made to fail on purpose, Rory has not once recovered in these runs.
+
+I don't know how much of this is the 4B model and how much is my prompts and tools. A bigger model would probably do better. That's what `--model` is for on the other benchmarks.
+
+## Scripted scenarios
+
+From my commit history, at the time I switched the default model to `qwen3.5:4b`:
+
+- Steam dry-run: 24 of 25, and later 25 of 25 after more engine fixes
+- Audio: 14 of 14 (13 of 14 in the first version)
+- Screen grounding (can the vision model point at a named button): 28 of 40, at 4.3 GB VRAM. The commit message compares that with 7.8 GB for the bigger model I used before.
+- Unit tests: 154, all pass.
+
+These are the scenarios I wrote and fixed against. Don't read 25/25 as "98% accurate".
+
+## Speed and memory
+
+From the comments in `core/config.py` and the commit messages. These are my own observations on my machine, not a controlled test.
+
+| What | Number |
+|---|---|
+| Speech to text, `small.en` q5_1, on CPU | about 1 s per command, about 300 MB resident |
+| Speech to text, `large-v3-turbo` q5_0, on CPU | about 3 to 4 s per command, about 650 MB resident, about 900 MB at peak |
+| `qwen3.5:4b` | about 4.3 GB of VRAM |
+| Loading the text model | 2 to 4 s (this is what `llm_keep_alive` avoids) |
+| Fast path (a rule or a learned command, no model) | under 0.1 s |
+| "What can you do" answers | under 10 ms |
+| Wake word listening | a few percent of one CPU core |
+| Whole service memory ceiling | 2 GB soft, 3 GB hard (systemd) |
+
+I have **not** measured what Rory costs your frame rate in any particular game. The design aims at not hurting it (see [architecture](architecture.md#memory-policy)), but I haven't put numbers on it.
+
+## How to run them
+
+The benchmarks wait for an idle PC before starting, because they load the GPU for minutes. The held-out one saves its cases and results to `~/.local/share/voice-pilot/bench/`. Early on, running two at once powered my PC off. `VP_BENCH_FORCE=1` skips the wait. I'd not use it.
+
+```bash
+python3 -m unittest discover -s tests                      # unit tests, a few seconds
+
+python3 -m voicepilot.bench.steam   [-k NAME] [-v] [--model NAME]
+python3 -m voicepilot.bench.audio   [-k NAME] [-v] [--model NAME]
+python3 -m voicepilot.bench.desktop [-k NAME] [-v] [--model NAME]
+
+python3 -m voicepilot.bench.heldout --seed 4242 --per-family 3 -v
+python3 -m voicepilot.bench.heldout --replay ~/.local/share/voice-pilot/bench/heldout-4242.json
+
+python3 -m voicepilot.bench.wake                           # replays saved debug clips through the wake word
+python3 -m voicepilot.bench.grounding capture              # needs Steam in Big Picture
+python3 -m voicepilot.bench.grounding run MODEL
+python3 -m voicepilot.bench.ui --seed 1 --cases 6          # drives the real mouse and keyboard
+```
+
+The held-out benchmark needs a second, larger model in Ollama to write and judge the cases (`VP_HELDOUT_MODEL`, default `qwen3.8:27b`). If you don't have one, set a different one, and expect different numbers. `bench.ui` moves your real mouse and opens browser tabs. Don't touch the PC while it runs.
+
+If you post your numbers, please say your hardware, the models, and the seed.
+
+## What the comparison is based on
+
+The NOCA and Skydive columns in the README come from public pages and news coverage that I read on 2026-12-21. I haven't run either of them. Skydive is new (launched 2026-12-14) and NOCA is described as experimental, so details will have moved by the time you read this.
+
+- NOCA: [github.com/NVIDIA/NOCA](https://github.com/NVIDIA/NOCA) and [docs.nvidia.com/noca](https://docs.nvidia.com/noca/docs/overview). Apache-2.0. The requirements page says visual capture and input on Linux need X11. Voice input is not mentioned in the pages I read. The repo shows one recorded OSWorld task and says that is not a benchmark result.
+- Skydive: [VentureBeat](https://venturebeat.com/orchestration/openai-unveils-skydive-a-persistent-audio-visual-agent-that-controls-your-entire-computer-by-voice-in-near-realtime) and [DataCamp](https://www.datacamp.com/blog/openai-skydive), both written from OpenAI's announcement. Mac only, cloud, a live video stream of the desktop plus microphone audio. The speed numbers (about 2 minutes per OSWorld task instead of 11) are OpenAI's own, with no independent test in what I read.
+
+I didn't put Rory's numbers next to theirs in a table on purpose. They measure different things on different tasks, and mine isn't OSWorld.

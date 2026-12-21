@@ -33,6 +33,15 @@ class SplitTest(unittest.TestCase):
                        ["Go to Settings, Customization, Change my boot screen to something different"])
             self.check("Go to Settings, open Customization and change my boot screen to something different.",
                        ["Go to Settings, open Customization, change my boot screen to something different"])
+            self.check("Open Settings and go to Customization menu.",
+                       ["Open Settings, go to Customization menu"])
+            self.check("Open Settings and then go to Customization Options.",
+                       ["Open Settings, go to Customization Options"])
+
+    def test_wake_crumbs_are_dropped(self):
+        self.check("Air Rory, Open Settings.", ["Open Settings"])
+        self.check("Errory Go to Settings and open Customization menu.",
+                   ["Go to Settings, open Customization menu"])
 
 
 class RunPlanTest(unittest.TestCase):
@@ -68,7 +77,9 @@ class RunPlanTest(unittest.TestCase):
         with mock.patch.object(router, "route", fake_route), mock.patch.object(registry, "get", fake.get), \
                 mock.patch.object(planner, "explore", fake_explore), \
                 mock.patch("voicepilot.skills.games.running", return_value=[]), \
-                mock.patch("voicepilot.skills.common.use_gpu", return_value=False):
+                mock.patch("voicepilot.skills.common.use_gpu", return_value=False), \
+                mock.patch("voicepilot.control.uinput.devices.hold_pad"), \
+                mock.patch("voicepilot.control.uinput.devices.release_pad"):
             ok, message = planner.run_plan(ctx)
         self.assertFalse(ok)
         self.assertEqual(ran, ["a", "fail"])
@@ -98,6 +109,17 @@ class RouterPlanTest(unittest.TestCase):
 
         found = rules.match("in settings change my boot screen to something different")
         self.assertEqual(found["action"], "steam_setting")
+        found = rules.match("In Customization menu select Special Delivery as my wake up movie.")
+        self.assertEqual(found["action"], "steam_setting")
+        found = rules.match("go to Customization menu")
+        self.assertEqual(found["action"], "steam_settings")
+        self.assertEqual(found["target"], "customization")
+        found = rules.match("Close settings")
+        self.assertEqual(found["target"], "close")
+        found = rules.match("open library")
+        self.assertEqual(found["action"], "open_steam")
+        found = rules.match("I asked you to change it to Hades, not to Default.")
+        self.assertEqual(found["action"], "steam_setting")
 
 
 class WebTest(unittest.TestCase):
@@ -108,6 +130,26 @@ class WebTest(unittest.TestCase):
         self.assertEqual(web.url_for("go to youtube.com"), "https://youtube.com")
         self.assertIsNone(web.url_for("open zorblax"))
         self.assertTrue(web.BROWSER_WORDS.match(web.site_name("open the browser")))
+
+    def test_search_is_not_always_the_web(self):
+        from voicepilot.router import rules
+        from voicepilot.skills import web
+
+        library = rules.match("search for isaac game in my library")
+        self.assertEqual(library["action"], "steam_search")
+        self.assertEqual(library["target"], "library")
+        self.assertIn("isaac", library["text"])
+        store = rules.match("search the store for hades")
+        self.assertEqual(store["action"], "steam_search")
+        self.assertEqual(store["target"], "store")
+        web_search = rules.match("search the web for weather")
+        self.assertEqual(web_search["action"], "open_website")
+        self.assertEqual(web_search["text"], "weather")
+        self.assertEqual(rules.match("google cuphead")["action"], "open_website")
+        self.assertIsNone(rules.match("search for isaac"))
+        self.assertIsNone(web.SEARCH.match("search for isaac game in my library"))
+        self.assertEqual(planner.split("Go to search and search for isaac"),
+                         ["Go to search, search for isaac"])
 
 
 if __name__ == "__main__":

@@ -5,6 +5,14 @@
   python -m voicepilot.cli stt file.wav                 # speech to text only
   python -m voicepilot.cli api status                   # call the running service
   python -m voicepilot.cli requests [N]                 # last N requests from the request log
+  python -m voicepilot.cli tools                        # list tools
+  python -m voicepilot.cli tools game_guide Cuphead     # run one tool
+  python -m voicepilot.cli cloud status                 # cloud agent: provider, key, sign-in
+  python -m voicepilot.cli cloud use anthropic [MODEL]  # or openai, codex, local
+  python -m voicepilot.cli cloud key anthropic          # save an API key (asked, not echoed); or openai
+  python -m voicepilot.cli cloud login                  # sign in to Codex with a ChatGPT plan
+  python -m voicepilot.cli cloud logout PROVIDER        # forget a key / sign Codex out
+  python -m voicepilot.cli cloud test                   # one tool turn and one JSON call, with timings
 """
 
 import json
@@ -52,10 +60,63 @@ def _requests(count: int) -> int:
     return 0
 
 
+def _cloud(args: list[str]) -> int:
+    from voicepilot import cloud
+    from voicepilot.cloud import codex, keys
+
+    sub = args[0] if args else "status"
+    if sub == "status":
+        print(cloud.describe(cloud.status()))
+    elif sub == "use" and len(args) >= 2:
+        print(cloud.describe(cloud.use(args[1], args[2] if len(args) > 2 else None)))
+        print("Restart Rory (or change it in the panel) for a running service to pick it up.")
+    elif sub == "key" and len(args) == 2:
+        import getpass
+
+        keys.set(args[1], getpass.getpass(f"{args[1]} API key (not shown): "))
+        print(f"Saved. Key ends in {keys.mask(keys.get(args[1]))}.")
+    elif sub == "login":
+        found = codex.login()
+        print(f"Open {found['url']} and enter the code {found['code'] or '(shown on that page)'}.")
+        print("Waiting for you to finish (Ctrl+C to stop)...")
+        proc = codex._login.get("proc")
+        if proc is not None:
+            proc.wait()
+        print("Signed in." if codex.signed_in(refresh=True) else "Not signed in.")
+    elif sub == "logout" and len(args) == 2:
+        if args[1] == "codex":
+            codex.logout()
+        else:
+            keys.clear(args[1])
+            if keys.from_env(args[1]):
+                print(f"Note: {keys.ENV[args[1]]} is still set in the environment.")
+        print("Done.")
+    elif sub == "test":
+        if not cloud.active():
+            print("No cloud provider is set and ready. See: cloud status")
+            return 1
+        print(cloud.describe(cloud.test()))
+    else:
+        print(__doc__)
+        return 2
+    return 0
+
+
 def main(argv: list[str]) -> int:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     if argv[:1] in (["requests"], ["debug"]):
         return _requests(int(argv[1]) if len(argv) > 1 else 30)
+    if argv[:1] == ["cloud"]:
+        return _cloud(argv[1:])
+    if argv[:1] == ["tools"]:
+        from voicepilot.tools import call_tool, list_tools
+
+        if len(argv) == 1:
+            for item in list_tools():
+                print(f"{item['name']}: {item['help']}")
+            return 0
+        print(call_tool(argv[1], " ".join(argv[2:])))
+        return 0
     if len(argv) < 2:
         print(__doc__)
         return 2

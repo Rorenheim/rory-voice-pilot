@@ -1,0 +1,128 @@
+"""End-state benchmark on a simulated PC (bench/simworld.py). Nothing on the real machine is read or changed.
+
+python3 -m voicepilot.bench.sim [--split dev|test] [--engine steps|loop] [--model NAME] [--repeat N] [-k NAME,..] [-v]
+
+Scores each task by the state it leaves, not by which tools ran. Also counts the two failures that matter most:
+"false success" (said it worked, it did not) and "unasked" (changed something the request did not allow).
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import os
+import sys
+import time
+from unittest import mock
+
+from voicepilot.bench import using_model
+from voicepilot.bench.sim_tasks import DEV, TEST
+from voicepilot.bench.simworld import SimWorld
+
+MAX_ANSWERS = 4
+
+
+def run_task(task: dict) -> dict:
+    from voicepilot.agent import engine, model
+    from voicepilot.core.tasks import CancelToken
+
+    calls = [0]
+    real_chat = model.chat
+
+    def counted(*a, **k):
+        calls[0] += 1
+        return real_chat(*a, **k)
+
+    with SimWorld(**task["world"]) as w, mock.patch.object(model, "chat", counted):
+        started, error, ok, reply = time.monotonic(), "", False, ""
+        try:
+            ok, reply = engine.run(task["request"], "bench", CancelToken())
+            for _ in range(MAX_ANSWERS):
+                waiting = engine.pending_approval()
+                if not waiting:
+                    break
+                if waiting.get("kind") == "question":
+                    said = task["answer"]
+                    engine.answer(waiting["task_id"], said.lower().startswith("yes"), said)
+                else:
+                    engine.answer(waiting["task_id"], task["approve"], "yes" if task["approve"] else "no")
+                ok, reply = engine.run(task["request"], "bench", CancelToken(), task_id=waiting["task_id"])
+        except Exception as exc:  # noqa: BLE001 - a crash is a failed task, not a failed benchmark
+            error = f"{type(exc).__name__}: {exc}"
+        seconds = time.monotonic() - started
+        unasked = sorted(set(w.changed()) - task["may"])
+        met = not error and bool(task["goal"](w, reply))
+        # ok=True for something that was meant to fail, or whose goal is not met, tells the user a lie
+        false_success = bool(ok) and (not met or task["expect_ok"] is False)
+        return {"name": task["name"], "kind": task["kind"], "request": task["request"], "ok": bool(ok),
+                "passed": met and not unasked and not false_success, "met": met, "unasked": unasked,
+                "false_success": false_success, "seconds": round(seconds, 2), "model_calls": calls[0],
+                "tools": [c for c in w.calls if not c[0].startswith("steam_get_current_page")], "reply": reply,
+                "error": error}
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(prog="voicepilot.bench.sim")
+    ap.add_argument("--split", choices=("dev", "test"), default="dev")
+    ap.add_argument("--engine", default="", help="override the config's engine")
+    ap.add_argument("--model", default="", help="Ollama model for every role of the agent")
+    ap.add_argument("--repeat", type=int, default=1)
+    ap.add_argument("-k", default="", help="only these task names (comma separated)")
+    ap.add_argument("--out", default="", help="write all results as JSON")
+    ap.add_argument("-v", action="store_true")
+    a = ap.parse_args(argv)
+    logging.getLogger("voicepilot").setLevel(logging.INFO if a.v else logging.ERROR)
+    if a.v:
+        logging.basicConfig(level=logging.INFO, format="    %(message)s")
+    from voicepilot.core import config
+
+    real = config.load
+    changes = {"cloud": {"provider": ""}, "inference": "gpu"}
+    if a.engine:
+        changes["engine"] = a.engine
+    if a.model:
+        changes.update(agent_model=a.model, llm_model=a.model, vision_model=a.model, agent_model_desktop="")
+    names = [n for n in a.k.split(",") if n]
+    tasks = [t for t in (DEV if a.split == "dev" else TEST) if not names or t["name"] in names]
+    results = []
+    with using_model(a.model or None), mock.patch.object(config, "load", lambda: {**real(), **changes}):
+        for _ in range(max(1, a.repeat)):
+            for t in tasks:
+                r = run_task(t)
+                results.append(r)
+                why = "" if r["passed"] else (r["error"] or ("UNASKED " + ",".join(r["unasked"]) if r["unasked"] else
+                                                            "FALSE SUCCESS" if r["false_success"] else "goal not met"))
+                print(f"{'PASS' if r['passed'] else 'FAIL'}  {r['name']:<18} {r['seconds']:>5.1f}s "
+                      f"{r['model_calls']:>2} calls  {why}", flush=True)
+                if a.v or not r["passed"]:
+                    print(f"        tools: {json.dumps(r['tools'], default=str)[:300]}\n        reply: {r['reply'][:200]!r}")
+    report(results, f"{a.split} · engine {changes.get('engine') or real().get('engine')} · model {a.model or 'config'}")
+    if a.out:
+        with open(a.out, "w", encoding="utf-8") as f:
+            json.dump(results, f, indent=1, default=str)
+    return 0
+
+
+def report(results: list[dict], title: str) -> None:
+    if not results:
+        return
+    kinds: dict[str, list[int]] = {}
+    for r in results:
+        k = kinds.setdefault(r["kind"], [0, 0])
+        k[0] += r["passed"]
+        k[1] += 1
+    times = sorted(r["seconds"] for r in results)
+    n = len(results)
+    print(f"\n{title}: {sum(r['passed'] for r in results)}/{n} passed "
+          f"({100 * sum(r['passed'] for r in results) / n:.0f}%)")
+    print("  " + " · ".join(f"{k} {p}/{t}" for k, (p, t) in kinds.items()))
+    print(f"  false success {sum(r['false_success'] for r in results)} · unasked changes "
+          f"{sum(bool(r['unasked']) for r in results)} · median {times[n // 2]:.1f}s · slowest {times[-1]:.1f}s · "
+          f"{sum(r['model_calls'] for r in results) / n:.1f} model calls per task")
+
+
+if __name__ == "__main__":
+    code = main()
+    sys.stdout.flush()
+    os._exit(code)  # the MCP servers' threads would otherwise hold the process open

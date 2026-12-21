@@ -27,55 +27,91 @@ SIDEBAR = (
     "audio",
     "controller",
     "keyboard",
+    "customization",
     "accessibility",
+    "notifications",
     "friends",
     "downloads",
+    "cloud",
     "in-game",
+    "compatibility",
     "family",
     "remote play",
+    "in-game voice",
+    "game recording",
+    "home",
+    "library",
+    "store",
     "interface",
-    "account",
 )
+
+# Tabs that are also main Steam pages. Opening them needs the word settings, or a
+# settings-style phrase such as "library settings" / "go to the Store tab".
+PAGE_TABS = {"home", "library", "store", "downloads", "friends"}
 
 TABS = {
     "account": {"label": "Account", "urls": ("steam://settings/account",), "routes": ("/settings/account",),
                 "ready": ("account", "email", "profile")},
     "family": {"label": "Family", "urls": ("steam://settings/family",), "routes": ("/settings/family",),
                "ready": ("family",)},
-    "friends": {"label": "Friends", "urls": ("steam://settings/friends",), "routes": ("/settings/friends",),
-                "ready": ("friends", "chat")},
+    "friends": {"label": "Friends & Chat", "urls": ("steam://settings/friends",),
+                "routes": ("/settings/friends",), "ready": ("friends", "chat", "append nicknames")},
     "interface": {"label": "Interface", "urls": ("steam://settings/interface",), "routes": ("/settings/interface",),
-                  "ready": ("interface",)},
-    "in-game": {"label": "In-Game", "urls": ("steam://settings/ingame", "steam://settings/in-game"),
-                "routes": ("/settings/ingame", "/settings/in-game"), "ready": ("in-game", "overlay")},
+                  "ready": ("interface", "run steam when my computer starts")},
+    "in-game": {"label": "In Game", "urls": ("steam://settings/ingame", "steam://settings/in-game"),
+                "routes": ("/settings/ingame", "/settings/in-game", "/settings/ingameoverlay"),
+                "ready": ("in-game", "overlay", "steam overlay")},
     "controller": {"label": "Controller", "urls": ("steam://settings/controller", "steam://settings/controllers"),
                    "routes": ("/settings/controller", "/settings/controllers"),
                    "ready": ("connected controllers", "add a new controller", "show connected controllers",
                              "enable steam input", "show advanced settings")},
     "display": {"label": "Display", "urls": ("steam://settings/display",), "routes": ("/settings/display",),
-                "ready": ("display",)},
+                "ready": ("display", "automatically scale")},
     "audio": {"label": "Audio", "urls": ("steam://settings/audio", "steam://settings/voice"),
-              "routes": ("/settings/audio", "/settings/voice"), "ready": ("audio", "voice")},
+              "routes": ("/settings/audio", "/settings/voice"), "ready": ("audio", "output device", "ui sounds")},
     "bluetooth": {"label": "Bluetooth", "urls": ("steam://settings/bluetooth",), "routes": ("/settings/bluetooth",),
                   "ready": ("bluetooth",)},
     "storage": {"label": "Storage", "urls": ("steam://settings/storage",), "routes": ("/settings/storage",),
                 "ready": ("storage",)},
-    "system": {"label": "System", "urls": ("steam://settings/system",), "routes": ("/settings/system",),
-               "ready": ("system",)},
+    "system": {"label": "System", "urls": ("steam://settings/system", "steam://settings"),
+               "routes": ("/settings/system", "/settings"), "ready": ("preferred language", "24-hour clock")},
     "internet": {"label": "Internet", "urls": ("steam://settings/internet",), "routes": ("/settings/internet",),
-                 "ready": ("internet",)},
+                 "ready": ("internet", "offline mode", "active networks")},
     "downloads": {"label": "Downloads", "urls": ("steam://settings/downloads",), "routes": ("/settings/downloads",),
-                  "ready": ("downloads",)},
+                  "ready": ("download region", "limit download speed")},
     "remote play": {"label": "Remote Play", "urls": ("steam://settings/remoteplay",),
-                    "routes": ("/settings/remoteplay",), "ready": ("remote play",)},
+                    "routes": ("/settings/remoteplay",), "ready": ("remote play", "steam link")},
     "broadcast": {"label": "Broadcast", "urls": ("steam://settings/broadcast",), "routes": ("/settings/broadcast",),
                   "ready": ("broadcast",)},
     "accessibility": {"label": "Accessibility", "urls": ("steam://settings/accessibility",),
-                      "routes": ("/settings/accessibility",), "ready": ("accessibility",)},
+                      "routes": ("/settings/accessibility",), "ready": ("accessibility", "high contrast", "reduce motion")},
     "keyboard": {"label": "Keyboard", "urls": ("steam://settings/keyboard",), "routes": ("/settings/keyboard",),
-                 "ready": ("keyboard",)},
-    "voice": {"label": "Voice", "urls": ("steam://settings/voice",), "routes": ("/settings/voice",),
-              "ready": ("voice",)},
+                 "ready": ("keyboard", "keyboard theme")},
+    "voice": {"label": "In-Game Voice", "urls": ("steam://settings/voice",), "routes": ("/settings/voice",),
+              "ready": ("voice", "microphone test")},
+    "customization": {"label": "Customization", "urls": ("steam://settings/customization",),
+                      "routes": ("/settings/customization",),
+                      "ready": ("startup movie", "screensaver", "wake movie", "special delivery")},
+    "notifications": {"label": "Notifications", "urls": ("steam://settings/notifications",),
+                      "routes": ("/settings/notifications",),
+                      "ready": ("notification", "achievement", "toast")},
+    "cloud": {"label": "Cloud", "urls": ("steam://settings/cloud",), "routes": ("/settings/cloud",),
+              "ready": ("steam cloud", "screenshot management")},
+    "compatibility": {"label": "Compatibility", "urls": ("steam://settings/compatibility",),
+                      "routes": ("/settings/compatibility",),
+                      "ready": ("compatibility tool", "proton")},
+    "in-game voice": {"label": "In-Game Voice", "urls": ("steam://settings/voice", "steam://settings/ingamevoice"),
+                      "routes": ("/settings/voice", "/settings/ingamevoice"),
+                      "ready": ("microphone test", "input volume", "in-game voice")},
+    "game recording": {"label": "Game Recording", "urls": ("steam://settings/gamerecording",),
+                       "routes": ("/settings/gamerecording", "/settings/recording"),
+                       "ready": ("game recording", "record in background", "record manually")},
+    "home": {"label": "Home", "urls": ("steam://settings/home",), "routes": ("/settings/home",),
+             "ready": ("big art mode", "what's new", "personalized store")},
+    "library": {"label": "Library", "urls": ("steam://settings/library",), "routes": ("/settings/library",),
+                "ready": ("steam deck compatibility", "family library")},
+    "store": {"label": "Store", "urls": ("steam://settings/store",), "routes": ("/settings/store",),
+              "ready": ("store",)},
 }
 
 _TAB_ALIASES = {
@@ -83,12 +119,38 @@ _TAB_ALIASES = {
     "controller settings": "controller",
     "my controllers": "controller",
     "steam input": "controller",
+    "gamepad": "controller",
+    "gamepads": "controller",
+    "gamepad settings": "controller",
+    "my gamepad": "controller",
     "ingame": "in-game",
     "in game": "in-game",
     "friend": "friends",
+    "friends and chat": "friends",
+    "friends chat": "friends",
     "download": "downloads",
     "remoteplay": "remote play",
+    "customisation": "customization",
+    "customization options": "customization",
+    "customization menu": "customization",
+    "startup movie": "customization",
+    "boot screen": "customization",
+    "splash screen": "customization",
+    "screensaver": "customization",
+    "screen saver": "customization",
+    "voice": "in-game voice",
+    "ingame voice": "in-game voice",
+    "in game voice": "in-game voice",
+    "recording": "game recording",
+    "game recordings": "game recording",
+    "notification": "notifications",
 }
+
+_TAB_FILLER = re.compile(
+    r"\b(please|the|a|an|my|steam|settings?|menu|menus|options?|tab|page|section|screen|go to|goto|"
+    r"open|show|select|switch to|pick|choose|navigate to|take me to)\b",
+    re.I,
+)
 
 PAGES = {
     "settings": "steam://open/settings",
@@ -104,18 +166,58 @@ PAGES = {
 
 
 def tab_key(said: str) -> str:
-    key = re.sub(r"[^a-z0-9]+", " ", (said or "").lower()).strip()
-    if key in TABS:
-        return key
-    if key in _TAB_ALIASES:
-        return _TAB_ALIASES[key]
-    for alias, name in _TAB_ALIASES.items():
-        if alias in key:
+    raw = re.sub(r"[^a-z0-9]+", " ", (said or "").lower()).strip()
+    if not raw:
+        return ""
+    stripped = _TAB_FILLER.sub(" ", raw)
+    stripped = re.sub(r"\s+", " ", stripped).strip()
+    for key in (raw, stripped):
+        if key in TABS:
+            return key
+        if key in _TAB_ALIASES:
+            return _TAB_ALIASES[key]
+    # Longer names first so "in-game voice" wins over "in-game" and "voice".
+    names = sorted(TABS, key=len, reverse=True)
+    aliases = sorted(_TAB_ALIASES, key=len, reverse=True)
+    blob = f" {stripped or raw} "
+    for alias in aliases:
+        if f" {alias} " in blob:
+            return _TAB_ALIASES[alias]
+    for name in names:
+        label = TABS[name]["label"].lower()
+        if f" {name} " in blob or f" {label} " in blob:
             return name
-    for name in TABS:
-        if name in key or TABS[name]["label"].lower() in key:
-            return name
+    try:
+        from voicepilot.skills import steamdom
+
+        for tab in steamdom.load_catalog().get("tabs") or []:
+            label = str(tab.get("label") or "").lower()
+            key = re.sub(r"[^a-z0-9]+", " ", label).strip()
+            if key and (f" {key} " in blob or f" {label} " in blob):
+                return _TAB_ALIASES.get(key, key if key in TABS else key)
+    except Exception:  # noqa: BLE001 - catalog is optional at import time
+        pass
     return ""
+
+
+def is_page_request(said: str) -> bool:
+    """Home, Library, Store, Downloads and Friends are main Steam pages; they mean the matching
+    settings tab only when settings are named ("library settings")."""
+    tab = tab_key(said)
+    return bool(tab) and tab in PAGE_TABS and not re.search(r"\b(settings?|options?|preferences?)\b", (said or "").lower())
+
+
+def settings_tab(said: str) -> str:
+    """A settings tab the user asked to open, ignoring main pages unless settings were named."""
+    tab = tab_key(said)
+    if not tab:
+        return ""
+    low = (said or "").lower()
+    if tab in PAGE_TABS and not re.search(r"\bsettings?\b", low):
+        return ""
+    if re.search(r"\b(profile|avatar)\b", low) and not re.search(r"\bsettings?\b", low):
+        return ""
+    return tab
 
 
 def _pages() -> list[dict]:
@@ -334,6 +436,36 @@ def _tab_ready(tab: str, blob: str) -> bool:
     return _settings_open(blob) and _text_has(blob, ready)
 
 
+def close_settings() -> tuple[bool, str]:
+    """Leave Steam settings and return to the previous page or Home."""
+    route = current_route() or ""
+    if not route.startswith("/settings"):
+        blob = visible_text().lower()
+        if "startup movie" not in blob and "connected controllers" not in blob and "settings" not in blob:
+            return True, "Steam settings are already closed."
+    navigate("/library/home")
+    deadline = time.monotonic() + 2.5
+    while time.monotonic() < deadline:
+        now = current_route() or ""
+        if now and not now.startswith("/settings"):
+            return True, "Closed Steam settings."
+        time.sleep(0.2)
+    from voicepilot.skills import steamdom
+
+    if steamdom.available():
+        steamdom.back()
+        time.sleep(0.3)
+        now = current_route() or ""
+        if now and not now.startswith("/settings"):
+            return True, "Closed Steam settings."
+        steamdom.go("home")
+        time.sleep(0.4)
+        now = current_route() or ""
+        if now and not now.startswith("/settings"):
+            return True, "Closed Steam settings."
+    return False, "Could not close Steam settings."
+
+
 def open_settings() -> tuple[bool, str]:
     execute_url("steam://open/settings")
     execute_url("steam://settings")
@@ -341,7 +473,7 @@ def open_settings() -> tuple[bool, str]:
     deadline = time.monotonic() + 3.0
     while time.monotonic() < deadline:
         blob = visible_text()
-        if _settings_open(blob) or "controller" in blob.lower():
+        if _settings_open(blob) or "controller" in blob.lower() or "customization" in blob.lower():
             return True, "Opened Steam settings."
         time.sleep(0.25)
     # The desktop Steam settings window may not expose the same tree.
@@ -352,6 +484,14 @@ def _keyboard_select(tab: str) -> bool:
     if tab not in SIDEBAR:
         return False
     index = SIDEBAR.index(tab)
+    devices.hold_pad()
+    try:
+        return _keyboard_select_held(tab, index)
+    finally:
+        devices.release_pad()
+
+
+def _keyboard_select_held(tab: str, index: int) -> bool:
     devices.key("home")
     time.sleep(0.15)
     for _ in range(index):
@@ -424,11 +564,18 @@ def open_page(target: str) -> tuple[bool, str]:
     if _FRIENDS_VIEW.search(key) and not re.search(r"\b(settings?|options?|preferences?|tab)\b", key):
         return open_friends()
     tab = tab_key(key)
-    if tab and ("setting" in key or tab in key or "controller" in key):
-        if "setting" in key or key in TABS or key in _TAB_ALIASES or "controller" in key:
-            return open_tab(tab)
+    if tab and not is_page_request(key):
+        return open_tab(tab)
     if "setting" in key:
         return open_settings()
+    if any((p.get("title") or "").startswith("MainMenu") for p in _pages()):
+        # Big Picture is up: use its own menu. steam:// links there can leave the page unchanged
+        # or hand the URL to a desktop browser.
+        from voicepilot.skills import steamdom
+
+        for name in ("library", "store", "downloads", "home", "media"):
+            if re.search(rf"\b{name}\b", key) and steamdom.go(name):
+                return True, f"Opening Steam {name}."
     for name, url in PAGES.items():
         if name in key or key in name:
             execute_url(url)

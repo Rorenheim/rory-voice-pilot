@@ -4,5 +4,5 @@
   "description": "Local voice commands for Steam and games",
   "type": "module",
   "author": "nobara-user",
-  "license": "BSD-3-Clause"
+  "license": "Apache-2.0"
 }

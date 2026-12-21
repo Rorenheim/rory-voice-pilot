@@ -84,6 +84,38 @@ def _watch_explain(params: dict) -> dict:
     return {"listening": True}
 
 
+def _cloud_api(method: str, params: dict) -> dict:
+    from voicepilot import cloud
+    from voicepilot.cloud import codex, keys
+
+    try:
+        if method == "cloud_status":
+            return cloud.status()
+        if method == "cloud_set":
+            if params.get("key"):
+                keys.set(str(params.get("key_for") or params.get("provider") or ""), str(params["key"]))
+            if "provider" in params:
+                model = params.get("model")
+                effort = params.get("effort")
+                return cloud.use(str(params.get("provider") or ""), None if model is None else str(model),
+                                 None if effort is None else str(effort))
+            return cloud.status()
+        if method == "cloud_login":
+            return codex.login()
+        if method == "cloud_logout":
+            name = str(params.get("provider") or "")
+            if name == "codex":
+                codex.logout()
+            elif name in keys.ENV:
+                keys.clear(name)
+            else:
+                raise ValueError("provider must be anthropic, openai or codex")
+            return cloud.status()
+    except cloud.CloudError as error:
+        raise ValueError(str(error)) from error
+    raise KeyError(method)
+
+
 def _api(method: str, params: dict) -> dict:
     if method == "status":
         return _status()
@@ -222,6 +254,8 @@ def _api(method: str, params: dict) -> dict:
     if method == "models":
         cfg = config.load()
         return {"installed": llm.installed_models(), "llm_model": cfg["llm_model"], "agent_model": cfg["agent_model"]}
+    if method.startswith("cloud_"):
+        return _cloud_api(method, params)
     if method == "say":
         text = str(params.get("text") or "").strip()
         if not text:

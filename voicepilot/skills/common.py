@@ -81,35 +81,80 @@ def steam_settings_request(text: str, intent: dict) -> bool:
     blob = f"{text} {intent.get('goal', '')} {intent.get('target', '')} {intent.get('text', '')}"
     if intent.get("action") in ("steam_settings",):
         return True
+    if (steamui.is_page_request(intent.get("target") or "") or steamui.is_page_request(text)) \
+            and not SETTINGS.search(blob):
+        return False  # "open my Steam library" is the Library page, not Settings > Library
     if re.search(r"\b(in[- ]game|game settings|pause menu)\b", blob, re.I):
         return False
     if SETTINGS.search(blob) and not re.search(r"\b(game|graphics|resolution)\b", blob, re.I):
         return True
-    if re.search(r"\bcontrollers?\b", blob, re.I) and re.search(r"\b(show|list|settings?|select|connected)\b", blob, re.I):
+    if re.search(r"\b(controllers?|gamepads?)\b", blob, re.I) and re.search(
+            r"\b(show|list|settings?|select|connected)\b", blob, re.I):
         return True
-    if intent.get("action") == "open_steam" and (SETTINGS.search(blob) or steamui.tab_key(intent.get("target") or "")):
+    if steamui.settings_tab(blob):
+        return True
+    try:
+        from voicepilot.skills import steam_settings as steam_catalog
+
+        if steam_catalog.looks_like_setting(blob) or steam_catalog.match_request(blob):
+            return True
+    except Exception:  # noqa: BLE001
+        pass
+    if intent.get("action") == "open_steam" and (SETTINGS.search(blob) or steamui.settings_tab(intent.get("target") or "")):
         return True
     return False
 
 
 def open_steam_settings(text: str, intent: dict, cancel) -> tuple[bool, str]:
     blob = f"{text} {intent.get('goal', '')} {intent.get('target', '')}"
-    tab = steamui.tab_key(intent.get("target") or "") or steamui.tab_key(blob)
+    if (intent.get("target") or "").lower() == "close" or re.search(
+            r"\b(close|leave|exit|dismiss|hide)\b.+\bsettings?\b", blob, re.I):
+        return steamui.close_settings()
+    tab = steamui.settings_tab(intent.get("target") or "") or steamui.settings_tab(blob) \
+        or steamui.tab_key(intent.get("target") or "") or steamui.tab_key(blob)
     wants_tab = bool(tab) and (
         intent.get("action") == "steam_settings"
         or SETTINGS.search(blob)
         or tab == "controller"
+        or tab not in steamui.PAGE_TABS
     )
     events.emit("working", "Opening Steam settings…" if not wants_tab else f"Opening Steam {tab} settings…")
     if cancel.is_set():
         return False, "Stopped."
     if wants_tab and tab == "controller" and re.search(r"\b(show|list|connected)\b", blob, re.I):
         return steamui.show_connected_controllers()
+    if wants_tab and tab == "bluetooth":
+        return _show_bluetooth()
     if wants_tab:
+        from voicepilot.skills import steamdom
+
+        label = (steamui.TABS.get(tab) or {}).get("label") or tab
+        if steamdom.available() and steamdom.open_settings_tab(label):
+            return True, f"Opened Steam {label} settings."
         return steamui.open_tab(tab)
     if SETTINGS.search(blob) or (intent.get("target") or "").lower() in ("", "settings", "setting"):
         return steamui.open_settings()
     return steamui.open_page(intent.get("target") or text)
+
+
+def _show_bluetooth() -> tuple[bool, str]:
+    """Bluetooth lives under Internet on this Steam UI, or a Bluetooth tab when present."""
+    from voicepilot.skills import steamdom
+
+    if steamui.open_tab("bluetooth")[0] and "bluetooth" in steamui.visible_text().lower():
+        return True, "Showing Bluetooth devices."
+    ok, message = steamui.open_tab("internet")
+    if steamdom.available():
+        steamdom.open_settings_tab("Internet")
+        snap = steamdom.snapshot()
+        hit = next((i for i in snap.get("items") or [] if "bluetooth" in (i.get("label") or "").lower()), None)
+        if hit:
+            steamdom.act(hit["id"])
+            return True, "Showing Bluetooth devices."
+        blob = steamui.visible_text().lower()
+        if "bluetooth" in blob:
+            return True, "Internet settings are open."
+    return ok, message if ok else "Could not open Bluetooth devices."
 
 
 def screen_goal(goal: str, game: dict | None, cancel, pause_first: bool = False) -> tuple[bool, str]:
@@ -134,7 +179,7 @@ def known_step(step: str, cancel) -> tuple[bool, str] | None:
         if found is not None:
             return found.run(Context(step, ruled, cancel, None))
     tab = steamui.tab_key(step)
-    if tab and re.search(r"\b(select|open|show|controller|settings?)\b", step, re.I):
+    if tab and not steamui.is_page_request(step) and re.search(r"\b(select|open|show|controller|settings?)\b", step, re.I):
         return steamui.open_tab(tab)
     if SETTINGS.search(step) and not re.search(r"\b(game|graphics)\b", step, re.I):
         return steamui.open_settings()

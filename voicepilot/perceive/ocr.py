@@ -21,7 +21,7 @@ from voicepilot.core.tasks import abandonable
 log = logging.getLogger("voicepilot")
 
 IDLE_UNLOAD_S = 180
-MAX_WIDTH = 1920          # 4K screens are read at half size; menu text stays legible
+MAX_WIDTH = 1280          # 4K screens are read smaller; menu text stays legible and OCR stays fast
 MIN_SCORE = 0.5
 
 

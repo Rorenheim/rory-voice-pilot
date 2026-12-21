@@ -133,17 +133,26 @@ def open_site(said: str) -> tuple[bool, str]:
     return (open_url(url), f"Opening {label}.") if url else (False, "No website named.")
 
 
-SEARCH = re.compile(r"^(?:please\s+)?(?:google|search(?:\s+the\s+web|\s+online|\s+google|\s+the\s+internet)?|"
-                    r"look\s+up|find\s+online)\s+(?:for\s+|about\s+)?(?P<query>.+?)[.!?]?$", re.I)
+# Bare "search for X" is not a web search: it may be Steam library, Steam store, or the page on screen.
+SEARCH = re.compile(r"^(?:please\s+)?(?:google|search\s+(?:the\s+web|online|google|the\s+internet)|"
+                    r"look\s+up\s+online|find\s+online)\s+(?:for\s+|about\s+)?(?P<query>.+?)[.!?]?$", re.I)
+WEB_SEARCH = SEARCH
+
+
+def web_query(said: str) -> str:
+    asked = SEARCH.match((said or "").strip())
+    query = (asked.group("query") if asked else "").strip(" .!?")
+    if query.lower() in {"", "for", "about", "something", "search"}:
+        return ""
+    return query
 
 
 @skill("open_website", 'open a website or the web browser, or search the web. "target" = the site as said '
-       '(LinkedIn, YouTube, reddit.com, "browser" for just the browser). "text" = the search query if the user asked '
-       'to search, google or look something up.')
+       '(LinkedIn, YouTube, reddit.com, "browser" for just the browser). "text" = the search query only when '
+       'the user asked to google or search the web/online. Steam library or store search is steam_search.')
 def open_website(ctx: Context):
-    asked = SEARCH.match(ctx.text.strip())
-    query = asked.group("query") if asked else ""
-    if not query and ctx.field("text") and re.search(r"\b(search|google|look up)\b", ctx.text, re.I):
+    query = web_query(ctx.text)
+    if not query and ctx.field("text") and SEARCH.match(ctx.text.strip()):
         query = ctx.field("text")
     if query:
         return open_url(search_url(query)), f"Searching the web for {query}."

@@ -1,0 +1,34 @@
+# Python packages for Rory. Tested on Python 3.14, Nobara (Fedora), KDE Plasma Wayland.
+# Install the system packages first (see README): PyGObject, pycairo and dbus-python are
+# easier from your distro than from pip.
+
+# Voice
+vosk                       # wake word (small English model, downloaded separately)
+onnxruntime                # Silero VAD
+numpy
+
+# Input and system
+evdev                      # virtual keyboard and mouse (uinput), push-to-talk device
+python-xlib                # X11 helpers
+PyGObject                  # GLib / Gio (system package recommended)
+pycairo                    # progress pill drawing (system package recommended)
+dbus-python                # Bluetooth, desktop services (system package recommended)
+
+# Screen
+pillow                     # screenshots
+rapidocr-onnxruntime       # OCR for the click fallback
+
+# Tools and protocols
+mcp                        # Model Context Protocol SDK (Steam and Gamescope MCP servers)
+kwin-mcp                   # KDE desktop control on Wayland (optional; config "kwin_mcp": "off" skips it)
+websockets                 # Chrome DevTools connection
+
+# Not on pip, see README: whisper.cpp (built from source), Piper, Silero VAD model,
+# Vosk model, Ollama.
+
+# Optional, only for the Claude cloud agent (docs/models.md#cloud-agent):
+#   anthropic
+# The OpenAI provider needs no package; the ChatGPT-plan provider needs the Codex CLI (npm i -g @openai/codex).
+
+# Optional, only to fine-tune your own agent model (voicepilot/train/), on a rented GPU:
+#   unsloth, trl, datasets

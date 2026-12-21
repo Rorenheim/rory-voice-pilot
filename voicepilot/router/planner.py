@@ -41,6 +41,15 @@ _SEPARATOR = re.compile(rf"\s*({_STRONG}|{_WEAK})\s*", re.I)
 _SETTINGS = re.compile(r"\bsettings?\b", re.I)
 _CHANGE = re.compile(r"^(?:please\s+|and\s+)?(?:change|set|turn|enable|disable|switch|pick|choose|toggle|make|"
                      r"select|use|put|increase|decrease|raise|lower)\b", re.I)
+_WAKE_CRUMB = re.compile(
+    r"^\W*(?:(?:hey|hi|hay|okay|ok)\s+(?:rory|rori|rorie|lori)|air\s+rory|a\s+rory|errory|errori|rory|rori)"
+    r"\b[\s,.:;!?-]*",
+    re.I,
+)
+_WAKE_ONLY = re.compile(
+    r"^\W*(?:(?:hey|hi|hay|okay|ok)\s+)?(?:air\s+)?(?:rory|rori|errory|errori)\W*$",
+    re.I,
+)
 
 
 def _strong(separator: str) -> bool:
@@ -48,7 +57,19 @@ def _strong(separator: str) -> bool:
 
 
 def _clean(part: str) -> str:
-    return re.sub(r"^(?:and|also|then|now|please)\s+", "", part.strip(" ,.!?"), flags=re.I).strip(" ,.!?")
+    text = re.sub(r"^(?:and|also|then|now|please)\s+", "", part.strip(" ,.!?"), flags=re.I).strip(" ,.!?")
+    return strip_crumbs(text)
+
+
+def strip_crumbs(text: str) -> str:
+    """Drop leftover wake-word crumbs such as 'Air Rory' before planning."""
+    out = (text or "").strip()
+    for _ in range(3):
+        nxt = _WAKE_CRUMB.sub("", out, count=1).strip(" ,.!?")
+        if nxt == out:
+            break
+        out = nxt
+    return out.strip()
 
 
 _TAB_NAMES = ("system", "internet", "storage", "display", "audio", "controller", "keyboard", "customization",
@@ -65,19 +86,34 @@ def _tab_names() -> list[str]:
 
 
 def tab_named(part: str) -> bool:
-    """Names a Steam settings tab: "Customization", "open the Audio tab"."""
+    """Names a Steam settings tab: "Customization", "open the Audio tab", "go to Customization menu"."""
+    from voicepilot.skills import steamui
+
+    if steamui.settings_tab(part) or steamui.tab_key(part):
+        low = part.lower()
+        tab = steamui.tab_key(part)
+        if tab in steamui.PAGE_TABS and not _SETTINGS.search(part) and not re.search(
+                r"\b(tab|page|section|menu|options?)\b", low):
+            return False
+        return True
     low = re.sub(r"^(?:open|go to|select|switch to|pick|choose)\s+(?:the\s+)?", "", part.lower().strip(" ,.!?"))
-    low = re.sub(r"\s+(tab|page|section|settings?)$", "", low)
+    low = re.sub(r"\s+(tab|page|section|menu|menus|options?|settings?)$", "", low)
     return low in _tab_names()
 
 
 def _settingsy(part: str) -> bool:
-    return bool(_SETTINGS.search(part) or (tab_named(part) and re.search(r"\b(tab|page|section)\b", part, re.I)))
+    from voicepilot.skills import steamui
+
+    if _SETTINGS.search(part) or tab_named(part):
+        return True
+    if steamui.tab_key(part) and re.search(r"\b(tab|page|section|menu|options?)\b", part, re.I):
+        return True
+    return bool(re.search(r"\b(bluetooth|startup movie|wake movie|boot screen|splash screen)\b", part, re.I))
 
 
 def split(text: str) -> list[str]:
     """The request's steps, in order. One element when it is a single command."""
-    pieces = _SEPARATOR.split((text or "").strip())
+    pieces = _SEPARATOR.split(strip_crumbs(text or "").strip())
     parts: list[str] = [pieces[0]]
     strong = False  # separators with nothing between them ("and, after that") count as one
     weak = ""
@@ -96,7 +132,7 @@ def split(text: str) -> list[str]:
             parts[-1] = f"{current.rstrip()}{glue} {piece.lstrip()}"
         strong, weak = False, ""
     steps = [_clean(p) for p in parts]
-    steps = [s for s in steps if s]
+    steps = [s for s in steps if s and not _WAKE_ONLY.match(s)]
     return _join_settings(steps)[:MAX_STEPS]
 
 
@@ -105,8 +141,11 @@ def _join_settings(steps: list[str]) -> list[str]:
     out: list[str] = []
     for step in steps:
         bare_tab = tab_named(step)
-        if out and _settingsy(out[-1]) and (_settingsy(step) or _CHANGE.match(step) or bare_tab) \
-                and not re.search(r"\b(game|in[- ]game)\b", step, re.I):
+        follow = _settingsy(step) or _CHANGE.match(step) or bare_tab or bool(
+            re.search(r"\b(show|list|display)\b.+\b(bluetooth|controllers?|devices?)\b", step, re.I))
+        if out and _settingsy(out[-1]) and follow and not re.search(r"\b(game|in[- ]game)\b", step, re.I):
+            out[-1] = f"{out[-1]}, {step}"
+        elif out and re.search(r"\bsearch\b", out[-1], re.I) and re.search(r"\bsearch\b", step, re.I):
             out[-1] = f"{out[-1]}, {step}"
         else:
             out.append(step)
@@ -123,9 +162,7 @@ _SETTLE = {"open_app": 1.5, "open_game": 2.0, "open_website": 1.0, "open_steam":
 
 @skill("plan", "several actions in one request, run in order", in_prompt=False)
 def run_plan(ctx: Context):
-    from voicepilot.router import registry, router
-    from voicepilot.skills import games
-    from voicepilot.skills.common import use_gpu
+    from voicepilot.control.uinput import devices
 
     steps = ctx.intent.get("steps") or split(ctx.text)
     record = [{"step": i + 1, "text": text, "status": "pending"} for i, text in enumerate(steps)]
@@ -133,6 +170,18 @@ def run_plan(ctx: Context):
     log.info("plan: %s", steps)
     said: list[str] = []
     finished: list[str] = []
+    devices.hold_pad()
+    try:
+        return _run_plan_steps(ctx, steps, record, said, finished)
+    finally:
+        devices.release_pad()
+
+
+def _run_plan_steps(ctx: Context, steps, record, said, finished):
+    from voicepilot.router import registry, router
+    from voicepilot.skills import games
+    from voicepilot.skills.common import use_gpu
+
     for i, text in enumerate(steps):
         ctx.token.check()
         entry = record[i]
@@ -148,7 +197,15 @@ def run_plan(ctx: Context):
             return False, _summary(i, steps, found.message)
         target = registry.get(found.skill)
         ok, message = False, f'no skill for "{text}"'
-        if target is not None and found.skill not in ("research", "screen_task"):
+        from voicepilot.skills import action_cache
+
+        cached = action_cache.lookup(text) if found.skill in action_cache._CACHEABLE else None
+        if cached and not action_cache.matches_route(cached, found.skill, found.intent):
+            cached = None
+        if cached:
+            entry["cache"] = True
+            ok, message = action_cache.replay(cached)
+        if not ok and target is not None and found.skill not in ("research", "screen_task"):
             ctx.token.check()
             try:
                 ok, message = target.run(Context(text, found.intent, ctx.token, ctx.progress, ctx.trace))
@@ -165,7 +222,11 @@ def run_plan(ctx: Context):
                 entry["repaired"] = {"from": text, "to": fixed}
                 text = fixed
                 ok, message = again_skill.run(Context(text, again.intent, ctx.token, ctx.progress, ctx.trace))
-        if not ok:
+        if not ok and _steam_retry(found.skill, text):
+            entry["fallback"] = {"skill": found.skill, "result": message, "retry": "steam"}
+            ctx.progress.step(i + 1, len(steps), f"Retrying in Steam: {text}")
+            ok, message = _steam_retry_run(text)
+        if not ok and not _known_steam(found.skill, text):
             # No ready-made skill, or it didn't work: work this step out on the screen.
             entry["fallback"] = {"skill": found.skill, "result": message}
             entry["skill"] = "explore"
@@ -175,11 +236,61 @@ def run_plan(ctx: Context):
         if not ok:
             return False, _summary(i, steps, message)
         finished.append(f"{text} -> {message}")
+        if ok:
+            from voicepilot.skills import action_cache, steam_settings
+
+            resolved = steam_settings.match_request(text) if found.skill == "steam_setting" else None
+            action_cache.store(text, found.skill, found.intent, message, resolved=resolved)
         if message:
             said.append(message)
         if i + 1 < len(steps) and ctx.token.wait(_SETTLE.get(found.skill, 0.35)):
             ctx.token.check()
     return True, " ".join(said) or f"Done, {len(steps)} steps."
+
+
+_STEAM_SKILLS = {"steam_settings", "steam_setting", "open_steam", "steam_page", "steam_ui", "steam_input",
+                 "steam_client", "gamescope"}
+
+
+def _known_steam(skill: str, text: str) -> bool:
+    if skill in _STEAM_SKILLS:
+        return True
+    from voicepilot.skills import steam_settings, steamui
+
+    return bool(steamui.settings_tab(text) or steam_settings.looks_like_setting(text)
+                or steam_settings.match_request(text)
+                or re.search(r"\b(settings?|steam|gamescope|fps limit|vrr)\b", text, re.I))
+
+
+def _steam_retry(skill: str, text: str) -> bool:
+    from voicepilot.skills import steamdom
+
+    return _known_steam(skill, text) and steamdom.available()
+
+
+def _steam_retry_run(text: str) -> tuple[bool, str]:
+    from voicepilot.skills import steam_agent, steam_settings, steamui
+    from voicepilot.skills.common import use_gpu
+
+    if re.search(r"\b(close|leave|exit)\b.+\bsettings?\b", text, re.I):
+        return steamui.close_settings()
+    if not steamui.is_page_request(text) and (
+            steam_settings.looks_like_setting(text) or steam_settings.match_request(text)
+            or steamui.settings_tab(text) or re.search(r"\bsettings?\b", text, re.I)):
+        if re.search(r"\b(change|set|turn|enable|disable|switch|pick|choose|select|toggle|make|different|another|"
+                     r"asked|instead|not to)\b",
+                     text, re.I):
+            return steam_settings.change(text, use_gpu())
+        tab = steamui.settings_tab(text) or steamui.tab_key(text)
+        if tab:
+            label = (steamui.TABS.get(tab) or {}).get("label") or tab
+            from voicepilot.skills import steamdom
+
+            if steamdom.open_settings_tab(label):
+                return True, f"Opened Steam {label} settings."
+            return steamui.open_tab(tab)
+        return steamui.open_settings()
+    return steam_agent.run(text, use_gpu())
 
 
 def explore(goal: str, request: str, finished: list[str]) -> tuple[bool, str]:

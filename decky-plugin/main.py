@@ -159,6 +159,26 @@ class Plugin:
     async def models(self):
         return await _relay("models")
 
+    async def cloud_status(self):
+        return await _relay("cloud_status", timeout=20)
+
+    async def cloud_set(self, provider: str | None = None, model: str | None = None, key: str = "",
+                        key_for: str = "", effort: str | None = None):
+        params = {"key": str(key or ""), "key_for": str(key_for or "")}
+        if provider is not None:
+            params["provider"] = str(provider)
+        if model is not None:
+            params["model"] = str(model)
+        if effort is not None:
+            params["effort"] = str(effort)
+        return await _relay("cloud_set", params, timeout=20)
+
+    async def cloud_login(self):
+        return await _relay("cloud_login", timeout=40)
+
+    async def cloud_logout(self, provider: str = ""):
+        return await _relay("cloud_logout", {"provider": str(provider or "")}, timeout=20)
+
     async def say(self, text: str = ""):
         return await _relay("say", {"text": str(text or "")})
 

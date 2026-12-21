@@ -41,6 +41,8 @@ Game: {game}
 Session: {session}
 {hints}
 If the control is visible, click it. Prefer click, key, or pad over wait.
+In Game Mode the controller stays connected for this whole request: keep using pad
+instead of switching between mouse and pad from step to step.
 click/right_click: x,y in 0-1000 image coords. target = visible label.
 key: esc, enter, down, tab, back. pad: a, b, start, dup, ddown.
 done: this step is finished. fail: impossible.
@@ -129,6 +131,7 @@ def run(goal: str, game: dict | None, use_gpu: bool, cancel: threading.Event,
     last_digest = ""
     empty_looks = 0
     max_steps = max(1, min(8, int(cfg.get("vision_max_steps") or 8)))
+    devices.hold_pad()
     try:
         if pause_first:
             devices.key("esc")
@@ -257,4 +260,5 @@ def run(goal: str, game: dict | None, use_gpu: bool, cancel: threading.Event,
             time.sleep(0.9 if action != "wait" else 1.5)  # let the menu animate
         return False, "Ran out of steps."
     finally:
+        devices.release_pad()
         llm.unload(model)  # the vision model only; the text model stays warm

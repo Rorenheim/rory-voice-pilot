@@ -207,6 +207,17 @@ def replay(entry: dict, use_gpu: bool) -> tuple[bool, str]:
         hint = f"The user showed this once; it ended on Steam page {macro['final_route']}." if macro.get("final_route") else ""
         running = games.running()
         return agent.run(name, running[0] if running else None, use_gpu, hints=hint)
+    devices.hold_pad()
+    try:
+        return _replay_steps(entry, steps, name, token, progress)
+    finally:
+        devices.release_pad()
+
+
+def _replay_steps(entry, steps, name, token, progress) -> tuple[bool, str]:
+    from voicepilot.control.uinput import devices
+    from voicepilot.skills import agent, games, steamui
+
     previous_t = None
     for index, step in enumerate(steps, 1):
         token.check()

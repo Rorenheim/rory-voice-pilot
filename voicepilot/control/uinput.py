@@ -71,21 +71,21 @@ def typeable(text: str) -> bool:
 
 
 class Devices:
-    """Created on first use and kept: a new uinput device takes a moment to be picked up."""
+    """Keyboard and pointer stay up. The virtual pad is held for a whole command thread."""
 
     def __init__(self):
         self._lock = threading.Lock()
         self._kbd: UInput | None = None
         self._ptr: UInput | None = None
         self._pad: UInput | None = None
+        self._pad_holds = 0
 
     def start(self) -> None:
-        """Create the virtual pad, and keyboard/pointer, before Steam or a game chooses devices."""
+        """Create keyboard/pointer, and Gamescope libei, before Steam or a game chooses devices.
+
+        The virtual pad stays down until a command thread holds it, so Steam does not see a
+        controller connect and disconnect on every model step."""
         with self._lock:
-            try:
-                self._gamepad()
-            except OSError:
-                log.exception("could not create the virtual gamepad")
             if live_session.session() == "gamescope":
                 pass
             else:
@@ -99,6 +99,33 @@ class Devices:
                 log.info("gamescope libei input ready")
             else:
                 log.warning("gamescope libei input was not ready; will retry on first use")
+
+    def hold_pad(self) -> None:
+        """Connect the virtual pad and keep it until release_pad()."""
+        with self._lock:
+            self._pad_holds += 1
+            try:
+                self._gamepad()
+            except Exception:  # noqa: BLE001 - missing /dev/uinput must not abort the command
+                log.exception("could not create the virtual gamepad")
+
+    def release_pad(self) -> None:
+        """Drop one hold. The pad disconnects only when the last holder lets go."""
+        with self._lock:
+            if self._pad_holds > 0:
+                self._pad_holds -= 1
+            if self._pad_holds == 0:
+                self._close_pad_locked()
+
+    def drop_idle_pad(self) -> None:
+        """Disconnect a pad that was created mid-thread and is no longer held."""
+        with self._lock:
+            if self._pad_holds == 0:
+                self._close_pad_locked()
+
+    def pad_held(self) -> bool:
+        with self._lock:
+            return self._pad is not None
 
     def _ei(self) -> bool:
         return live_session.session() == "gamescope" and gamescope_input.start(timeout=2.5)
@@ -148,6 +175,7 @@ class Devices:
                 version=0x0110,
                 bustype=e.BUS_USB,
             )
+            log.info("virtual gamepad connected")
             time.sleep(0.6)
         return self._pad
 
@@ -370,14 +398,27 @@ class Devices:
             return True, f"Pressed {token}."
         return False, f'Unknown controller input "{goal}".'
 
+    def _close_pad_locked(self) -> None:
+        pad, self._pad = self._pad, None
+        if pad is None:
+            return
+        try:
+            pad.close()
+        except OSError:
+            pass
+        log.info("virtual gamepad disconnected")
+
     def close(self) -> None:
-        for dev in (self._kbd, self._ptr, self._pad):
-            if dev is not None:
-                try:
-                    dev.close()
-                except OSError:
-                    pass
-        self._kbd = self._ptr = self._pad = None
+        with self._lock:
+            self._pad_holds = 0
+            for dev in (self._kbd, self._ptr):
+                if dev is not None:
+                    try:
+                        dev.close()
+                    except OSError:
+                        pass
+            self._kbd = self._ptr = None
+            self._close_pad_locked()
         gamescope_input.stop()
 
 

@@ -19,7 +19,6 @@ _SPEECH_CHUNKS = 2       # loud chunks in a row that count as speech
 _VAD_ON, _VAD_OFF = 0.5, 0.35
 _COMMAND_SPEECH_S = 0.9  # after this much speech, a short silence ends the command
 _ENERGY_END_S = 1.3      # end silence for the energy fallback (it cannot tell pauses from noise)
-
 _TAIL_WAIT_S = 0.6       # how long a pause may wait for the "did they finish?" check
 _TAIL_MAX_S = 2.0        # longest pause allowed when the last words sound unfinished
 # Last words that mean the sentence goes on ("open steam and", "type hello to").
@@ -55,7 +54,8 @@ class Capture:
     def active(self) -> bool:
         return self._active
 
-    def start(self, prebuffer_s: float = 0.0, hold: bool = False) -> None:
+    def start(self, prebuffer_s: float = 0.0, hold: bool = False, wait_s: float | None = None,
+              nothing_s: float | None = None) -> None:
         with self._lock:
             if self._active:
                 return
@@ -70,7 +70,8 @@ class Capture:
             cfg = config.load()
             self._max_s = float(cfg["max_record_s"])
             self._end_s = float(cfg["end_silence_s"])      # quiet this long after a command = done
-            self._wait_s = float(cfg["start_silence_s"])   # pause allowed after "Hey Rory" alone
+            self._wait_s = float(cfg["start_silence_s"] if wait_s is None else wait_s)
+            self._nothing_s = float(_NO_SPEECH_S if nothing_s is None else nothing_s)
             self._speech_s = 0.0
             self._speaking = False
             self._tail = None  # None | "pending" | "unfinished" | "finished", per pause
@@ -139,7 +140,7 @@ class Capture:
                     pass  # "...and" / "...then": a breath, keep listening
                 else:
                     done = "silence"
-            elif not self._heard and self._elapsed >= _NO_SPEECH_S:
+            elif not self._heard and self._elapsed >= self._nothing_s:
                 done = "nothing"
             elif self._elapsed >= self._max_s:
                 done = "limit"

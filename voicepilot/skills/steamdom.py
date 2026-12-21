@@ -18,6 +18,7 @@ import asyncio
 import json
 import logging
 import os
+import re
 import time
 
 from voicepilot.core import config
@@ -48,10 +49,17 @@ _SNAPSHOT_JS = r"""
     return { mode: 'menu', items: options.map((e, i) => ({ id: 'o' + i, role: 'option',
       label: firstLine(e.innerText), on: e.getAttribute('aria-selected') === 'true' })) };
   }
-  const root = document.querySelector('.DialogBody') || document.querySelector('[role=main]') || document.body;
+  const visDlg = [...document.querySelectorAll('.DialogBody')].find(vis);
+  const dlgText = visDlg ? (visDlg.innerText || '') : '';
+  const powerDlg = /suspend system|turn off system|restart system|exit steam/i.test(dlgText);
+  const dialogRoot = visDlg && (visDlg.parentElement || visDlg);
+  const root = (visDlg && !powerDlg) ? dialogRoot : (document.querySelector('[role=main]') || document.body);
   const sel = '[role=checkbox],[role=radio],[role=switch],[role=combobox],[role=slider],[role=button],' +
               '[role=tab],[role=link],[role=menuitem],button,input,[role=heading],.DialogButton';
   const all = [...root.querySelectorAll(sel)].filter(vis);
+  for (const e of document.querySelectorAll('input[type=search], input[placeholder], textarea')) {
+    if (vis(e) && !all.includes(e)) all.push(e);
+  }
   const tabs = [...document.querySelectorAll('.PageListColumn [role=tab]')].filter(vis);
   const out = [];
   let section = '';
@@ -63,6 +71,10 @@ _SNAPSHOT_JS = r"""
     let label = e.getAttribute('aria-label') || firstLine(e.innerText);
     let value = '';
     let desc = '';
+    if (e.tagName === 'INPUT' || e.tagName === 'TEXTAREA') {
+      label = label || e.getAttribute('placeholder') || e.getAttribute('type') || 'Search';
+      value = e.value || '';
+    }
     if (role === 'combobox') { value = label; label = ''; }
     if (!label || role === 'combobox' || role === 'checkbox' || role === 'switch' || role === 'slider' || role === 'radio') {
       let p = e.parentElement;
@@ -72,6 +84,7 @@ _SNAPSHOT_JS = r"""
       }
     }
     if (!label && !value) continue;
+    if (/^\d{1,2}:\d{2}\s*(AM|PM)?$/i.test(label)) continue;
     const id = 'c' + (n++);
     e.setAttribute('data-rory', id);
     const item = { id, role, label: label.slice(0, 60), section: section.slice(0, 40) };
@@ -85,7 +98,7 @@ _SNAPSHOT_JS = r"""
     }
     out.push(item);
   }
-  return { mode: 'page', items: out.slice(0, 90),
+  return { mode: 'page', items: out.slice(0, 140),
            tabs: tabs.map(t => ({ label: firstLine(t.innerText), on: t.getAttribute('aria-selected') === 'true' })) };
 })()
 """
@@ -97,6 +110,16 @@ _ACT_JS = r"""
   if (hits.length !== 1) return hits.length ? 'ambiguous' : 'missing';
   const e = hits[0];
   e.scrollIntoView({ block: 'center' });
+  if (action === 'type') {
+    e.focus();
+    const proto = e.tagName === 'TEXTAREA' ? window.HTMLTextAreaElement.prototype : window.HTMLInputElement.prototype;
+    const setter = Object.getOwnPropertyDescriptor(proto, 'value');
+    if (setter && setter.set) setter.set.call(e, value);
+    else e.value = value;
+    e.dispatchEvent(new Event('input', { bubbles: true }));
+    e.dispatchEvent(new Event('change', { bubbles: true }));
+    return 'ok';
+  }
   if (action === 'slider') {
     const r = e.getBoundingClientRect();
     const min = parseFloat(e.getAttribute('aria-valuemin') || '0'), max = parseFloat(e.getAttribute('aria-valuemax') || '100');
@@ -163,7 +186,7 @@ def listing(snap: dict) -> str:
         state = ""
         if "on" in item:
             state = " (ON)" if item["on"] else " (off)"
-        if item.get("value") and item["role"] in ("combobox", "slider"):
+        if item.get("value") and item["role"] in ("combobox", "slider", "input"):
             state += f" = {item['value']}" + (f" [{item.get('min')}..{item.get('max')}]" if item["role"] == "slider" else "")
         desc = f" — {item['desc']}" if item.get("desc") else ""
         out.append(f"{item['id']}: {item['role']} \"{item['label']}\"{state}{desc}")
@@ -224,8 +247,135 @@ def go(page: str) -> bool:
     return ok
 
 
+def dismiss_dialog() -> bool:
+    """Close a leftover settings dialog (proxy, etc.) without touching Power."""
+    body = steamui.visible_text().lower()
+    snap = snapshot()
+    labels = {(i.get("label") or "").lower() for i in snap.get("items") or []}
+    if labels & {"suspend system", "turn off system", "restart system", "exit steam"} or \
+            "suspend system" in body:
+        back()
+        time.sleep(0.3)
+        return True
+    dialog = ("proxy settings" in body or "continue" in labels or "cancel" in labels) and \
+             bool(labels & {"enable http proxy", "continue", "cancel"})
+    if not dialog and "proxy settings" not in body:
+        return False
+    cancel = next((i for i in snap.get("items") or [] if (i.get("label") or "").lower() == "cancel"), None)
+    if cancel and act(cancel["id"]).startswith("ok"):
+        time.sleep(0.3)
+        return True
+    if steamui.click_label("Cancel"):
+        time.sleep(0.3)
+        return True
+    back()
+    time.sleep(0.3)
+    return True
+
+
+def open_nested(label: str) -> bool:
+    """Open a nested settings page or dialog by its button label."""
+    snap = snapshot()
+    want = (label or "").strip().lower()
+    item = next((i for i in snap.get("items") or [] if (i.get("label") or "").strip().lower() == want), None)
+    if item is None:
+        item = next((i for i in snap.get("items") or [] if want and want in (i.get("label") or "").lower()), None)
+    if item is None:
+        return False
+    before = listing(snap)
+    if not act(item["id"]).startswith("ok"):
+        return False
+    deadline = time.monotonic() + 2.0
+    while time.monotonic() < deadline:
+        time.sleep(0.2)
+        if listing(snapshot()) != before:
+            return True
+    return True
+
+
+def tab_from_route(route: str = "") -> str:
+    """Settings tab name for a Steam route, including nested pages under that tab."""
+    route = route or steamui.current_route() or ""
+    if not route.startswith("/settings"):
+        return ""
+    best = ""
+    best_len = 0
+    for tab in load_catalog().get("tabs") or []:
+        tab_route = str(tab.get("route") or "")
+        label = str(tab.get("label") or "")
+        if tab_route and (route == tab_route or route.startswith(tab_route.rstrip("/") + "/")):
+            if len(tab_route) > best_len:
+                best, best_len = label, len(tab_route)
+    if best:
+        return best
+    slug = route.rstrip("/").split("/")[-1].replace("-", " ").replace("_", " ")
+    for tab in load_catalog().get("tabs") or []:
+        label = str(tab.get("label") or "")
+        if label.lower() == slug or label.lower().replace(" & ", " ") == slug:
+            return label
+    return ""
+
+
+def on_settings_tab(label: str) -> bool:
+    want = (label or "").strip().lower()
+    if not want:
+        return False
+    current = tab_from_route().lower()
+    if current == want:
+        return True
+    route = (steamui.current_route() or "").lower()
+    compact = re.sub(r"[^a-z0-9]+", "", want)
+    return bool(compact) and compact in re.sub(r"[^a-z0-9]+", "", route)
+
+
+def restore_settings(tab: str, nested: str = "") -> bool:
+    """Return to a settings tab (and nested page) after a click left that context."""
+    dismiss_dialog()
+    route = steamui.current_route() or ""
+    if route.startswith("/settings/") and route.count("/") > 2:
+        back()
+        time.sleep(0.3)
+        dismiss_dialog()
+    if not open_settings_tab(tab):
+        return False
+    if nested:
+        snap = snapshot()
+        still_parent = any((i.get("label") or "").strip().lower() == nested.strip().lower()
+                           and i.get("role") in ("button", "link") for i in snap.get("items") or [])
+        if still_parent and not open_nested(nested):
+            return False
+    return True
+
+
+def refresh_tab(label: str) -> None:
+    """Update one catalog tab from the live page after downloads or nested changes."""
+    catalog = load_catalog()
+    tabs = catalog.get("tabs") or []
+    snap = snapshot()
+    live = _controls_from(snap)
+    if not live:
+        return
+    for tab in tabs:
+        if str(tab.get("label") or "").lower() != (label or "").strip().lower():
+            continue
+        nested = [c for c in tab.get("controls") or [] if c.get("nested")]
+        tab["controls"] = live + nested
+        tab["route"] = snap.get("route") or tab.get("route") or ""
+        try:
+            with open(CATALOG, "w", encoding="utf-8") as handle:
+                json.dump(catalog, handle, indent=1)
+        except OSError:
+            log.exception("steam catalog refresh failed")
+        return
+
+
 def open_settings_tab(label: str) -> bool:
     """Open a settings tab by its visible name (Customization, Display, …)."""
+    dismiss_dialog()
+    route = steamui.current_route() or ""
+    if route.startswith("/settings/") and route.count("/") > 2:
+        back()
+        time.sleep(0.35)
     if not (steamui.current_route() or "").startswith("/settings"):
         steamui.navigate("/settings")
         time.sleep(0.6)
@@ -246,9 +396,73 @@ def open_settings_tab(label: str) -> bool:
 
 
 # ---- settings catalog --------------------------------------------------------------
+_SKIP_NESTED = re.compile(
+    r"\b(delete|remove|forget|reset|factory|sign out|log out|uninstall|power|points shop|faq|"
+    r"offline mode|add controller|add game|pair steam link|check for updates|diagnostics|"
+    r"create report|third-party|licenses|visit the)\b",
+    re.I,
+)
+_NESTED = re.compile(
+    r"^(details|show advanced settings|advanced settings|configure|manage|screenshot management|"
+    r"toolbar preferences|steam networking|enable advanced host options|enable advanced client options|"
+    r"show notification toasts.*|set\.\.\.|edit)$",
+    re.I,
+)
+
+
+def _controls_from(snap: dict, nested: str = "") -> list[dict]:
+    controls = []
+    for item in snap.get("items") or []:
+        if item.get("role") == "tab":
+            continue
+        row = {k: v for k, v in item.items() if k in ("role", "label", "section", "desc")}
+        if nested:
+            row["nested"] = nested
+        controls.append(row)
+    return controls
+
+
+def _crawl_nested(tab: str, snap: dict) -> list[dict]:
+    extra: list[dict] = []
+    seen = set()
+    buttons = [i for i in snap.get("items") or []
+               if i.get("role") in ("button", "link") and _NESTED.match((i.get("label") or "").strip())
+               and not _SKIP_NESTED.search(i.get("label") or "")]
+    # One Details page is enough; controller rows repeat the same nested controls.
+    unique = []
+    for item in buttons:
+        key = (item.get("label") or "").lower()
+        if key in seen and key == "details":
+            continue
+        seen.add(key)
+        unique.append(item)
+    for item in unique[:8]:
+        label = item.get("label") or ""
+        before = listing(snapshot())
+        live = next((i for i in snapshot().get("items") or []
+                     if (i.get("label") or "") == label and i.get("role") == item.get("role")), None)
+        if live is None or not act(live["id"]).startswith("ok"):
+            continue
+        time.sleep(0.45)
+        nested = snapshot()
+        if listing(nested) == before:
+            continue
+        extra.extend(_controls_from(nested, nested=label))
+        # Leave the nested page. Dialogs use Cancel; pages use Back.
+        if not dismiss_dialog():
+            back()
+        time.sleep(0.4)
+        if not open_settings_tab(tab):
+            break
+        time.sleep(0.25)
+        dismiss_dialog()
+    return extra
+
+
 def crawl_settings() -> dict:
-    """Visit every settings tab and record its sections and controls. Takes ~15-25 s."""
+    """Visit every settings tab and nested page, then record sections and controls."""
     before = steamui.current_route() or "/library/home"
+    dismiss_dialog()
     steamui.navigate("/settings")
     time.sleep(1.0)
     tabs = [t["label"] for t in snapshot().get("tabs") or []]
@@ -257,17 +471,29 @@ def crawl_settings() -> dict:
         if not open_settings_tab(tab):
             continue
         time.sleep(0.4)
+        dismiss_dialog()
         snap = snapshot()
-        controls = [{k: v for k, v in item.items() if k in ("role", "label", "section", "desc")}
-                    for item in snap.get("items") or [] if item.get("role") != "tab"]
+        controls = _controls_from(snap)
+        controls.extend(_crawl_nested(tab, snap))
+        dismiss_dialog()
         catalog["tabs"].append({"label": tab, "route": snap.get("route") or "", "controls": controls})
-    steamui.navigate(before)
+    steamui.navigate(before if before.startswith("/") else "/library/home")
     os.makedirs(os.path.dirname(CATALOG), exist_ok=True)
     with open(CATALOG, "w", encoding="utf-8") as handle:
         json.dump(catalog, handle, indent=1)
     log.info("steam catalog: %d tabs, %d controls", len(catalog["tabs"]),
              sum(len(t["controls"]) for t in catalog["tabs"]))
     return catalog
+
+
+def fingerprint() -> str:
+    """Cheap Steam UI fingerprint: route plus visible control labels."""
+    try:
+        snap = snapshot()
+    except Exception:  # noqa: BLE001
+        return steamui.current_route() or ""
+    labels = [f"{i.get('role')}:{i.get('label')}" for i in snap.get("items") or []]
+    return (snap.get("route") or "") + "|" + "|".join(labels[:80])
 
 
 def load_catalog() -> dict:
@@ -309,7 +535,9 @@ def catalog_lines() -> list[str]:
                     "slider": "slider"}.get(role, "button" if role in ("button", "link") else "")
             if not kind or not control.get("label"):
                 continue
-            key = (control.get("section") or "", kind if kind == "choice" else f"{kind}:{control['label']}")
+            nest = control.get("nested") or ""
+            section = " / ".join(p for p in (nest, control.get("section") or "") if p)
+            key = (section, kind if kind == "choice" else f"{kind}:{control['label']}")
             if key not in groups:
                 groups[key] = []
                 order.append(key)

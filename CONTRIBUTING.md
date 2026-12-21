@@ -1,0 +1,30 @@
+# Contributing
+
+Thanks for looking. Small, honest changes are best.
+
+## Before you open a pull request
+
+1. Run the tests: `python3 -m unittest discover -s tests`
+2. If you changed anything the agent sees (tool descriptions, prompts, the loop, a new tool), run the held-out benchmark with the same model before and after, and put both numbers in the pull request. See [docs/benchmarks.md](docs/benchmarks.md). A change that helps one scripted scenario and hurts the held-out score is a bad change.
+3. Don't add model files, binaries or anyone's recordings. Models are downloaded by the user.
+4. Don't paste in code you didn't write or don't have the right to license under Apache-2.0.
+
+## What helps most
+
+- Other distros and desktops (GNOME, Hyprland, SteamOS)
+- Other languages
+- Tests that fail for real reasons
+- Benchmark results on other hardware, with the hardware, models and seed written down
+- Corrections to [THIRD_PARTY.md](THIRD_PARTY.md) if I got a license wrong
+
+## Style
+
+Plain code, comments that say why. Keep the memory policy in [docs/architecture.md](docs/architecture.md): a change must not make the game stutter.
+
+## Licenses of contributions
+
+By sending a pull request you agree your code is released under the Apache License 2.0 (as in [LICENSE](LICENSE)) and your documentation under CC BY 4.0.
+
+## Security
+
+If you find a way to make Rory do something it shouldn't (skip an approval, spend money, send a message), please report it privately through the repository's security advisory page first.

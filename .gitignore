@@ -5,3 +5,8 @@ vendor/
 bin/
 *.so
 .pytest_cache/
+.venv/
+venv/
+node_modules/
+*.wav
+*.log

@@ -125,6 +125,16 @@ def prewarm(use_gpu: bool) -> None:
 def chat(model: str, messages: list[dict], schema: dict, use_gpu: bool, timeout: float = 120,
          keep_alive: int | str | None = None, num_ctx: int = 2048, num_predict: int = 1536,
          attempts: int = 2) -> dict:
+    if any(m.get("images") for m in messages):
+        from voicepilot import cloud
+
+        if cloud.active():  # screenshot calls go to the cloud model when one is set; text-only calls stay local
+            try:
+                return cloud.json_call(messages, schema, num_predict=num_predict, timeout=timeout)
+            except cloud.CloudError as error:
+                if not cloud.fallback_local():
+                    raise RuntimeError(str(error)) from error
+                log.warning("cloud vision call failed, using the local model: %s", error)
     body = {
         "model": model,
         "messages": messages,
@@ -209,6 +219,12 @@ def agent_model() -> str:
     """Multi-step, screen and repair work: the stronger (vision) model the user picked."""
     cfg = config.load()
     return str(cfg.get("agent_model") or cfg.get("vision_model") or action_model())
+
+
+def vision_model() -> str:
+    """Screenshot looks only. Kept off the 4B action path."""
+    cfg = config.load()
+    return str(cfg.get("vision_model") or "qwen3.5:4b")
 
 
 def installed_models() -> list[str]:

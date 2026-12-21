@@ -21,6 +21,7 @@ const rpc = {
   status: callable("status"),
   nextEvents: callable("next_events"),
   setConfig: callable("set_config"),
+  models: callable("models"),
   learnPtt: callable("learn_ptt"),
   cancel: callable("cancel"),
   listen: callable("listen"),
@@ -44,11 +45,21 @@ const rpc = {
   memory: callable("memory"),
   memoryChange: callable("memory_change"),
   help: callable("help"),
+  setupQuestions: callable("setup_questions"),
+  setupAnswer: callable("setup_answer"),
+  knows: callable("knows"),
+  gaps: callable("gaps"),
+  reminders: callable("reminders"),
+  reminderCancel: callable("reminder_cancel"),
   notes: callable("notes"),
   noteSave: callable("note_save"),
   noteDelete: callable("note_delete"),
   noteShow: callable("note_show"),
   noteHide: callable("note_hide"),
+  cloudStatus: callable("cloud_status"),
+  cloudSet: callable("cloud_set"),
+  cloudLogin: callable("cloud_login"),
+  cloudLogout: callable("cloud_logout"),
 };
 const titleClass = staticClasses && staticClasses.Title ? staticClasses.Title : "";
 
@@ -267,6 +278,9 @@ function MainPage(props) {
     h(PanelSection, { title: "More" },
       h(Button, { onClick: () => go("notes") }, "Notes"),
       h(Button, { onClick: () => go("help") }, "What can Rory do?"),
+      h(Button, { onClick: () => go("setup") }, "Set up Rory / What Rory knows"),
+      h(Button, { onClick: () => go("reminders") }, "Reminders"),
+      h(Button, { onClick: () => go("gaps") }, "Couldn't do"),
       h(Button, { onClick: () => go("tasks") }, "Tasks"),
       h(Button, { onClick: () => go("memory") }, "Memory"),
       h(Button, { onClick: () => go("system") }, "My system"),
@@ -418,9 +432,95 @@ const KEEP = [
   { data: "10m", label: "10 minutes" },
 ];
 
+// ------------------------------------------------------------------ cloud agent
+const CLOUD_PROVIDERS = [
+  { data: "", label: "Local (Ollama)" },
+  { data: "anthropic", label: "Claude (Anthropic API key)" },
+  { data: "openai", label: "OpenAI (API key)" },
+  { data: "codex", label: "ChatGPT plan (Codex CLI)" },
+];
+const CLOUD_EFFORTS = [
+  { data: "low", label: "Low (fastest)" },
+  { data: "medium", label: "Medium" },
+  { data: "high", label: "High (slowest)" },
+];
+
+function CloudSection() {
+  const [cs, setCs] = useState(null);
+  const [key, setKey] = useState("");
+  const [login, setLogin] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const load = async () => { const r = await rpc.cloudStatus(); if (r && r.ok) setCs(r.data); };
+  useEffect(() => { load(); }, []);
+  const run = async (fn) => {
+    setBusy(true);
+    try {
+      const r = await fn();
+      if (r && !r.ok) toast("Rory", r.error || "That didn't work.");
+      else if (r && r.data && r.data.providers) setCs(r.data);
+      return r;
+    } finally { setBusy(false); }
+  };
+  if (!cs) return h(PanelSection, { title: "Cloud agent" }, h(Text, { dim: true }, "Loading…"));
+  const p = cs.provider;
+  const info = p ? cs.providers[p] : null;
+  let state = "The agent runs on this PC.";
+  if (p === "codex") {
+    state = !info.installed ? "Codex CLI isn't installed. On the desktop run: npm i -g @openai/codex"
+      : info.ready ? "Signed in with ChatGPT." : "Not signed in yet.";
+  } else if (p) {
+    state = info.ready ? `Key saved (${info.key})${info.from_env ? " from the environment" : ""}.` : "No API key yet.";
+  }
+  const children = [
+    h(PanelSectionRow, { key: "p" }, h(DropdownItem, {
+      label: "Main agent runs on",
+      description: "Multi-step requests and screen reading. Quick commands stay local.",
+      rgOptions: CLOUD_PROVIDERS, selectedOption: p,
+      onChange: (opt) => { setLogin(null); setKey(""); run(() => rpc.cloudSet(opt.data, null, "", "", null)); },
+    })),
+    h(Text, { key: "s", dim: !(info && info.ready) }, state + (p && !cs.active ? " Using the local model until then." : "")),
+  ];
+  if (p === "anthropic" || p === "openai") {
+    children.push(h(PanelSectionRow, { key: "k" }, h(TextField, {
+      label: p === "anthropic" ? "Anthropic API key (console.anthropic.com)" : "OpenAI API key",
+      value: key, bIsPassword: true, onChange: (e) => setKey(e && e.target ? e.target.value : ""),
+    })));
+    children.push(h(Button, { key: "ks", disabled: busy || !key.trim(),
+      onClick: async () => { const r = await run(() => rpc.cloudSet(null, null, key.trim(), p, null)); if (r && r.ok) setKey(""); } },
+      "Save key"));
+    if (info.key && !info.from_env) children.push(h(Button, { key: "kc", disabled: busy,
+      onClick: () => run(() => rpc.cloudLogout(p)) }, "Remove key"));
+  }
+  if (p === "codex" && info.installed) {
+    if (!info.ready) children.push(h(Button, { key: "l", disabled: busy, onClick: async () => {
+      const r = await run(() => rpc.cloudLogin());
+      if (r && r.ok) setLogin(r.data);
+    } }, "Sign in with ChatGPT"));
+    if (login && !info.ready) {
+      children.push(h(Text, { key: "lu" }, `On your phone or PC open ${login.url}` + (login.code ? ` and enter ${login.code}` : "")));
+      children.push(h(Button, { key: "lr", disabled: busy, onClick: load }, "I've signed in"));
+    }
+    if (info.ready) children.push(h(Button, { key: "lo", disabled: busy, onClick: () => run(() => rpc.cloudLogout("codex")) }, "Sign out"));
+  }
+  if (p) {
+    children.push(h(PanelSectionRow, { key: "e" }, h(DropdownItem, {
+      label: "Thinking effort", description: `Model: ${cs.model || "provider default"}`,
+      rgOptions: CLOUD_EFFORTS, selectedOption: cs.effort || "low",
+      onChange: (opt) => run(() => rpc.cloudSet(p, null, "", "", opt.data)),
+    })));
+    children.push(h(Text, { key: "n", dim: true },
+      "Screenshots and what you ask are sent to the provider. API keys are billed per use; a ChatGPT plan uses its own limits and is slower (a few seconds per step)."));
+  }
+  return h(PanelSection, { title: "Cloud agent" }, ...children);
+}
+
 function SettingsPage(props) {
   const { st, refresh } = props;
   const [learning, setLearning] = useState(false);
+  const [models, setModels] = useState([]);
+  useEffect(() => { rpc.models().then((r) => setModels((r && r.ok && r.data.installed) || [])); }, []);
+  const modelOptions = (current) => (models.length ? models : [current]).filter(Boolean)
+    .map((m) => ({ data: m, label: m }));
   const set = async (changes) => { await rpc.setConfig(changes); refresh(); };
   const ptt = st.ptt && st.ptt.codes && st.ptt.codes.length
     ? `${st.ptt.codes.length} button(s) on ${st.ptt.device || "any device"}. Press once and speak; press again to stop or cancel.`
@@ -469,6 +569,18 @@ function SettingsPage(props) {
         ],
         selectedOption: st.hud_scale || 1.0,
         onChange: (opt) => set({ hud_scale: opt.data }),
+      }))),
+    h(CloudSection, null),
+    h(PanelSection, { title: "Models" },
+      h(PanelSectionRow, null, h(DropdownItem, {
+        label: "Quick commands", description: "One-line commands. Small = fast.",
+        rgOptions: modelOptions(st.llm_model), selectedOption: st.llm_model,
+        onChange: (opt) => set({ llm_model: opt.data }),
+      })),
+      h(PanelSectionRow, null, h(DropdownItem, {
+        label: "Agent / multi-step", description: "Plans multi-step requests, fixes misheard names, sees and drives the screen. Needs a vision model (-vl).",
+        rgOptions: modelOptions(st.agent_model), selectedOption: st.agent_model,
+        onChange: (opt) => set({ agent_model: opt.data }),
       }))),
     h(PanelSection, { title: "Performance" },
       h(PanelSectionRow, null, h(DropdownItem, {
@@ -709,6 +821,70 @@ function HelpPage(props) {
     h(PanelSection, null, h(Text, { dim: true }, "You can also ask “what can you do with Deadlock?” or “what can you do in Steam?”.")));
 }
 
+// ------------------------------------------------------------------ set up / what Rory knows
+function SetupPage(props) {
+  const [qs, setQs] = useState(null);
+  const [vals, setVals] = useState({});
+  const [knows, setKnows] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const load = async () => {
+    const q = await rpc.setupQuestions();
+    if (q && q.ok) { setQs(q.data.questions); setVals(q.data.answers || {}); }
+    const k = await rpc.knows();
+    setKnows(k && k.ok ? k.data : null);
+  };
+  useEffect(() => { load(); }, []);
+  const scan = async () => { setBusy(true); await rpc.setupScan(); setBusy(false); load(); };
+  const save = async (key) => { await rpc.setupAnswer(key, vals[key] || ""); load(); };
+  const facts = (knows && knows.facts) || {};
+  const shown = ["cpu", "ram_gb", "gpus", "os_flavor", "session", "displays_connected", "audio_outputs",
+    "bluetooth_paired", "controllers", "default_browser", "messengers", "mail_calendar_apps", "installed_appids"];
+  const show = (v) => { try { const x = JSON.parse(v); if (Array.isArray(x)) return x.map((g) => g && g.name ? g.name : g).join(", ").slice(0, 160); return String(x).slice(0, 160); } catch (e) { return String(v).slice(0, 160); } };
+  return h("div", null,
+    h(BackHeader, { title: "Set up Rory", onBack: () => props.go("main") }),
+    h(PanelSection, { title: "Scan this PC" },
+      h(Text, { dim: true }, "Reads only: hardware, screens, sound, Bluetooth, controllers, apps, Steam games. Or say “set yourself up”."),
+      h(Button, { onClick: scan, disabled: busy }, busy ? "Scanning…" : (facts.initialized ? "Scan again" : "Scan now"))),
+    h(PanelSection, { title: "About you" },
+      ...(qs || []).map((q) => h("div", { key: q.key },
+        h(TextField, { label: q.ask, value: vals[q.key] || "",
+          onChange: (e) => setVals({ ...vals, [q.key]: e && e.target ? e.target.value : "" }) }),
+        h(Button, { onClick: () => save(q.key) }, "Save")))),
+    h(PanelSection, { title: "What Rory knows" },
+      ...shown.filter((k) => facts[k] !== undefined).map((k) => h("div", { key: k },
+        h(Text, null, k.replace(/_/g, " ")), h(Text, { dim: true }, show(facts[k])))),
+      ...((knows && knows.preferences) || []).map((p) => h("div", { key: "p" + p.id },
+        h(Text, null, `${p.scope}: ${p.key}`), h(Text, { dim: true }, String(p.value).slice(0, 160)))),
+      h(Button, { onClick: () => props.go("memory") }, "Edit or forget in Memory")));
+}
+
+function RemindersPage(props) {
+  const [rows, setRows] = useState(null);
+  const load = async () => { const r = await rpc.reminders(); setRows(r && r.ok ? r.data.reminders : []); };
+  useEffect(() => { load(); }, []);
+  return h("div", null,
+    h(BackHeader, { title: "Reminders", onBack: () => props.go("main") }),
+    h(PanelSection, null,
+      rows === null ? h(Text, { dim: true }, "Loading…") : null,
+      rows && !rows.length ? h(Text, { dim: true }, "None. Say “remind me in 20 minutes to …”.") : null,
+      ...(rows || []).map((r) => h("div", { key: r.id },
+        h(Text, null, r.text), h(Text, { dim: true }, r.when),
+        h(Button, { onClick: async () => { await rpc.reminderCancel(r.text); load(); } }, "Cancel")))));
+}
+
+function GapsPage(props) {
+  const [rows, setRows] = useState(null);
+  useEffect(() => { (async () => { const r = await rpc.gaps(); setRows(r && r.ok ? r.data.gaps : []); })(); }, []);
+  return h("div", null,
+    h(BackHeader, { title: "Couldn't do", onBack: () => props.go("main") }),
+    h(PanelSection, null,
+      h(Text, { dim: true }, "Requests Rory had no way to do yet, and what it tried. Teach one with “show me once”."),
+      rows && !rows.length ? h(Text, { dim: true }, "Nothing yet.") : null,
+      ...(rows || []).map((g) => h("div", { key: g.id },
+        h(Text, null, g.request),
+        h(Text, { dim: true }, `${clock(g.created)} · ${g.outcome} · tried ${(g.tried || []).join(", ") || "nothing"}`)))));
+}
+
 // ------------------------------------------------------------------ my system (discovery)
 function SystemPage(props) {
   const [info, setInfo] = useState(null);
@@ -781,6 +957,9 @@ function Content() {
   if (page.name === "notes") return h(NotesPage, props);
   if (page.name === "note") return h(NotePage, { ...props, id: page.arg });
   if (page.name === "help") return h(HelpPage, props);
+  if (page.name === "setup") return h(SetupPage, props);
+  if (page.name === "reminders") return h(RemindersPage, props);
+  if (page.name === "gaps") return h(GapsPage, props);
   if (page.name === "system") return h(SystemPage, props);
   if (page.name === "requests") return h(RequestsPage, props);
   if (page.name === "request") return h(RequestPage, { ...props, id: page.arg });

@@ -47,11 +47,13 @@ def how_to(text: str, where: str = "") -> dict:
     page_text = websearch.fetch_context(hits, pages=3)
     if not page_text:
         return {"steps": [], "summary": "", "doable": True, "sources": []}
-    data = llm.chat(llm.agent_model(), [
+    data = llm.chat(llm.action_model(), [
         {"role": "system", "content": SYSTEM},
         {"role": "user", "content": f"Request: {text}\nWhere: {where}\n\nWeb pages:\n{page_text[:3500]}"},
     ], SCHEMA, use_gpu(), timeout=60, num_predict=300)
-    steps = [str(s).strip() for s in data.get("steps") or [] if str(s).strip()][:6]
+    from voicepilot.skills.agent import useful_steps
+
+    steps = useful_steps([str(s).strip() for s in data.get("steps") or [] if str(s).strip()][:6])
     found = {"steps": steps, "summary": str(data.get("summary") or "").strip(),
              "doable": bool(data.get("doable_on_screen", True)), "sources": [h.get("url") for h in hits[:3]]}
     log.info("research: %r -> %s", text, found)
@@ -74,4 +76,4 @@ def run(text: str, ctx) -> tuple[bool, str]:
     if found["steps"]:
         hints = "Steps found on the web (menus may differ):\n" + "\n".join(f"- {s}" for s in found["steps"])
     running = games.running()
-    return agent.run(text, running[0] if running else None, use_gpu(), hints=hints, researched=bool(found["steps"]))
+    return agent.run(text, running[0] if running else None, use_gpu(), hints=hints, researched=True)

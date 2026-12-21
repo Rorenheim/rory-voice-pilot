@@ -27,6 +27,11 @@ _DEVICE = re.compile(
     re.I,
 )
 _GAME_FACT = re.compile(r"\b(how long|hltb|will this run|protondb|proton db)\b", re.I)
+_COMPLAINT = re.compile(
+    r"\b(why (?:did|do|you)|i didn'?t ask|i did not ask|not what i asked|"
+    r"you (?:clicked|opened|pressed)|wrong (?:one|page|tab|screen))\b",
+    re.I,
+)
 _THINK = re.compile(r"<think>.*?</think>", re.S | re.I)
 _REASONING = re.compile(
     r"\b(the user is asking|i need to|let me (review|check|think)|the notes provided|"
@@ -47,11 +52,11 @@ def looks_like_question(text: str) -> bool:
     said = (text or "").strip()
     if not said:
         return False
-    if _ANSWER_ME.search(said):
+    if _ANSWER_ME.search(said) or _COMPLAINT.search(said):
         return True
     if _GAME_FACT.search(said):
         return False
-    if _DEVICE.search(said):
+    if _DEVICE.search(said) and not _QUESTION.search(said):
         return False
     return bool(_QUESTION.search(said))
 

@@ -13,7 +13,10 @@ log = logging.getLogger("voicepilot")
 FIELDS = ("game", "text", "goal", "app", "target", "contact")
 
 _HEAD = """You turn one spoken command into JSON for a gaming PC voice assistant.
-Be decisive. Choose the closest matching action and fill the fields needed to carry it out.
+Read the whole command and the current context before choosing an action.
+Search is not always the web. Steam library, Steam store, and Steam's search box are steam_search.
+Use open_website only for a named website, the browser, google, or an explicit web/online search.
+If Steam is open and the user says search, find a game, or go to search, prefer steam_search.
 Keep every field short. goal and text are a brief instruction, not an explanation.
 Choose unknown only if the words are not a command or question at all.
 Opening Steam settings or a Steam settings tab is steam_settings, never screen_task.
@@ -59,13 +62,28 @@ def normalize(data: dict, text: str = "", running: str = "") -> dict:
     return data
 
 
+def _steam_page() -> str:
+    try:
+        from voicepilot.skills import steamdom, steamui
+
+        if steamdom.available():
+            return steamui.current_route() or "open"
+    except Exception:  # noqa: BLE001
+        return ""
+    return ""
+
+
 def parse(text: str, running: str, use_gpu: bool, model: str | None = None) -> dict:
     prompt, schema = _prompt()
     data = llm.chat(
         model or llm.action_model(),
         [
             {"role": "system", "content": prompt},
-            {"role": "user", "content": f"Running game: {running or 'none'}\nCommand: {text}"},
+            {"role": "user", "content": (
+                f"Running game: {running or 'none'}\n"
+                f"Steam page: {_steam_page() or 'not open'}\n"
+                f"Command: {text}"
+            )},
         ],
         schema,
         use_gpu,

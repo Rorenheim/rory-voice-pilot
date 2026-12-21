@@ -14,6 +14,14 @@ import time
 log = logging.getLogger("voicepilot")
 
 
+def _cancel_message(reason: str) -> str:
+    if reason == "replaced":
+        return "Replaced by a new command."
+    if reason == "stalled":
+        return "I'm stuck on that."
+    return "Stopped."
+
+
 class Cancelled(BaseException):
     """Raised by CancelToken.check() and sleep() once the task was cancelled.
 
@@ -174,10 +182,10 @@ class TaskManager:
         try:
             ok, message = task.fn(task)
             if task.token.is_set():
-                ok, message = False, "Stopped." if task.token.reason != "replaced" else "Replaced by a new command."
+                ok, message = False, _cancel_message(task.token.reason)
         except Cancelled:
             ok = False
-            message = "Replaced by a new command." if task.token.reason == "replaced" else "Stopped."
+            message = _cancel_message(task.token.reason)
         except Exception as exc:  # the task failed; the service keeps running
             log.exception("task %s failed", task.id)
             ok, message, error = False, f"Failed: {exc}", exc

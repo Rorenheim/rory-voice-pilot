@@ -96,8 +96,9 @@ def screen_task(ctx: Context):
 
     gpu = use_gpu()
     game = target_running(ctx.intent.get("game") or "", gpu)
-    in_menu = bool(game) and not re.search(r"\b(steam|discord|desktop|browser|dolphin)\b", ctx.text, re.I)
-    return agent.run(ctx.text, game, gpu, pause_first=in_menu, request=ctx.trace.get("text") or ctx.text)
+    full = (ctx.trace.get("text") or ctx.field("goal") or ctx.text or "").strip()
+    in_menu = bool(game) and not re.search(r"\b(steam|discord|desktop|browser|dolphin)\b", full, re.I)
+    return agent.run(full, game, gpu, pause_first=in_menu, request=full)
 
 
 # ---- input -------------------------------------------------------------------
@@ -110,7 +111,11 @@ def type_words(ctx: Context):
 @skill("gamepad", 'press a controller button or move a stick right now, without looking at the screen. "goal" = '
        'press a, press start, dpad up, left stick up, hold b.')
 def gamepad(ctx: Context):
-    return devices.pad_command(ctx.field("goal", "text") or ctx.text)
+    devices.hold_pad()
+    try:
+        return devices.pad_command(ctx.field("goal", "text") or ctx.text)
+    finally:
+        devices.release_pad()
 
 
 @skill("mouse", 'move or click the mouse. "goal" = click, right click, or move. "text" = optional target name. '
@@ -203,7 +208,10 @@ def plugin_status(ctx: Context):
        'open_steam with target settings. If the user also asks to change or show something there, put it in "goal".')
 def open_steam(ctx: Context):
     target = ctx.field("target", "goal") or ctx.text
-    if steam_settings_request(ctx.text, ctx.intent) or steamui.tab_key(target) or SETTINGS.search(target):
+    tab = steamui.settings_tab(ctx.text) or steamui.settings_tab(target)
+    named = steamui.tab_key(target)
+    if (steam_settings_request(ctx.text, ctx.intent) or tab or SETTINGS.search(target)
+            or (named and named not in steamui.PAGE_TABS)):
         return open_steam_settings(ctx.text, ctx.intent, ctx.token)
     return steamui.open_page(target)
 
@@ -212,11 +220,18 @@ def open_steam(ctx: Context):
        'downloads, account, friends, interface, or another tab. "goal" = the short request, e.g. "show connected '
        'controllers".')
 def steam_settings(ctx: Context):
-    if re.search(r"\b(change|set|turn|enable|disable|switch|pick|choose|toggle|make|different|another)\b",
+    if (ctx.intent.get("target") or "").lower() == "close" or re.search(
+            r"\b(close|leave|exit|dismiss|hide)\b.+\bsettings?\b", ctx.text, re.I):
+        return steamui.close_settings()
+    if re.search(r"\b(change|set|turn|enable|disable|switch|pick|choose|select|toggle|make|different|another)\b",
                  ctx.text, re.I):
         from voicepilot.skills import steam_settings as settings_change
 
         return settings_change.change(ctx.text, use_gpu())  # asked for a change, not just the page
+    from voicepilot.skills import steam_settings as settings_change
+
+    if settings_change.looks_like_setting(ctx.text) and re.search(r"\bas my\b", ctx.text, re.I):
+        return settings_change.change(ctx.text, use_gpu())
     return open_steam_settings(ctx.text, ctx.intent, ctx.token)
 
 
@@ -298,5 +313,5 @@ def research(ctx: Context):
     return how.run(ctx.text, ctx)
 
 
-from voicepilot.skills import steam_skills, web  # noqa: E402,F401  (registers the Steam and web skills)
+from voicepilot.skills import steam_search, steam_skills, web  # noqa: E402,F401  (registers Steam, search and web)
 from voicepilot.router import planner  # noqa: E402,F401  (registers the plan skill)

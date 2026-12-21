@@ -31,6 +31,11 @@ DEFAULTS = {
     "agent_model": "qwen3.5:4b",
     # Used instead of agent_model on the desktop while no game runs (16k context); "" = always agent_model.
     "agent_model_desktop": "qwen3.5:9b",
+    # Main agent and screenshot calls in the cloud instead of Ollama (voicepilot/cloud). provider: "" = local,
+    # "anthropic" (API key), "openai" (API key), "codex" (ChatGPT plan via the Codex CLI). model "" = provider
+    # default. effort: reasoning effort ("" = provider default). fallback_local: use Ollama if the cloud fails.
+    # Intent routing and small text-only calls stay local.
+    "cloud": {"provider": "", "model": "", "effort": "low", "fallback_local": True},
     # "loop" = act, observe, decide (v6); "plan" = the v3-v5 plan-then-steps engine.
     "engine": "loop",
     # "regular" = the user's own signed-in browser, operated through the screen tools; "rory" = Rory's own

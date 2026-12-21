@@ -40,7 +40,7 @@ def _names() -> str:
 def fix(text: str, use_gpu: bool) -> str | None:
     """The corrected command, or None if it doesn't look misheard."""
     try:
-        data = llm.chat(llm.agent_model(), [
+        data = llm.chat(llm.action_model(), [
             {"role": "system", "content": SYSTEM},
             {"role": "user", "content": f"{_names()}\n\nHeard: {text}"},
         ], SCHEMA, use_gpu, timeout=60, num_ctx=4096, num_predict=120)
