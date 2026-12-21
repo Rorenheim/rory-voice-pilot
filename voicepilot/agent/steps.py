@@ -792,7 +792,7 @@ def _finish(job: Run) -> tuple[bool, str]:
             sentences.append(text)
     sentences += [s for s in dict.fromkeys(say.failed(o["tool"], o["args"], o["result"]) for o in open_bad[-3:])]
     if reads and (question or not acted or _ALSO_TELL.search(job.request)) and not open_bad:
-        sentences.append(_answer(job))
+        sentences.append(_answer(job, reads if acted else None))
     if not sentences:
         reply = job.reply or "I couldn't work out how to do that."
         if _CANNOT.match(reply):
@@ -815,17 +815,18 @@ def _covered(job: Run, failed: dict) -> bool:
     return failed["tool"] in SCREEN | LOOKS and any(o["ok"] and o["tool"] in SCREEN | {"game_setting"} for o in after)
 
 
-def _answer(job: Run) -> str:
+def _answer(job: Run, only: list | None = None) -> str:
     """The one reply the model words: what a look-up found. Schema-bound, so no thinking out loud."""
     direct = job.outcomes[-1]["result"].get("message")
     if len(job.outcomes) == 1 and isinstance(direct, str) and 3 < len(direct) < 400:
         return direct
     if job.progress is not None:
         job.progress.stage("thinking", "Putting the answer together")
+    told = "\nThe user was already told what was done. Answer only the question part." if only else ""
     try:
         data = model.json_call([
             {"role": "system", "content": ANSWER},
-            {"role": "user", "content": "Results:\n" + "\n".join(job.results[-5:]) + f"\nQuestion: {job.request}"}],
+            {"role": "user", "content": "Results:\n" + "\n".join(job.results[-5:]) + f"\nQuestion: {job.request}" + told}],
             {"type": "object", "properties": {"reply": {"type": "string"}}, "required": ["reply"],
              "additionalProperties": False}, num_predict=220)
         text = str(data.get("reply") or "").strip()

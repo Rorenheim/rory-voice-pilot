@@ -177,7 +177,7 @@ function seconds(value) {
 }
 
 // ------------------------------------------------------------------ first-run setup
-const SETUP_NOTE = "Downloads up to ~11 GB once: speech models (250 MB), Ollama (1.7 GB, skipped if you already have it), qwen3:4b (2.5 GB) and qwen3-vl:8b (6.2 GB). Runs in the background; you can close this panel.";
+const SETUP_NOTE = "Downloads the speech models (250 MB), Ollama (1.7 GB, skipped if you already have it) and the language models that fit this PC (3 to 10 GB). Runs in the background; you can close this panel.";
 
 function SetupPanel(props) {
   const [setup, setSetup] = useState(null);
@@ -262,8 +262,8 @@ function MainPage(props) {
   return h("div", null,
     h(PanelSection, { title: "Rory" },
       h(Toggle, {
-        label: "Rory is on",
-        description: on ? null : "Off: microphone closed, every model unloaded.",
+        label: on ? "Rory is on" : "Rory is off",
+        description: on ? null : "The microphone is closed and every model is unloaded.",
         checked: on,
         onChange: async (value) => { await rpc.setConfig({ enabled: value }); refresh(); },
       })),
@@ -275,18 +275,43 @@ function MainPage(props) {
         : h(Button, { onClick: async () => { await rpc.listen(); refresh(); } }, st.listening ? "Stop listening" : "Talk now"),
       h(WaitingBox, { go }),
       h(CommandBox, { onSent: refresh })) : null,
-    h(PanelSection, { title: "More" },
+    h(PanelSection, { title: "Yours" },
       h(Button, { onClick: () => go("notes") }, "Notes"),
+      h(Button, { onClick: () => go("reminders") }, "Reminders")),
+    h(PanelSection, { title: "More" },
       h(Button, { onClick: () => go("help") }, "What can Rory do?"),
-      h(Button, { onClick: () => go("setup") }, "Set up Rory / What Rory knows"),
-      h(Button, { onClick: () => go("reminders") }, "Reminders"),
-      h(Button, { onClick: () => go("gaps") }, "Couldn't do"),
-      h(Button, { onClick: () => go("tasks") }, "Tasks"),
-      h(Button, { onClick: () => go("memory") }, "Memory"),
-      h(Button, { onClick: () => go("system") }, "My system"),
-      h(Button, { onClick: () => go("requests") }, "Requests"),
-      h(Button, { onClick: () => go("learn") }, "Watch and learn"),
+      h(Button, { onClick: () => go("activity") }, "Activity"),
+      h(Button, { onClick: () => go("teach") }, "Teach and memory"),
       h(Button, { onClick: () => go("settings") }, "Settings")));
+}
+
+// Pages that only lead to other pages: [page, name, what is there]
+const MENUS = {
+  activity: ["Activity", [
+    ["tasks", "What Rory did", "Each request, its steps and their results."],
+    ["requests", "What Rory heard", "Every command, with timings."],
+    ["gaps", "What Rory couldn't do", "Requests it had no way to do yet."]]],
+  teach: ["Teach and memory", [
+    ["learn", "Teach by showing", "Record a task once, then run it by name."],
+    ["memory", "What Rory remembers", "Preferences and fixes: switch off or forget."],
+    ["setup", "About you", "Your names for things, apps and devices."]]],
+  settings: ["Settings", [
+    ["set_voice", "Voice", "Talk button, “Hey Rory”, spoken answers."],
+    ["set_models", "Models", "Which local models Rory uses, and when they load."],
+    ["set_cloud", "Cloud", "Optional: Claude, OpenAI, ChatGPT or your own server."],
+    ["set_screen", "On screen", "Progress pill and this panel."],
+    ["system", "This PC", "What Rory found on this PC."],
+    ["set_debug", "Troubleshooting", "Keep recordings to see what went wrong."]]],
+};
+const PARENT = { task: "tasks", request: "requests", note: "notes" };
+for (const menu of Object.keys(MENUS)) for (const [page] of MENUS[menu][1]) PARENT[page] = menu;
+
+function MenuPage(props) {
+  const [title, rows] = MENUS[props.name];
+  return h("div", null,
+    h(BackHeader, { title, onBack: props.back }),
+    h(PanelSection, null, ...rows.map(([page, name, text]) =>
+      h(Button, { key: page, description: text, onClick: () => props.go(page) }, name))));
 }
 
 // ------------------------------------------------------------------ requests log
@@ -307,7 +332,7 @@ function RequestsPage(props) {
     return () => window.clearInterval(timer);
   }, [limit]);
   return h("div", null,
-    h(BackHeader, { title: "Requests", onBack: () => props.go("main") }),
+    h(BackHeader, { title: "What Rory heard", onBack: props.back }),
     h(PanelSection, { title: items ? `Latest ${items.length} of ${total}` : "Loading…" },
       items && !items.length ? h(Text, { dim: true }, "No requests yet.") : null,
       ...(items || []).map((item) => h(PanelSectionRow, { key: item.id },
@@ -388,7 +413,7 @@ function LearnPage(props) {
   const recording = watch.state === "recording";
   const ready = watch.state === "ready";
   return h("div", null,
-    h(BackHeader, { title: "Watch and learn", onBack: () => props.go("main") }),
+    h(BackHeader, { title: "Teach by showing", onBack: props.back }),
     h(PanelSection, { title: "Teach a command" },
       h(Text, { dim: true }, recording
         ? `Recording… ${watch.shots || 0} screens, ${watch.events || 0} actions. Do the task, then End.`
@@ -464,7 +489,7 @@ function CloudSection() {
       return r;
     } finally { setBusy(false); }
   };
-  if (!cs) return h(PanelSection, { title: "Cloud agent" }, h(Text, { dim: true }, "Loading…"));
+  if (!cs) return h(PanelSection, { title: "Main agent" }, h(Text, { dim: true }, "Loading…"));
   const p = cs.provider;
   const info = p ? cs.providers[p] : null;
   let state = "The agent runs on this PC.";
@@ -546,7 +571,7 @@ function CloudSection() {
     children.push(h(Text, { key: "n", dim: true },
       "What you ask is sent to the provider, and screenshots if you allow them. API keys are billed per use; a ChatGPT plan uses its own limits and is slower (a few seconds per step)."));
   }
-  return h(PanelSection, { title: "Cloud agent" }, ...children);
+  return h(PanelSection, { title: "Main agent" }, ...children);
 }
 
 function SettingsPage(props) {
@@ -567,12 +592,12 @@ function SettingsPage(props) {
       if (!res || !res.ok || !res.data.learned) toast("Rory", "No button was pressed.");
     } finally { setLearning(false); refresh(); }
   };
-  return h("div", null,
-    h(BackHeader, { title: "Settings", onBack: () => props.go("main") }),
+  const topics = {
+    set_voice: () => ["Voice", [
     h(PanelSection, { title: "Talk button" },
       h(Text, { dim: true }, ptt),
       h(Button, { disabled: learning, onClick: learn }, learning ? "Press the button now…" : "Set talk button")),
-    h(PanelSection, { title: "Voice" },
+    h(PanelSection, { title: "Listening and speaking" },
       h(Toggle, { label: "Listen for “Hey Rory”", checked: st.wake_word,
         description: "Small offline recognizer, ~150 MB RAM, ~2% of one core. Off: mic closed until you press the button.",
         onChange: (v) => set({ wake_word: v }) }),
@@ -589,24 +614,9 @@ function SettingsPage(props) {
         ],
         selectedOption: st.stt_quality,
         onChange: (opt) => set({ stt_quality: opt.data }),
-      }))),
-    h(PanelSection, { title: "Progress" },
-      h(Toggle, { label: "Progress pill", checked: st.hud,
-        description: "One live line over the game while Rory works. Off: a toast at the start and the end instead.",
-        onChange: (v) => set({ hud: v }) }),
-      h(PanelSectionRow, null, h(DropdownItem, {
-        label: "Pill size",
-        rgOptions: [
-          { data: 0.8, label: "Small" },
-          { data: 1.0, label: "TV (default)" },
-          { data: 1.3, label: "Large" },
-          { data: 1.6, label: "Extra large" },
-        ],
-        selectedOption: st.hud_scale || 1.0,
-        onChange: (opt) => set({ hud_scale: opt.data }),
-      }))),
-    h(CloudSection, null),
-    h(PanelSection, { title: "Models" },
+      })))]],
+    set_models: () => ["Models", [
+    h(PanelSection, { title: "Which model does what" },
       h(PanelSectionRow, null, h(DropdownItem, {
         label: "Quick commands", description: "One-line commands. Small = fast.",
         rgOptions: modelOptions(st.llm_model), selectedOption: st.llm_model,
@@ -623,14 +633,7 @@ function SettingsPage(props) {
         selectedOption: st.agent_model_desktop || "",
         onChange: (opt) => set({ agent_model_desktop: opt.data }),
       }))),
-    h(PanelSection, { title: "This panel" },
-      h(PanelSectionRow, null, h(DropdownItem, {
-        label: "Show in Steam without Decky", description: "In the Quick Access menu, opened with the View button.",
-        rgOptions: [{ data: "auto", label: "When Decky doesn't show it" }, { data: "on", label: "Always" }, { data: "off", label: "Never" }],
-        selectedOption: st.steam_panel || "auto",
-        onChange: (opt) => set({ steam_panel: opt.data }),
-      }))),
-    h(PanelSection, { title: "Performance" },
+    h(PanelSection, { title: "When they run" },
       h(PanelSectionRow, null, h(DropdownItem, {
         label: "Language model runs on", rgOptions: MODES, selectedOption: st.inference,
         onChange: (opt) => set({ inference: opt.data }),
@@ -641,11 +644,39 @@ function SettingsPage(props) {
       })),
       h(Toggle, { label: "Screen agent may use the GPU in games", checked: st.vision_gpu_in_game,
         description: "Only while the game sits in a menu. Much faster, briefly uses VRAM.",
-        onChange: (v) => set({ vision_gpu_in_game: v }) })),
-    h(PanelSection, { title: "Diagnostics" },
+        onChange: (v) => set({ vision_gpu_in_game: v }) }))]],
+    set_cloud: () => ["Cloud", [h(CloudSection, null)]],
+    set_screen: () => ["On screen", [
+    h(PanelSection, { title: "Progress pill" },
+      h(Toggle, { label: "Show it", checked: st.hud,
+        description: "One live line over the game while Rory works. Off: a toast at the start and the end instead.",
+        onChange: (v) => set({ hud: v }) }),
+      h(PanelSectionRow, null, h(DropdownItem, {
+        label: "Pill size",
+        rgOptions: [
+          { data: 0.8, label: "Small" },
+          { data: 1.0, label: "TV (default)" },
+          { data: 1.3, label: "Large" },
+          { data: 1.6, label: "Extra large" },
+        ],
+        selectedOption: st.hud_scale || 1.0,
+        onChange: (opt) => set({ hud_scale: opt.data }),
+      }))),
+    h(PanelSection, { title: "This panel" },
+      h(PanelSectionRow, null, h(DropdownItem, {
+        label: "Show in Steam without Decky", description: "In the Quick Access menu, opened with the View button.",
+        rgOptions: [{ data: "auto", label: "When Decky doesn't show it" }, { data: "on", label: "Always" }, { data: "off", label: "Never" }],
+        selectedOption: st.steam_panel || "auto",
+        onChange: (opt) => set({ steam_panel: opt.data }),
+      })))]],
+    set_debug: () => ["Troubleshooting", [
+    h(PanelSection, { title: "Recordings" },
       h(Toggle, { label: "Keep audio of requests", checked: st.debug,
-        description: "Saves each recording next to its entry in Requests (newest 300).",
-        onChange: (v) => set({ debug: v }) })));
+        description: "Saves each recording next to its entry in Activity (newest 300).",
+        onChange: (v) => set({ debug: v }) }))]],
+  };
+  const [title, sections] = topics[props.name]();
+  return h("div", null, h(BackHeader, { title, onBack: props.back }), ...sections);
 }
 
 // ------------------------------------------------------------------ shell
@@ -699,7 +730,7 @@ function TasksPage(props) {
     return () => window.clearInterval(timer);
   }, []);
   return h("div", null,
-    h(BackHeader, { title: "Tasks", onBack: () => props.go("main") }),
+    h(BackHeader, { title: "What Rory did", onBack: props.back }),
     h(PanelSection, { title: items ? `Latest ${items.length}` : "Loading…" },
       items && !items.length ? h(Text, { dim: true }, "No tasks yet. Multi-step and new requests show up here.") : null,
       ...(items || []).map((t) => h(PanelSectionRow, { key: t.id },
@@ -770,7 +801,7 @@ function MemoryPage(props) {
   useEffect(() => { load(); }, []);
   const change = async (kind, id, action, enabled) => { await rpc.memoryChange(kind, id, action, enabled); load(); };
   return h("div", null,
-    h(BackHeader, { title: "Memory", onBack: () => props.go("main") }),
+    h(BackHeader, { title: "What Rory remembers", onBack: props.back }),
     data === null ? h(PanelSection, null, h(Text, { dim: true }, "Loading…")) : null,
     ...(data ? MEMORY_KINDS.map(([kind, title]) => {
       const rows = data[kind] || [];
@@ -796,7 +827,7 @@ function NotesPage(props) {
   useEffect(() => { load(); }, []);
   const notes = (data && data.notes) || [];
   return h("div", null,
-    h(BackHeader, { title: "Notes", onBack: () => props.go("main") }),
+    h(BackHeader, { title: "Notes", onBack: props.back }),
     h(PanelSection, null,
       h(Button, { onClick: () => props.go("note", 0) }, "New note"),
       data && data.shown ? h(Button, { onClick: async () => { await rpc.noteHide(); load(); } }, "Hide the note on screen") : null,
@@ -860,7 +891,7 @@ function HelpPage(props) {
     setData(res && res.ok ? res.data : { sections: [] });
   })(); }, []);
   return h("div", null,
-    h(BackHeader, { title: "What can Rory do?", onBack: () => props.go("main") }),
+    h(BackHeader, { title: "What can Rory do?", onBack: props.back }),
     data === null ? h(PanelSection, null, h(Text, { dim: true }, "Loading…")) : null,
     ...(data ? data.sections.map((sec) => h(PanelSection, { key: sec.title, title: sec.title },
       ...sec.items.map((item, i) => h("div", { key: i },
@@ -889,7 +920,7 @@ function SetupPage(props) {
     "bluetooth_paired", "controllers", "default_browser", "messengers", "mail_calendar_apps", "installed_appids"];
   const show = (v) => { try { const x = JSON.parse(v); if (Array.isArray(x)) return x.map((g) => g && g.name ? g.name : g).join(", ").slice(0, 160); return String(x).slice(0, 160); } catch (e) { return String(v).slice(0, 160); } };
   return h("div", null,
-    h(BackHeader, { title: "Set up Rory", onBack: () => props.go("main") }),
+    h(BackHeader, { title: "About you", onBack: props.back }),
     h(PanelSection, { title: "Scan this PC" },
       h(Text, { dim: true }, "Reads only: hardware, screens, sound, Bluetooth, controllers, apps, Steam games. Or say “set yourself up”."),
       h(Button, { onClick: scan, disabled: busy }, busy ? "Scanning…" : (facts.initialized ? "Scan again" : "Scan now"))),
@@ -903,7 +934,7 @@ function SetupPage(props) {
         h(Text, null, k.replace(/_/g, " ")), h(Text, { dim: true }, show(facts[k])))),
       ...((knows && knows.preferences) || []).map((p) => h("div", { key: "p" + p.id },
         h(Text, null, `${p.scope}: ${p.key}`), h(Text, { dim: true }, String(p.value).slice(0, 160)))),
-      h(Button, { onClick: () => props.go("memory") }, "Edit or forget in Memory")));
+      h(Button, { onClick: () => props.go("memory") }, "Edit or forget")));
 }
 
 function RemindersPage(props) {
@@ -911,7 +942,7 @@ function RemindersPage(props) {
   const load = async () => { const r = await rpc.reminders(); setRows(r && r.ok ? r.data.reminders : []); };
   useEffect(() => { load(); }, []);
   return h("div", null,
-    h(BackHeader, { title: "Reminders", onBack: () => props.go("main") }),
+    h(BackHeader, { title: "Reminders", onBack: props.back }),
     h(PanelSection, null,
       rows === null ? h(Text, { dim: true }, "Loading…") : null,
       rows && !rows.length ? h(Text, { dim: true }, "None. Say “remind me in 20 minutes to …”.") : null,
@@ -924,7 +955,7 @@ function GapsPage(props) {
   const [rows, setRows] = useState(null);
   useEffect(() => { (async () => { const r = await rpc.gaps(); setRows(r && r.ok ? r.data.gaps : []); })(); }, []);
   return h("div", null,
-    h(BackHeader, { title: "Couldn't do", onBack: () => props.go("main") }),
+    h(BackHeader, { title: "What Rory couldn't do", onBack: props.back }),
     h(PanelSection, null,
       h(Text, { dim: true }, "Requests Rory had no way to do yet, and what it tried. Teach one with “show me once”."),
       rows && !rows.length ? h(Text, { dim: true }, "Nothing yet.") : null,
@@ -952,7 +983,7 @@ function SystemPage(props) {
   };
   const caps = (info && info.capabilities) || {};
   return h("div", null,
-    h(BackHeader, { title: "My system", onBack: () => props.go("main") }),
+    h(BackHeader, { title: "This PC", onBack: props.back }),
     h(PanelSection, { title: "What Rory knows" },
       h(Text, { dim: true }, info && info.initialized
         ? `Scanned at ${clock(info.initialized)}. ${caps.supported || 0} supported, ${caps.available || 0} available, ` +
@@ -998,7 +1029,9 @@ function Content() {
   }
   if (!st) return h(PanelSection, { title: "Rory" }, h(Text, { dim: true }, "Loading…"));
 
-  const props = { st, refresh, go };
+  const props = { st, refresh, go, name: page.name, back: () => go(PARENT[page.name] || "main") };
+  if (MENUS[page.name]) return h(MenuPage, props);
+  if (page.name.startsWith("set_")) return h(SettingsPage, props);
   if (page.name === "tasks") return h(TasksPage, props);
   if (page.name === "task") return h(TaskPage, { ...props, id: page.arg });
   if (page.name === "memory") return h(MemoryPage, props);
@@ -1012,7 +1045,6 @@ function Content() {
   if (page.name === "requests") return h(RequestsPage, props);
   if (page.name === "request") return h(RequestPage, { ...props, id: page.arg });
   if (page.name === "learn") return h(LearnPage, props);
-  if (page.name === "settings") return h(SettingsPage, props);
   return h(MainPage, props);
 }
 

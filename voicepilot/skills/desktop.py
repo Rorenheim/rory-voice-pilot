@@ -260,6 +260,28 @@ def _match_windows(app: str, windows: list[dict]) -> list[dict]:
     return [window for score, window in scored if score >= best - 0.05]
 
 
+def _close_windows(ids: list[str]) -> list[str]:
+    """Ask the windows to close and wait until they are gone. A program that is still starting misses the first
+    request, so it is asked once more. Returns the ids that stayed (a "save your work?" question, for example)."""
+    left = list(ids)
+    for _ in range(2):
+        kwin_script(f"""
+        const wanted = {json.dumps(left)};
+        let changed = 0;
+        for (const w of workspace.windowList()) {{
+          if (wanted.includes(String(w.internalId || ""))) {{ w.closeWindow(); changed++; }}
+        }}
+        report({{changed: changed}});
+        """)
+        for _ in range(6):
+            time.sleep(0.25)
+            here = {w["id"] for w in list_windows()}
+            left = [i for i in left if i in here]
+            if not left:
+                return []
+    return left
+
+
 def window_action(goal: str, app: str = "") -> tuple[bool, str]:
     verb = (goal or "").strip().lower()
     if re.search(r"minimi[sz]e", verb):
@@ -279,7 +301,12 @@ def window_action(goal: str, app: str = "") -> tuple[bool, str]:
     targets = _match_windows(app, windows)
     if app and not targets:
         known = resolve_app(app)  # "calculator" is KCalc's window
-        targets = _match_windows(known["name"], windows) if known else []
+        for _ in range(8 if known else 0):  # it may have been started a moment ago
+            targets = _match_windows(known["name"], windows)
+            if targets:
+                break
+            time.sleep(0.25)
+            windows = list_windows()
     if app and not targets:
         names = ", ".join(sorted({w.get("caption") or w.get("cls") or "?" for w in windows})[:8])
         return False, f'No open window matches "{app}".' + (f" Open now: {names}." if names else "")
@@ -287,6 +314,11 @@ def window_action(goal: str, app: str = "") -> tuple[bool, str]:
         return False, "There are no windows to change."
 
     ids = [w["id"] for w in targets if w.get("id")]
+    if action == "close":
+        left = _close_windows(ids)
+        if left:
+            return False, f"{app or 'A window'} is still open; it may be asking something."
+        return True, f"Closed {app or 'all windows'}."
     payload = json.dumps({"action": action, "ids": ids})
     kwin_script(
         f"""
@@ -300,7 +332,6 @@ def window_action(goal: str, app: str = "") -> tuple[bool, str]:
           else if (spec.action === "maximize") {{ w.setMaximize(true, true); changed++; }}
           else if (spec.action === "restore") {{ w.minimized = false; workspace.activeWindow = w; changed++; }}
           else if (spec.action === "focus") {{ w.minimized = false; workspace.activeWindow = w; changed++; }}
-          else if (spec.action === "close") {{ w.closeWindow(); changed++; }}
         }}
         report({{changed: changed}});
         """
@@ -314,8 +345,6 @@ def window_action(goal: str, app: str = "") -> tuple[bool, str]:
         return True, f"Restored {label}."
     if action == "focus":
         return True, f"Focused {label}."
-    if action == "close":
-        return True, f"Closed {label}."
     return False, f'Unknown window action "{goal}".'
 
 
