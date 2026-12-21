@@ -204,7 +204,7 @@ The short version: Rory is light on your game, quick, and good at the kinds of r
 - In the first run each model said four times it had done something it hadn't quite done, and once did something nobody asked for. After the fixes: three and two times, and never. Those are the numbers I care about most.
 - The older end-to-end benchmark (47 of 128, 37%) measured the previous engine. I haven't repeated it with this one.
 
-Since then the tool list grew to 76 and I have not repeated the local runs, so treat those numbers as "about that good", not as today's exact score.
+Since then the tool list grew to 76. A small run of 18 development tasks with the 4B model, half of them for the new tools, got 14 (78%) before fixes. I have not repeated the full sets, so the numbers above are not today's exact score.
 
 Everything, with the method, the failure breakdown and how to rerun it, is in [docs/benchmarks.md](docs/benchmarks.md).
 

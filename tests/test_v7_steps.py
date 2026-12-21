@@ -297,6 +297,21 @@ class AfterTheFirstTestRun(unittest.TestCase):
             self.assertFalse(steps._unasked_choice("steam_client", {"action": action}, "open the steam menu"))
         self.assertFalse(steps._unasked_choice("steam_client", {"action": "quick_access_menu"}, "show quick access"))
 
+    def test_steam_client_is_offered_only_for_what_was_asked(self):
+        from voicepilot import capabilities
+        from voicepilot.agent import tools as registry
+        registry.load()
+        every = capabilities.for_groups(["steam"])
+
+        def offered(request):
+            return {t.name: t for t in steps._only_asked_choices(request, every)}
+        self.assertNotIn("steam_client", offered("mute the sound and then open the Steam library"))
+        self.assertIn("steam_page", offered("mute the sound and then open the Steam library"))
+        for said, action in (("open the quick access menu", "quick_access_menu"), ("go offline", "go_offline"),
+                             ("restart steam", "restart_steam"), ("is steam up to date", "check_updates"),
+                             ("switch to big picture", "open_big_picture"), ("take steam back online", "go_online")):
+            self.assertIn(action, offered(said)["steam_client"].params["action"]["enum"], said)
+
     def test_moving_an_apps_sound_does_not_open_the_app(self):
         plan = [("app_open", {"name": "Discord"}), ("audio_output", {"device": "headset", "app": "discord"})]
         self.assertEqual(steps._opened_for_sound(plan, "play Discord on my headset"), plan[:1])

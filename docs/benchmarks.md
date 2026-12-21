@@ -33,6 +33,8 @@ Only the first run is an honest measure of unseen requests. After it I looked at
 
 The dev set has since grown to 60 tasks. The last complete run was the 4B with 59 of 60. A few small changes after that are covered by unit tests only: the repeat on both sets was cut off when the PC lost power.
 
+**With 76 tools.** Later that day seven tools were added, and I ran 18 dev tasks with `qwen3.5:4b`, nine of them new ones for the new tools: **14 of 18 (78%)**, with 1 "said done, wasn't", 2 unasked changes, median 0.8 s. After fixes, I repeated only the four failures: three passed, and the fourth (a chain of four) did three parts and said it couldn't work out the last. A further fix for that one is covered by unit tests only. These 18 are too few, and too much about the new tools, to compare with the table above. The 9B has not been run with 76 tools.
+
 For comparison, the engine before this one passed 5 of the first 14 dev tasks with `qwen3.5:4b`. I stopped that run there because it was slow and heavy on the GPU.
 
 What a simulated PC can't tell you: whether Steam, Gamescope or a web page really reacts, whether speech was understood, and how a request I didn't think of goes.

@@ -148,10 +148,25 @@ def allowed_tools(request: str, found: dict, task_id: int) -> list:
     off = {t.name for t in tools if t.name.startswith("memory_save")}
     off |= {n for n, asked in _ONLY_IF_ASKED.items() if not asked.search(request)}
     off |= set(E.forbidden_by_memory(found, tools))
-    tools = [t for t in tools if t.name not in off]
+    tools = _only_asked_choices(request, [t for t in tools if t.name not in off])
     if E._only_inspects(request, tools):
         tools = [r for r in (t.read_only() for t in tools) if r is not None]
     return _narrow_services(request, tools)
+
+
+def _only_asked_choices(request: str, tools: list) -> list:
+    """steam_client next to "open the Steam library" draws a small model to the wrong tool, round after round.
+    Its actions that the request doesn't ask for are not offered; with none left, neither is the tool."""
+    out = []
+    for t in tools:
+        if t.name == "steam_client":
+            for action in t.params["action"]["enum"]:
+                if _unasked_choice(t.name, {"action": action}, request):
+                    t = _without_action(t, action)
+            if not t.params["action"]["enum"]:
+                continue
+        out.append(t)
+    return out
 
 
 MAX_SERVICE_TOOLS = 8
@@ -195,6 +210,7 @@ def _words(text: str) -> set[str]:
 _CHOICE_ASKED = {
     ("steam_client", "go_offline"): re.compile(r"\boff ?line\b", re.I),
     ("steam_client", "go_online"): re.compile(r"\b(on ?line|offline mode|reconnect)\b", re.I),
+    ("steam_client", "check_updates"): re.compile(r"\b(updat\w*|upgrad\w*|up to date|version|latest|newest)\b", re.I),
     ("steam_client", "restart_steam"): re.compile(r"\b(re-?start|re-?open|re-?launch|reboot)\b", re.I),
     ("steam_client", "open_big_picture"): re.compile(r"\b(big ?picture|controller mode|tv mode|full ?screen)\b", re.I),
     ("steam_client", "exit_big_picture"): re.compile(r"\b(big ?picture|controller mode|tv mode|full ?screen)\b", re.I),
