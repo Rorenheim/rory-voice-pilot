@@ -57,8 +57,8 @@ class Calls(unittest.TestCase):
 class Page:
     """A debugger connection that answers from a table and keeps what was evaluated."""
 
-    def __init__(self, origin):
-        self.origin, self.sent, self.there, self.queue = origin, [], False, asyncio.Queue()
+    def __init__(self, origin, left_over=False):
+        self.origin, self.sent, self.there, self.queue = origin, [], left_over, asyncio.Queue()
 
     async def __aenter__(self):
         return self
@@ -89,9 +89,9 @@ class Page:
 
 
 class InSteam(unittest.TestCase):
-    def attach(self, origin, answers):
+    def attach(self, origin, answers, left_over=False):
         async def run():
-            page, left = Page(origin), list(answers)
+            page, left = Page(origin, left_over), list(answers)
 
             async def wanted():
                 return left.pop(0)
@@ -107,6 +107,15 @@ class InSteam(unittest.TestCase):
         page = self.attach(steam.STEAMS_ORIGIN, [True, True, True, False])
         self.assertEqual(page.sent.count(steam.BUTTON), 1)
         self.assertEqual(page.sent[-1], steam.REMOVE)
+
+    def test_a_restart_replaces_the_panel_that_is_still_there(self):
+        page = self.attach(steam.STEAMS_ORIGIN, [True, False], left_over=True)
+        self.assertLess(page.sent.index(steam.REMOVE), page.sent.index(steam.BUTTON))
+
+    def test_nothing_is_placed_by_the_right_edge(self):
+        """Steam's menu page is wider than the screen shows: what sits at its right edge can't be seen."""
+        self.assertNotIn("right: \"", steam.BUTTON)
+        self.assertNotIn("inset", steam.BUTTON)
 
     def test_a_web_page_with_the_same_title_gets_nothing(self):
         page = self.attach("https://example.com", [True])

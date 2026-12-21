@@ -26,28 +26,64 @@ EVERY_S = 15
 STEAMS_ORIGIN = "https://steamloopback.host"
 
 # Steam sends controller presses to the page as "vgp_onbuttondown" events; the numbers are its own button codes.
+# The menu's page is far wider than what is on screen, so nothing may be placed by the page's right edge: the button goes
+# into Steam's column of tabs, below the last one, and the panel over the area where Steam's own tabs show theirs.
 BUTTON = """(() => {
   const pads = { 1: "a", 2: "b", 9: "up", 10: "down", 11: "left", 12: "right" }, VIEW = 13;
   const box = document.createElement("div");
   box.id = "rory-panel-host";
-  Object.assign(box.style, { position: "fixed", inset: "0", zIndex: "2147483000", display: "none" });
+  Object.assign(box.style, { position: "fixed", top: "0", bottom: "0", left: "48px", width: "300px", zIndex: "2147483000",
+    display: "none" });
   const button = document.createElement("button");
   button.id = "rory-panel-button";
-  Object.assign(button.style, { position: "fixed", right: "12px", bottom: "12px", zIndex: "2147483001", padding: "10px 16px",
-    border: "1px solid #2b333d", borderRadius: "4px", background: "#1d242d", color: "#e8ebee", font: "14px sans-serif",
-    cursor: "pointer" });
+  button.title = "Rory (View button)";
+  button.setAttribute("aria-label", "Rory");
+  Object.assign(button.style, { position: "fixed", left: "0", bottom: "0", width: "48px", height: "64px", zIndex: "2147483001",
+    padding: "0", border: "0", font: "10px sans-serif", cursor: "pointer" });
+  const draw = (tag, attrs) => {
+    const el = document.createElementNS("http://www.w3.org/2000/svg", tag);
+    for (const k in attrs) el.setAttribute(k, attrs[k]);
+    return el;
+  };
+  const icon = draw("svg", { viewBox: "0 0 24 24", width: "24", height: "24", fill: "none", stroke: "currentColor",
+    "stroke-width": "2", "stroke-linecap": "round" });
+  icon.append(draw("rect", { x: "9", y: "2", width: "6", height: "12", rx: "3", fill: "currentColor" }),
+    draw("path", { d: "M5 11a7 7 0 0 0 14 0M12 18v4M8 22h8" }));
+  const name = document.createElement("div");
+  name.textContent = "Rory";
+  button.append(icon, name);
+  const place = () => {
+    const tab = document.querySelector('[id^="quickaccess_tab_"]'), list = tab && tab.parentElement.getBoundingClientRect();
+    if (!list || !list.width) return;
+    const menu = document.getElementById("QuickAccess-Menu");
+    const slid = menu ? menu.getBoundingClientRect().left : 0;  // the menu may still be sliding in; at rest it is at 0
+    const high = tab.getBoundingClientRect().height;
+    const top = list.bottom + high <= innerHeight ? list.bottom : Math.max(0, list.top - high);
+    Object.assign(button.style, { left: list.left - slid + "px", top: top + "px", bottom: "auto", width: list.width + "px",
+      height: high + "px" });
+    const area = [...document.querySelectorAll('[id^="quickaccess_content_"]')].map((x) => x.getBoundingClientRect())
+      .find((r) => r.width > 100 && r.width < 600);
+    Object.assign(box.style, { left: list.right - slid + "px", width: (area ? area.right - list.right : 300) + "px" });
+  };
+  const settle = () => [0, 300, 1000].forEach((ms) => setTimeout(place, ms));  // Steam builds the menu while it slides in
   const over = new AbortController();
   let panel = null, open = false;
   const show = (on) => {
     open = on;
     box.style.display = on ? "block" : "none";
-    button.textContent = on ? "Close Rory" : "Rory (View button)";
+    if (on) place();
+    button.style.color = on ? "#fff" : "#8b929a";
+    button.style.background = on ? "rgba(255,255,255,.1)" : "none";
     button.setAttribute("aria-expanded", String(on));
     if (on && !panel) panel = window.__rory.start(box, (m) => window.%s(m), () => show(false));
   };
   show(false);
   button.addEventListener("click", () => show(!open));
-  document.addEventListener("visibilitychange", () => { if (document.hidden) show(false); }, { signal: over.signal });
+  document.addEventListener("visibilitychange", () => { if (document.hidden) show(false); else settle(); }, { signal: over.signal });
+  window.addEventListener("resize", settle, { signal: over.signal });
+  document.addEventListener("click", (ev) => {  // one of Steam's own tabs was picked
+    if (open && ev.target.closest && ev.target.closest('[id^="quickaccess_tab_"]')) show(false);
+  }, { capture: true, signal: over.signal });
   window.addEventListener("vgp_onbuttondown", (ev) => {
     const code = ev.detail && ev.detail.button;
     if (code !== VIEW && !(open && pads[code])) return;
@@ -57,6 +93,7 @@ BUTTON = """(() => {
   }, { capture: true, signal: over.signal });
   window.__rory.remove = () => { over.abort(); if (panel) panel.stop(); box.remove(); button.remove(); delete window.__rory; };
   document.body.append(box, button);
+  settle();
 })()""" % BINDING
 REMOVE = "window.__rory && window.__rory.remove && window.__rory.remove()"
 DECKY_HAS_RORY = """!!(window.DeckyPluginLoader && (window.DeckyPluginLoader.plugins || []).some(p => p.name === "Rory"))"""
@@ -128,6 +165,7 @@ async def attach(page: dict, wanted) -> None:
                 raise RuntimeError("that page isn't Steam's own")
             await session.command("Runtime.enable")
             await session.command("Runtime.addBinding", name=BINDING)
+            await session.evaluate(REMOVE)  # one left by an earlier start of Rory may be an older version
             while not reader.done():
                 if not await wanted():
                     await session.evaluate(REMOVE)
