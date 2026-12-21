@@ -26,10 +26,66 @@ _LIST = re.compile(r"^\W*(?:list|show|read)\s+(?:me\s+)?(?:all\s+)?(?:of\s+)?my\
                    r"^\W*what notes do i have\W*$", re.I)
 
 
+_REMINDERS = re.compile(r"^\W*(what(?:'s| is| are)? (are )?my reminders|what reminders (do )?i have|"
+                        r"(list|show|read) (me )?(my |all )?reminders|(do i have )?any reminders|my reminders|"
+                        r"cancel (my |the |all )?([\w'-]+ ){0,3}reminders?\b.*)\W*$", re.I)
+_DISMISS = re.compile(r"^\W*(dismiss|got it|ok(ay)? got it|close (the )?reminder|hide (the )?reminder)\W*$", re.I)
+
+
+_SETUP = re.compile(r"^\W*(?:please\s+)?(set (yourself|rory|it) up|set up rory|run (the )?setup|onboarding|"
+                    r"get to know me|let'?s get set up)\W*$", re.I)
+
+
+def _reminder(text: str) -> str | None:
+    from datetime import datetime
+
+    from voicepilot import reminders
+    from voicepilot.core import when
+
+    if _DISMISS.search(text):
+        notes.hide()
+        return "Okay."
+    from voicepilot.integrations import display
+
+    if display._KEEP.search(text) and display.keep():
+        return "Kept."
+    if display._UNDO.search(text) and display._pending.get("undo") and display.revert():
+        return "Switched back."
+    asked = reminders.parse_request(text)
+    if asked is not None:
+        what, due = asked
+        found = reminders.add(what, due)
+        return f"I'll remind you {found['spoken']}: {found['text']}."
+    m = _REMINDERS.search(text)
+    if not m:
+        return None
+    if text.strip().lower().startswith("cancel"):
+        words = re.sub(r"^\W*cancel (my |the |all )?(([\w'-]+ ){0,3})reminders?\W*(about|to|for)?", r"\2", text,
+                       flags=re.I)
+        gone = reminders.cancel(words)
+        return f"Cancelled {len(gone)} reminder{'s' if len(gone) != 1 else ''}." if gone else "No reminder like that."
+    rows = reminders.upcoming()
+    if not rows:
+        return "No reminders."
+    return "; ".join(f"{r['text']} {when.spoken(datetime.fromtimestamp(r['due']))}" for r in rows[:5]) + "."
+
+
 def matches(text: str) -> bool:
     from voicepilot.agent import help as assistant_help
 
     text = text or ""
+    from voicepilot import reminders
+
+    from voicepilot.discovery import onboarding
+
+    if onboarding.active() or _SETUP.search(text):
+        return True
+    if reminders.parse_request(text) is not None or _REMINDERS.search(text) or _DISMISS.search(text):
+        return True
+    from voicepilot.integrations import display
+
+    if (display._KEEP.search(text) or display._UNDO.search(text)) and display._pending.get("timer"):
+        return True
     return bool(assistant_help.is_help(text) or _TAKE.search(text) or _APPEND.search(text) or _LIST.search(text)
                 or _SHOW.search(text) or _HIDE.search(text) or (_PAGE.search(text) and notes.shown() is not None))
 
@@ -48,8 +104,17 @@ def handle(text: str) -> str | None:
     from voicepilot.agent import help as assistant_help
 
     text = (text or "").strip()
+    from voicepilot.discovery import onboarding
+
+    if _SETUP.search(text):
+        return onboarding.start()
+    if onboarding.active():
+        return onboarding.answer(text)
     if assistant_help.is_help(text):
         return assistant_help.answer(text)
+    reply = _reminder(text)
+    if reply is not None:
+        return reply
     m = _PAGE.search(text)
     if m and notes.shown() is not None:
         notes.page(1 if m.group("dir").lower() == "next" else -1)

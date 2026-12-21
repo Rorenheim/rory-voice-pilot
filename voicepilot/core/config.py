@@ -45,10 +45,16 @@ DEFAULTS = {
     # CPU threads for whisper and Ollama while a game runs, so the game keeps some cores.
     "cpu_threads_in_game": 6,
     "mic": "",  # PipeWire node name; "" is the default source
-    "max_record_s": 15,
-    # Seconds of quiet that end a command, once Silero has heard ~1 s of speech. Tested on
-    # 48 saved recordings: 0.6 s never cut anyone off. The energy fallback uses 1.3 s.
-    "end_silence_s": 0.6,
+    "max_record_s": 30,
+    # Seconds of quiet that end a command, once Silero has heard ~1 s of speech. 0.6 s cut people off
+    # mid-thought; 1.2 s, and up to 2 s when the last words sound unfinished ("...and", "...then").
+    "end_silence_s": 1.2,
+    # The conversation thread: follow-ups and corrections refer back to it until this long idle.
+    "thread_idle_s": 180,
+    # After Rory answers or asks out loud, listen this long for a reply without the wake word (0 = off).
+    "followup_s": 6,
+    # Web searches ({q} = the words).
+    "search_url": "https://www.google.com/search?q={q}",
     # Pause allowed before a real command starts (e.g. after "Hey Rory", waiting for the chime).
     "start_silence_s": 2.0,
     # Master switch. Off stops the mic, wake word, and unloads every model.

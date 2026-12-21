@@ -14,14 +14,14 @@ from voicepilot.agent import tools as registry
 FEATURES = [
     ("Voice", ("voice", "talk", "listen", "wake", "speak"), [
         ("Press the talk button or say “Hey Rory”, then speak; a new command replaces the one running",
-         "Hey Rory, open Deadlock", ()),
+         "Hey Rory, open {game}", ()),
         ("Chain steps with “and”, “then”, “after that”", "Open Steam settings and then go to Customization", ()),
-        ("Asks before anything risky and waits for your yes or no", "Uninstall Cuphead", ()),
+        ("Asks before anything risky and waits for your yes or no", "Uninstall {game2}", ()),
         ("Stop whatever is running", "Stop", ()),
     ]),
     ("Games", ("game", "games", "launch", "play"), [
-        ("Start, close, pause and resume games", "Open Cuphead", ("do_open_game", "steam_launch")),
-        ("Tell you what it can do with a game", "What can you do with Deadlock?", ("game_capabilities",)),
+        ("Start, close, pause and resume games", "Open {game2}", ("do_open_game", "steam_launch")),
+        ("Tell you what it can do with a game", "What can you do with {game}?", ("game_capabilities",)),
         ("Change a game's own sound settings (Deadlock)", "Set Deadlock's music volume to 30 percent",
          ("deadlock_set_audio_setting",)),
         ("Read a game's recent logs to find errors", "Why did Deadlock crash?", ("deadlock_recent_logs",)),
@@ -31,16 +31,16 @@ FEATURES = [
     ("Steam", ("steam", "library", "store", "downloads", "proton", "friends", "settings", "big picture"), [
         ("Open any Steam page or settings tab", "Open Steam downloads", ("steam_open_page",)),
         ("Change Steam settings", "Turn on Reduce Motion in Steam", ("steam_set_setting",)),
-        ("Launch options and Proton version per game", "Use Proton Experimental for Cuphead",
+        ("Launch options and Proton version per game", "Use Proton Experimental for {game2}",
          ("steam_set_launch_options", "steam_set_compat_tool")),
         ("Pause, resume and reorder downloads", "Pause my downloads", ("steam_pause_all_downloads",)),
-        ("Install, uninstall, move and verify games (asks first)", "Verify Deadlock's game files",
+        ("Install, uninstall, move and verify games (asks first)", "Verify {game}'s game files",
          ("steam_verify_files", "steam_uninstall")),
         ("Steam music player", "Next song", ("steam_music_next",)),
         ("Friends: who's online, invite, message (asks first)", "Who's online?", ("steam_list_friends",)),
         ("Go offline, check for updates, restart Steam", "Check for Steam updates",
          ("steam_check_for_updates", "steam_set_offline")),
-        ("Cloud saves and sync conflicts", "Is Deadlock synced to the cloud?", ("steam_get_cloud_state",)),
+        ("Cloud saves and sync conflicts", "Is {game} synced to the cloud?", ("steam_get_cloud_state",)),
         ("Sleep, restart or shut down the PC (asks first)", "Put the PC to sleep", ("steam_suspend",)),
     ]),
     ("Game Mode display", ("gamescope", "game mode", "fps", "hdr", "vrr", "scaling", "display", "refresh"), [
@@ -49,8 +49,8 @@ FEATURES = [
         ("Report what is running and the display state", "What's my refresh rate?", ("gamescope_get_display_state",)),
     ]),
     ("Sound", ("sound", "audio", "volume", "mute", "headset", "speakers", "output"), [
-        ("Find out why a game has no sound and fix it", "Deadlock has no sound, fix it", ("audio_get_app_streams",)),
-        ("Move a game or app to another output", "Play Deadlock on my headset", ("audio_route_app",)),
+        ("Find out why a game has no sound and fix it", "{game} has no sound, fix it", ("audio_get_app_streams",)),
+        ("Move a game or app to another output", "Play {game} on my headset", ("audio_route_app",)),
         ("Volume and mute per app or for the whole PC", "Turn the volume down to 30 percent",
          ("audio_set_app_volume", "do_set_volume")),
     ]),
@@ -58,19 +58,19 @@ FEATURES = [
         ("Open apps and websites", "Open the browser and go to LinkedIn", ("do_open_app", "do_open_website")),
         ("Type text where the cursor is", "Type hello everyone", ("do_type_text",)),
         ("Minimize, close and switch windows", "Minimize all windows", ("do_window",)),
-        ("Discord voice: join, leave, mute, deafen", "Join the Deadlock room", ("do_discord_join",)),
+        ("Discord voice: join, leave, mute, deafen", "Join the {game} room", ("do_discord_join",)),
         ("Look at the screen and click through menus when there's no direct way",
          "Turn on subtitles in the game menu", ("do_screen_task",)),
     ]),
     ("Notes", ("note", "notes", "jot", "write down", "checklist"), [
         ("Take a note by voice; it's kept word for word", "Take a note: buy Bebop first, then Haze",
          ("notes_create",)),
-        ("Show a note on screen over the game until you hide it", "Show my Deadlock note", ("notes_show",)),
-        ("Add to a note, list or delete notes; they're also in the panel", "Add go mid to my Deadlock note",
+        ("Show a note on screen over the game until you hide it", "Show my {game} note", ("notes_show",)),
+        ("Add to a note, list or delete notes; they're also in the panel", "Add go mid to my {game} note",
          ("notes_append", "notes_list")),
     ]),
     ("Memory", ("memory", "remember", "learn", "prefer", "preference"), [
-        ("Remember your preferences and rules", "Remember that I prefer 120 FPS in Deadlock",
+        ("Remember your preferences and rules", "Remember that I prefer 120 FPS in {game}",
          ("memory_save_preference",)),
         ("Learn how you want problems handled", "Never restart PipeWire without asking",
          ("memory_save_procedure",)),
@@ -110,6 +110,25 @@ def _available(names) -> bool:
     return False
 
 
+def _games() -> tuple[str, str]:
+    """Two of the user's own installed games for example phrases (never this developer's PC)."""
+    try:
+        from voicepilot.skills import games
+        names = [re.split(r"\s*[:\u2013\u2014-]\s+", g["name"])[0].strip() for g in games.installed()]
+        names = [n for n in names if n and not re.search(r"proton|runtime|redistributable|steamworks", n, re.I)]
+    except Exception:
+        names = []
+    names = names or ["your game"]
+    return names[0], names[1] if len(names) > 1 else names[0]
+
+
+def _fill(text: str) -> str:
+    if "{game" not in text:
+        return text
+    g1, g2 = _games()
+    return text.replace("{game2}", g2).replace("{game}", g1)
+
+
 def _sections(topic: str = "") -> list[dict]:
     registry.load()
     words = (topic or "").lower()
@@ -118,7 +137,7 @@ def _sections(topic: str = "") -> list[dict]:
         hit = max((len(k) for k in keys if re.search(rf"\b{re.escape(k)}\b", words)), default=0)
         if words and not hit:
             continue
-        listed = [{"what": what, "say": say} for what, say, names in items if _available(names)]
+        listed = [{"what": _fill(what), "say": _fill(say)} for what, say, names in items if _available(names)]
         if listed:
             out.append({"title": title, "items": listed, "hit": hit})
     best = max((sec["hit"] for sec in out), default=0)
@@ -185,8 +204,8 @@ def summary(topic: str | None = None) -> dict:
                   + f". For example, say “{items[0]['say']}”.")
     else:
         spoken = ("I can help with " + ", ".join(titles[:-1]) + f" and {titles[-1]}. "
-                  "For example: “Open Steam downloads”, “Deadlock has no sound, fix it”, "
-                  "or “Take a note”. The full list is in the panel under What can Rory do.")
+                  "For example: “Open Steam downloads”, " + _fill("“{game} has no sound, fix it”, ")
+                  + "or “Take a note”. The full list is in the panel under What can Rory do.")
     return {"topic": topic, "sections": sections, "spoken": spoken}
 
 

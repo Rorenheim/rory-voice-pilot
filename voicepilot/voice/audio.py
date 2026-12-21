@@ -3,6 +3,8 @@
 import array
 import math
 import os
+import re
+import tempfile
 import threading
 import wave
 
@@ -17,6 +19,17 @@ _SPEECH_CHUNKS = 2       # loud chunks in a row that count as speech
 _VAD_ON, _VAD_OFF = 0.5, 0.35
 _COMMAND_SPEECH_S = 0.9  # after this much speech, a short silence ends the command
 _ENERGY_END_S = 1.3      # end silence for the energy fallback (it cannot tell pauses from noise)
+
+_TAIL_WAIT_S = 0.6       # how long a pause may wait for the "did they finish?" check
+_TAIL_MAX_S = 2.0        # longest pause allowed when the last words sound unfinished
+# Last words that mean the sentence goes on ("open steam and", "type hello to").
+_UNFINISHED = re.compile(r"(\b(and|then|to|the|a|an|of|for|with|or|but|so|um+|uh+|like|my|in|on|at|that|"
+                         r"which|because|if|after|before|into|about)|,)\W*$", re.I)
+
+
+def unfinished(text: str) -> bool:
+    """True when a transcript stops mid-sentence, so a pause is a breath, not the end."""
+    return bool(_UNFINISHED.search((text or "").strip()))
 
 
 def _rms(chunk: bytes) -> float:
@@ -60,6 +73,7 @@ class Capture:
             self._wait_s = float(cfg["start_silence_s"])   # pause allowed after "Hey Rory" alone
             self._speech_s = 0.0
             self._speaking = False
+            self._tail = None  # None | "pending" | "unfinished" | "finished", per pause
             try:
                 self._vad = vad.Stream() if vad.available() else None
             except Exception:  # noqa: BLE001 - fall back to energy
@@ -104,6 +118,7 @@ class Capture:
                 self._speech_s += CHUNK_S
                 self._speech_run += 1
                 self._quiet = 0.0
+                self._tail = None
                 if self._speech_run >= _SPEECH_CHUNKS:
                     self._heard = True
             else:
@@ -114,13 +129,47 @@ class Capture:
                 if self._elapsed >= self._max_s:
                     done = "limit"
             elif self._heard and self._quiet >= end_s:
-                done = "silence"
+                if self._tail is None and self._vad is not None:
+                    self._tail = "pending"
+                    threading.Thread(target=self._check_tail, args=(self._pre + b"".join(self._frames),),
+                                     daemon=True, name="speech-tail").start()
+                if self._tail == "pending" and self._quiet < end_s + _TAIL_WAIT_S:
+                    pass  # wait briefly for the verdict
+                elif self._tail == "unfinished" and self._quiet < _TAIL_MAX_S:
+                    pass  # "...and" / "...then": a breath, keep listening
+                else:
+                    done = "silence"
             elif not self._heard and self._elapsed >= _NO_SPEECH_S:
                 done = "nothing"
             elif self._elapsed >= self._max_s:
                 done = "limit"
         if done:
             self._finish(done)
+
+    def _check_tail(self, audio: bytes) -> None:
+        verdict = "finished"
+        try:
+            from voicepilot.voice import stt
+
+            with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as handle:
+                path = handle.name
+            with wave.open(path, "wb") as out:
+                out.setnchannels(1)
+                out.setsampwidth(2)
+                out.setframerate(RATE)
+                out.writeframes(audio)
+            if unfinished(stt.transcribe(path)):
+                verdict = "unfinished"
+        except Exception:  # noqa: BLE001 - no verdict means the normal pause rule
+            pass
+        finally:
+            try:
+                os.remove(path)
+            except (OSError, UnboundLocalError):
+                pass
+        with self._lock:
+            if self._tail == "pending":
+                self._tail = verdict
 
     def _finish(self, reason: str) -> None:
         with self._lock:

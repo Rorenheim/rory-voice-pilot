@@ -30,7 +30,15 @@ DOMAINS = {
     "memory": "the assistant's memory: preferences and procedures the user teaches",
     "notes": "the user's written notes: create, add to, list, show on screen, hide, delete",
     "assistant": "what the assistant itself can do (help)",
+    "input": "virtual keyboard typing and keys, in-game chat, web search and sites in the browser, "
+             "looking at what is on screen",
 }
+
+# Tools that open or start something. They run once per task and target; a check step looks instead.
+LAUNCH = ("do_open_app", "do_open_game", "web_search", "browser_go", "steam_open_page", "steam_launch",
+          "steam_open_big_picture", "steam_open_game_page", "steam_open_chat", "steam_open_screenshots",
+          "steam_open_controller_config", "steam_open_controller_settings", "steam_open_menu",
+          "gmail_open", "calendar_open")
 
 
 @dataclass
@@ -116,7 +124,9 @@ def load() -> None:
     for module in ("voicepilot.integrations.audio", "voicepilot.integrations.system",
                    "voicepilot.integrations.steam", "voicepilot.adapters.deadlock",
                    "voicepilot.integrations.desktop", "voicepilot.memory.tools",
-                   "voicepilot.notes.tools", "voicepilot.agent.help",
+                   "voicepilot.notes.tools", "voicepilot.agent.help", "voicepilot.integrations.input_tools", "voicepilot.reminders.tools",
+                   "voicepilot.integrations.google_web", "voicepilot.integrations.bluetooth",
+                   "voicepilot.integrations.display",
                    "voicepilot.integrations.mcp_tools", "voicepilot.integrations.skills_tools"):
         try:
             importlib.import_module(module)

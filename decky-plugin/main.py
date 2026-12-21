@@ -190,6 +190,27 @@ class Plugin:
     async def notes(self):
         return await _relay("notes")
 
+    async def setup_questions(self):
+        return await _relay("setup_questions")
+
+    async def setup_answer(self, key: str = "", value: str = ""):
+        return await _relay("setup_answer", {"key": str(key), "value": str(value)})
+
+    async def setup_scan(self):
+        return await _relay("initialize")
+
+    async def knows(self):
+        return await _relay("knows")
+
+    async def gaps(self):
+        return await _relay("gaps")
+
+    async def reminders(self):
+        return await _relay("reminders")
+
+    async def reminder_cancel(self, words: str = ""):
+        return await _relay("reminder_cancel", {"words": str(words)})
+
     async def note_save(self, id: int = 0, title: str = "", body: str = "", scope: str = "global"):  # noqa: A002
         return await _relay("note_save", {"id": int(id or 0), "title": str(title), "body": str(body),
                                           "scope": str(scope or "global")})

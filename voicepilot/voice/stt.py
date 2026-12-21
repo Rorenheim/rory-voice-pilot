@@ -38,7 +38,7 @@ def vocabulary() -> str:
         name = re.split(r"\s*[:\u2013\u2014-]\s+|\s+Demo$", name)[0].strip()
         if name and name.lower() not in {n.lower() for n in short}:
             short.append(name)
-    apps = ["Steam", "Discord", "Telegram", "Big Picture", "Deadlock", "lobby"]
+    apps = ["Steam", "Discord", "Telegram", "Big Picture", "lobby"]
     return "Hey Rory. " + ", ".join(short + [a for a in apps if a not in short]) + "."
 
 

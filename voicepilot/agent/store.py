@@ -47,6 +47,10 @@ CREATE TABLE IF NOT EXISTS capabilities (
 CREATE TABLE IF NOT EXISTS notes (
   id INTEGER PRIMARY KEY, title TEXT NOT NULL, body TEXT NOT NULL DEFAULT '', scope TEXT DEFAULT 'global',
   created REAL, updated REAL, shown_at REAL);
+CREATE TABLE IF NOT EXISTS capability_gaps (
+  id INTEGER PRIMARY KEY, request TEXT, tried TEXT, app TEXT, outcome TEXT, task_id INTEGER, created REAL);
+CREATE TABLE IF NOT EXISTS reminders (
+  id INTEGER PRIMARY KEY, text TEXT NOT NULL, due REAL NOT NULL, created REAL, fired REAL, dismissed REAL);
 CREATE INDEX IF NOT EXISTS steps_task ON steps(task_id, idx);
 CREATE INDEX IF NOT EXISTS events_task ON events(task_id);
 """

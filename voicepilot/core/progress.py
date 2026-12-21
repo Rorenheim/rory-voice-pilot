@@ -30,6 +30,7 @@ class Progress:
         self.detail_text = ""
         self.step_i = 0
         self.step_n = 0
+        self.app_name = ""
         self.started = time.monotonic()
         self.history: list[dict] = []
         self.finished = False
@@ -44,6 +45,7 @@ class Progress:
             "detail": self.detail_text,
             "step": self.step_i,
             "steps": self.step_n,
+            "app": self.app_name,
             "elapsed": round(time.monotonic() - self.started, 2),
             "finished": self.finished,
         }
@@ -53,7 +55,7 @@ class Progress:
             return
         state = self._state()
         self.history.append({"t": state["elapsed"], "stage": state["stage"], "detail": state["detail"],
-                             "step": state["step"], "steps": state["steps"]})
+                             "step": state["step"], "steps": state["steps"], "app": state["app"]})
         events.task(state)
 
     def set_title(self, title: str) -> None:
@@ -68,8 +70,8 @@ class Progress:
                 return
             changed = name != self.stage_name or detail != self.detail_text
             self.stage_name, self.detail_text = name, detail
-            if name not in ("acting", "looking"):
-                self.step_i = self.step_n = 0
+            if name not in ("acting", "looking", "thinking", "waiting"):
+                self.step_i = self.step_n = 0  # a plan's step counter survives thinking between actions
             self._publish(changed)
 
     def detail(self, text: str) -> None:
@@ -79,6 +81,14 @@ class Progress:
             changed = text != self.detail_text
             self.detail_text = text
             self._publish(changed)
+
+    def set_app(self, name: str) -> None:
+        """The app or place the current action works in ("Steam", "Browser", the game's name)."""
+        with self._lock:
+            if self.finished or not name or name == self.app_name:
+                return
+            self.app_name = name
+            self._publish(True)
 
     def step(self, i: int, n: int, detail: str = "") -> None:
         with self._lock:

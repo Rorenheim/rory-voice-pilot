@@ -808,7 +808,16 @@ async def open_chat(friend: str) -> dict:
 async def send_message(friend: str, text: str) -> dict:
     """Send a Steam chat message to a friend. Always asks you to confirm the exact text first."""
     f = await _friend(friend)
-    sent = await js("""const chat = g_FriendsUIApp.ChatStore.GetFriendChat(%d, true);
+    # A chat Steam hasn't opened yet has no message list, and sending into it throws. Opening the chat
+    # window first sets it up (and shows the user what is being sent).
+    await js(f'SteamClient.URL.ExecuteSteamURL("steam://friends/message/{f["steamid"]}"); return true;')
+
+    async def ready():
+        return await js("""const c = g_FriendsUIApp.ChatStore.GetFriendChat(%d, false);
+          return !!c && Array.isArray(c.m_rgChatMessages);""" % int(f["accountid"]))
+    if not await _wait(ready, 6):
+        return _unsupported("The chat with this friend didn't open, so nothing was sent.")
+    sent = await js("""const chat = g_FriendsUIApp.ChatStore.GetFriendChat(%d, false);
       if (!chat) return null; const before = (chat.m_rgChatMessages || []).length;
       if (typeof chat.SubmitChatMessage === "function") await chat.SubmitChatMessage(%s);
       else if (typeof chat.SendChatMessage === "function") await chat.SendChatMessage(%s);

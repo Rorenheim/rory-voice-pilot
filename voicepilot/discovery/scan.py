@@ -115,6 +115,8 @@ def scan_system() -> dict:
     except ImportError:
         facts["controllers"] = []
 
+    facts.update(_scan_more(release))
+
     from voicepilot.control import session
 
     facts["session"] = session.session()
@@ -132,6 +134,49 @@ def scan_system() -> dict:
     _cap("desktop/controllers", "desktop", "supported" if facts["controllers"] else "unverified",
          ", ".join(facts["controllers"]))
     return facts
+
+
+def _scan_more(release: dict) -> dict:
+    """CPU, memory, Bluetooth, apps, browser, messengers: what onboarding needs to know about this PC."""
+    more: dict = {}
+    try:
+        with open("/proc/cpuinfo", encoding="utf-8") as handle:
+            model = re.search(r"model name\s*:\s*(.+)", handle.read())
+        more["cpu"] = model.group(1).strip() if model else platform.processor()
+    except OSError:
+        more["cpu"] = platform.processor()
+    try:
+        with open("/proc/meminfo", encoding="utf-8") as handle:
+            kb = int(re.search(r"MemTotal:\s+(\d+)", handle.read()).group(1))
+        more["ram_gb"] = round(kb / 1024 / 1024)
+    except (OSError, AttributeError, ValueError):
+        pass
+    ids = f"{release.get('ID', '')} {release.get('ID_LIKE', '')} {release.get('VARIANT_ID', '')}".lower()
+    more["os_flavor"] = next((name for key, name in (("steamos", "SteamOS"), ("bazzite", "Bazzite"),
+                                                      ("nobara", "Nobara"), ("chimeraos", "ChimeraOS"),
+                                                      ("holoiso", "HoloISO")) if key in ids), release.get("NAME", ""))
+    try:
+        from voicepilot.integrations import bluetooth
+
+        more["bluetooth_paired"] = [d["name"] for d in bluetooth.paired()]
+    except Exception:  # noqa: BLE001
+        more["bluetooth_paired"] = []
+    try:
+        from voicepilot.skills import desktop, web
+
+        apps = [a.get("name") for a in desktop.installed_apps() if a.get("name")]
+        more["apps_count"] = len(apps)
+        more["default_browser"] = web._default_browser()
+        low = [a.lower() for a in apps]
+        more["messengers"] = sorted({a for a, l in zip(apps, low) if re.search(
+            r"discord|vesktop|telegram|signal|whatsapp|slack|element|teams|skype|zapzap", l)})
+        more["mail_calendar_apps"] = sorted({a for a, l in zip(apps, low) if re.search(
+            r"thunderbird|evolution|kmail|kontact|korganizer|merkuro|geary|gnome calendar|mailspring", l)})
+        more["notable_apps"] = sorted({a for a, l in zip(apps, low) if re.search(
+            r"spotify|vlc|mpv|obs|lutris|heroic|bottles|retroarch|kodi|jellyfin|plex|chrome|firefox|brave", l)})
+    except Exception:  # noqa: BLE001
+        log.exception("discovery: app scan failed")
+    return more
 
 
 # ---------------------------------------------------------------- Steam and Gamescope tools

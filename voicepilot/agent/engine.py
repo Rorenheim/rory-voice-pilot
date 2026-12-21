@@ -63,8 +63,11 @@ PLANNER = """You plan tasks for Rory, an assistant that manages a Linux gaming P
 KDE, PipeWire audio, game config files). You do not play games.
 Write the shortest ordered plan of concrete steps that fully achieves the request, ending with a step
 that checks the result when something is changed. Each step is one short goal in plain words with the
-concrete names and values from the request (e.g. "Move Deadlock's audio to the USB Headset"), never a bare
-tool name.
+concrete names and values from the request (e.g. "Move the game's audio to the USB headset"), never a bare
+tool name. Opening something is one step; the steps after it act inside what was opened (type, press keys,
+pick an item), they never open it again. "Search the web for X" is one step (web_search), not "open the
+browser" plus "search". A check step after opening something only looks at the screen. A question is one
+step that reads the answer; never add a check step to a question.
 For "find out why / fix" requests: inspect first (state, settings, logs), then fix the cause, then verify.
 When the request names an action that a tool performs ("verify the game files", "check for updates",
 "pause downloads"), the plan is to run that tool; do not replace it with inspecting things yourself, and do
@@ -82,11 +85,14 @@ Changes are checked automatically after a tool runs; if a check fails, try a dif
 the identical call. Tools marked [sensitive] ask the user first. Stay inside this step; later steps
 come later. Respect the user's remembered preferences and constraints.
 If the step cannot apply right now (e.g. the game is not running, so it has no audio stream), call
-step_done and say so: that is a valid result, not a failure."""
+step_done and say so: that is a valid result, not a failure.
+Keyboard keys (Enter, Escape, Tab, shortcuts) use keyboard_press; text goes in with keyboard_type; never the
+gamepad for keys. To check what something looks like now, call screen_observe; never re-open it."""
 
 REPLY = """Write Rory's reply to the user in 1-3 short sentences. Start with what was done or found, in the
-user's own terms (e.g. "Saved: Deadlock at 120 FPS." or "Deadlock was muted when unfocused; I turned that
-off."), then whether it was verified. If it failed, say what is missing. Use ONLY facts from "What happened" and the evidence lines; never guess
+user's own terms (e.g. "Your Steam friends list is open; nobody is online." or "The game was muted when
+unfocused; I turned that off."). Say "saved" only when something was saved. Mention checking only if it
+matters ("I couldn't confirm it worked"). If it failed, say what is missing. Use ONLY facts from "What happened" and the evidence lines; never guess
 causes that are not there. Plain words, no lists, no tool names."""
 
 
@@ -254,12 +260,53 @@ def _best_hint(request: str, tools: list, step: bool = False) -> str:
             + ". If one of them does what was asked, the plan should end with that tool, not with checks.")
 
 
+_task_local = threading.local()
+
+
+def _card() -> str:
+    """Domain cards for this task (the Steam map, live state and matching names)."""
+    return getattr(_task_local, "card", "") or ""
+
+
+def _conversation() -> str:
+    """The recent conversation, so "it", "there" and corrections refer to what just happened."""
+    try:
+        from voicepilot.agent import conversation
+
+        text = conversation.block()
+    except Exception:  # noqa: BLE001
+        return ""
+    return f"Conversation so far (for context; do only the Request):\n{text}\n\n" if text else ""
+
+
+_QUESTION = re.compile(r"^\W*(what|which|who|whose|is|are|am|do|does|did|how (many|much|long)|when|where|"
+                       r"any|list|show me what)\b", re.I)
+_SYSTEM_ONE = re.compile(r"\b(remind me|bluetooth|switch (the )?(sound|audio)|resolution|refresh rate|hdr|"
+                         r"check my (e-?mail|inbox|calendar)|what'?s on (today|tomorrow))\b", re.I)
+
+
+def _one_shot(request: str, domains: list[str]) -> bool:
+    """A single action or question ("open my friends list", "what's connected over bluetooth"): no planner."""
+    if context.is_teaching(request):
+        return False
+    if "steam" not in domains and not _QUESTION.match(request) and not _SYSTEM_ONE.search(request):
+        return False
+    try:
+        from voicepilot.agent import entry
+        from voicepilot.router import planner
+
+        return len(planner.split(request)) == 1 and not entry._SEQUENCE.search(request) and \
+            not re.search(r"\b(why|fix|diagnos\w*|troubleshoot\w*|investigate|find out)\b", request, re.I)
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def plan(request: str, env: dict, found: dict, tools: list) -> list[str]:
     schema = {"type": "object", "properties": {"steps": {"type": "array", "items": {"type": "string"},
                                                          "maxItems": MAX_STEPS}}, "required": ["steps"]}
     data = model.json_call([
         {"role": "system", "content": PLANNER},
-        {"role": "user", "content": f"Request: {request}\nEnvironment: {json.dumps(env)}\n"
+        {"role": "user", "content": f"{_conversation()}{_card()}Request: {request}\nEnvironment: {json.dumps(env)}\n"
                                     f"Memory:\n{_memory_text(found)}\nTools:\n{_tool_list(tools)}"
                                     f"{_best_hint(request, tools)}"}], schema, 600)
     return [str(s).strip() for s in data.get("steps") or [] if str(s).strip()][:MAX_STEPS] or [request]
@@ -279,8 +326,136 @@ def _plan_text(task_id: int, current: int) -> str:
     return "\n".join(rows)
 
 
+def _launched(task_id: int, name: str, args: dict) -> dict | None:
+    """The earlier successful result if this task already opened/started this exact target."""
+    want = json.dumps({k: str(v).strip().lower() for k, v in (args or {}).items()}, sort_keys=True)
+    for row in store.rows("SELECT data FROM events WHERE task_id=? AND kind='tool'", task_id):
+        data = store.loads(row["data"], {})
+        result = data.get("result") or {}
+        got = json.dumps({k: str(v).strip().lower() for k, v in (data.get("args") or {}).items()}, sort_keys=True)
+        if data.get("tool") == name and got == want and result.get("ok") and not result.get("repeat"):
+            return result
+    return None
+
+
+# A step that checks or confirms only looks: it gets read tools, never the action it is checking.
+_CHECK_STEP = re.compile(r"^\W*(verify|confirm|make sure|ensure|double[- ]check|see (if|whether)|check (that|if|whether|"
+                         r"the result|it|they|results?))\b", re.I)
+
+
+def _step_tools(goal: str, tools: list) -> list:
+    if not _CHECK_STEP.match(goal or ""):
+        return tools
+    looking = [t for t in tools if t.permission == "read"]
+    if not any(t.name == "screen_observe" for t in looking):
+        from voicepilot.agent import tools as registry
+
+        observe = registry.get("screen_observe")
+        if observe is not None:
+            looking.append(observe)
+    return looking
+
+
+def _q(value, limit: int = 40) -> str:
+    text = str(value or "").strip()
+    return f"'{text[:limit]}…'" if len(text) > limit else f"'{text}'"
+
+
+def _doing(t, args: dict) -> str:
+    """What the pill says while a tool runs, in plain words."""
+    a = args or {}
+    n = t.name
+    if n == "keyboard_type":
+        return f"Typing {_q(a.get('text'))}" + (" and pressing Enter" if a.get("submit") else "")
+    if n == "keyboard_press":
+        return f"Pressing {a.get('keys')}"
+    if n == "keyboard_shortcut":
+        return f"Shortcut: {str(a.get('name') or '').replace('_', ' ')}"
+    if n == "web_search":
+        return f"Searching the web for {_q(a.get('query'))}"
+    if n == "browser_go":
+        return f"Opening {a.get('url')}"
+    if n == "screen_observe":
+        return "Looking at the screen"
+    if n == "game_chat":
+        return f"Saying {_q(a.get('text'))} in game chat"
+    if n == "steam_send_message":
+        return f"Sending {_q(a.get('text'))} to {a.get('friend')}"
+    if n == "steam_open_page":
+        return f"Opening Steam {a.get('page') or ''} {a.get('tab') or ''}".strip()
+    words = n.split("_", 1)[-1].replace("_", " ") if n.split("_", 1)[0] in ("steam", "audio", "gamescope",
+                                                                          "notes", "do", "memory") else n.replace("_", " ")
+    main = next((str(v) for k, v in a.items() if k in ("game", "app", "target", "friend", "title", "query",
+                                                     "sink", "page", "goal", "text") and v), "")
+    return (f"{words[:1].upper()}{words[1:]}" + (f": {main[:40]}" if main else "")).strip()
+
+
+def _app_for(t, args: dict) -> str:
+    n, a = t.name, args or {}
+    if n.startswith("steam_"):
+        return "Steam"
+    if n in ("web_search", "browser_go") or n.startswith(("gmail_", "calendar_")):
+        return "Browser"
+    if n.startswith("audio_"):
+        return "Sound"
+    if n.startswith("gamescope_"):
+        return "Game Mode"
+    if n.startswith("notes_"):
+        return "Notes"
+    if n == "do_open_app":
+        return str(a.get("app") or a.get("target") or "")[:24]
+    if n in ("game_chat",) or t.domain == "game":
+        game = a.get("game")
+        if not game:
+            try:
+                from voicepilot.skills import games
+
+                now = games.running()
+                game = now[0]["name"] if now else ""
+            except Exception:  # noqa: BLE001
+                game = ""
+        return str(game)[:24]
+    return ""
+
+
+_APPROVALS = {
+    "steam_send_message": "Send {text!q} to {friend}?",
+    "steam_invite_to_game": "Invite {friend} to {game}?",
+    "steam_uninstall": "Uninstall {game}?",
+    "steam_verify_files": "Verify the game files of {game}? It can take a few minutes.",
+    "do_confirm_send": "Send it?",
+    "gmail_send": "Send the email to {to}?",
+    "calendar_create": "Add {title!q} to your calendar for {start}?",
+    "notes_delete": "Delete the note {title!q}?",
+}
+
+
+def _approval_text(t, args: dict) -> str:
+    """The question for a sensitive action, saying exactly what will happen."""
+    template = _APPROVALS.get(t.name)
+    if template:
+        def fill(match):
+            value = str((args or {}).get(match.group(1)) or "").strip()
+            return f"'{value}'" if match.group(2) else (value or "that")
+        try:
+            return re.sub(r"\{(\w+)(!q)?\}", fill, template)
+        except Exception:  # noqa: BLE001
+            pass
+    what = re.split(r"(?<!e\.g)(?<!i\.e)\.\s|[,:;(]", t.description.strip(), maxsplit=1)[0].strip().rstrip(".")
+    detail = ", ".join(f"{v}" for v in (args or {}).values() if str(v).strip())[:120]
+    return f"May I {what[:1].lower()}{what[1:]}?" + (f" ({detail})" if detail else "")
+
+
 def _run_tool(task_id: int, step: dict, t, args: dict, token, progress, tried: dict) -> dict:
     key = f"{t.name}:{json.dumps(args, sort_keys=True)}"
+    from voicepilot.agent.tools import LAUNCH
+
+    if t.name in LAUNCH:
+        earlier = _launched(task_id, t.name, args)
+        if earlier is not None:
+            return {"ok": True, "repeat": True, "change": False, "earlier": _compact(earlier, 300),
+                    "note": "Already opened in this task; it is not opened again. Look at it with screen_observe, "
+                    "or go on with the next action (type, press keys, click)."}
     if tried.get(key) == "ok":
         return {"ok": True, "repeat": True, "change": t.permission != "read",
                 "note": "You already have this exact result above. Use it: change something, call another "
@@ -294,16 +469,17 @@ def _run_tool(task_id: int, step: dict, t, args: dict, token, progress, tried: d
                 "note": "Already done once in this task with the user's approval; it is not repeated. "
                 "Use its result, try something else, or report what is still wrong."}
     if t.permission == "sensitive":
-        what = re.split(r"(?<!e\.g)(?<!i\.e)\.\s|[,:;(]", t.description.strip(), maxsplit=1)[0].strip().rstrip(".")
-        reply = _wait_for_user(task_id, step["id"], "approval", f"May I {what[:1].lower()}{what[1:]}? "
-                               f"({_compact(args, 120)})", token, progress, key=key,
+        reply = _wait_for_user(task_id, step["id"], "approval", _approval_text(t, args), token, progress, key=key,
                                extra={"tool": t.name, "args": args})
         _event(task_id, "approval", {"tool": t.name, "args": args, "yes": reply.get("yes")})
         if not reply.get("yes"):
             memory.feedback(task_id, "declined", f"{t.name} {args}", t.name)
             return {"ok": False, "error": "the user declined" + (" (no answer)" if reply.get("timeout") else "")}
     if progress is not None:
-        progress.stage("acting", t.name.replace("_", " "))
+        app = _app_for(t, args)
+        if app and hasattr(progress, "set_app"):
+            progress.set_app(app)
+        progress.stage("acting", _doing(t, args))
     started = time.monotonic()
     try:
         result = t.run(**args)
@@ -441,6 +617,7 @@ def _execute_step(task_id: int, step: dict, request: str, env: dict, found: dict
                   observations: list[str], token, progress) -> str:
     """Run one step to a terminal state. Returns its status."""
     _set_step(step["id"], status="running", started=store.now(), attempts=0)
+    tools = _step_tools(step["goal"], tools)
     specs = [t.spec() for t in tools] + CONTROL
     by_name = {t.name: t for t in tools}
     tried: dict[str, str] = {}
@@ -451,7 +628,7 @@ def _execute_step(task_id: int, step: dict, request: str, env: dict, found: dict
         token.check()
         if progress is not None:
             progress.stage("thinking", step["goal"])
-        user = (f"Request: {request}\nEnvironment: {json.dumps(env)}\nMemory:\n{_memory_text(found)}\n"
+        user = (f"{_conversation()}{_card()}Request: {request}\nEnvironment: {json.dumps(env)}\nMemory:\n{_memory_text(found)}\n"
                 f"Plan:\n{_plan_text(task_id, step['idx'])}\n"
                 f"Earlier results:\n" + ("\n".join(observations[-8:]) or "(none)") + "\n"
                 f"This step so far:\n" + ("\n".join(step_obs) or "(nothing yet)") + "\n"
@@ -546,14 +723,25 @@ def run(request: str, source: str, token, progress=None, task_id: int | None = N
         if forbidden:
             tools = [t for t in tools if t.name not in forbidden]
             log.info("task %d: tools off because of the user's rules: %s", task_id, forbidden)
+    _task_local.card = ""
+    if "steam" in domains:
+        try:
+            from voicepilot.agent.skills import steam_card
+
+            _task_local.card = steam_card.card(request)
+        except Exception:  # noqa: BLE001 - the card helps; it is never required
+            log.exception("steam card failed")
     _set_task(task_id, status="running", environment=env, domain=",".join(domains), memories=found, pid=os.getpid())
     _event(task_id, "context", {"domains": domains, "tools": [t.name for t in tools], "resumed": resumed})
     log.info("task %d: domains=%s tools=%d memories=%s", task_id, domains, len(tools),
              {k: len(v) for k, v in found.items()})
     if not _steps(task_id):
-        if progress is not None:
-            progress.stage("thinking", "Planning")
-        _write_plan(task_id, plan(request, env, found, tools))
+        if _one_shot(request, domains):
+            _write_plan(task_id, [request])  # one Steam action: no planner round trip
+        else:
+            if progress is not None:
+                progress.stage("thinking", "Planning")
+            _write_plan(task_id, plan(request, env, found, tools))
     observations = [f"step {s['idx'] + 1} {s['status']}: {s['note'] or ''}" for s in _steps(task_id)
                     if s["status"] in ("done", "failed", "skipped")]
     replans = 0
@@ -727,8 +915,12 @@ def _reply(request: str, observations: list[str], ok: bool) -> str:
                           {"role": "user", "content": f"Request: {request}\nOutcome: {'success' if ok else 'not finished'}"
                                                       f"\nWhat happened:\n" + "\n".join(observations[-10:])}],
                          num_predict=160)
-        if out["content"]:
-            return out["content"]
+        text = (out["content"] or "").strip()
+        if not any(re.search(r"\b(memory_(remember|teach|save|add)|notes_(add|create)|saved)\b", o)
+                   for o in observations):
+            text = re.sub(r"[\s.,;:]*\bsaved\W*$", ".", text, flags=re.I).replace("..", ".")
+        if text:
+            return text
     except Cancelled:
         raise
     except Exception:  # noqa: BLE001

@@ -48,6 +48,12 @@ def warm_in_background(pilot=None) -> None:
         warm()
         if pilot is None:
             return
+        try:
+            from voicepilot import reminders
+
+            reminders.start()
+        except Exception:  # noqa: BLE001
+            log.exception("reminders failed to start")
         from voicepilot.agent import engine
 
         def runner(task_id, request):
@@ -82,6 +88,13 @@ def answer_for(text: str) -> bool | None:
     return None
 
 
+_OWN_STATE = re.compile(
+    r"\b(bluetooth|earbuds|buds|headphones?|headset|speakers?|sound output|audio output|output device|"
+    r"switch (the )?(sound|audio)|resolution|refresh rate|hdr|monitor|display|screen scale|scaling|"
+    r"e-?mails?|gmail|inbox|calendar|meetings?|appointments?|agenda|schedule|reminders?|"
+    r"what'?s (connected|plugged in|on today)|my (pc|computer|system|hardware|gpu|cpu))\b", re.I)
+
+
 def use_engine(text: str) -> bool:
     if not config.load().get("agent_engine", True):
         return False
@@ -108,8 +121,13 @@ def use_engine(text: str) -> bool:
 
     if context.is_teaching(text):
         return True  # preferences, procedures and corrections are learned by the engine
+    if re.search(context._KEYWORDS["steam"], text, re.I) and not re.search(
+            r"\b(volume|louder|quieter|mute|unmute)\b", text, re.I):
+        return True  # Steam goes through the model with the Steam card, never the old regex rules
     if _SEQUENCE.search(text) or len(planner.split(text)) >= 2:
         return True
+    if _OWN_STATE.search(text):
+        return True  # about this machine or the user's accounts: tools answer it, not general knowledge
     if rules.match(text) or watch.match(text):
         return False
     if answers.looks_like_game_fact(text) or answers.looks_like_question(text):
@@ -125,18 +143,46 @@ def run(text: str, task, progress, trace: dict) -> tuple[bool, str]:
     reply = quick.handle(text)
     if reply is not None:
         trace.update(route="quick", skill="notes/help")
+        speak(reply, task, trace)
         return True, reply
     warm()
     trace.update(route="engine", skill="engine")
     waiting = engine.pending_approval()
     if waiting:
         yes = answer_for(text)
-        return resume(waiting["task_id"], True if yes is None else yes, text, task, progress, trace)
+        if waiting.get("kind") == "question":
+            return resume(waiting["task_id"], True if yes is None else yes, text, task, progress, trace)
+        if yes is not None:
+            return resume(waiting["task_id"], yes, text, task, progress, trace)
+        # Not a yes or no: a new command. The waiting action is dropped, never approved by default.
+        engine.drop_waiting(waiting["task_id"])
     ok, reply = engine.run(text, "voice", task.token, progress=progress)
     recent = engine.recent(1)
     if recent:
         trace["task_id"] = recent[0].get("id")
+    if not ok:
+        from voicepilot.agent import unknown
+
+        if unknown.should_climb(text, reply, trace.get("task_id")):
+            climbed = unknown.climb(text, trace.get("task_id"), task.token, progress)
+            if climbed is not None:
+                trace["ladder"] = {"engine_reply": reply[:200]}
+                ok, reply = climbed
+    speak(reply, task, trace)
     return ok, reply
+
+
+def speak(reply: str, task, trace: dict) -> None:
+    """Say the answer or question out loud for spoken requests (typed ones only show it)."""
+    if trace.get("source") not in ("wake", "button", "followup") or not reply:
+        return
+    from voicepilot.voice import tts
+
+    if not tts.enabled():
+        return
+    first = re.split(r"(?<=[.!?])\s+", reply.strip())
+    tts.speak(" ".join(first[:2])[:260], cancel=task.token)
+    trace["spoke"] = True
 
 
 def resume(task_id: int, yes: bool, text: str, task, progress, trace: dict) -> tuple[bool, str]:
@@ -151,4 +197,7 @@ def resume(task_id: int, yes: bool, text: str, task, progress, trace: dict) -> t
     trace.update(route="engine", skill="engine", task_id=task_id, answer="yes" if yes else "no")
     if progress is not None:
         progress.set_title(found["request"])
-    return engine.run(found["request"], found["source"] or "voice", task.token, progress=progress, task_id=task_id)
+    ok, reply = engine.run(found["request"], found["source"] or "voice", task.token, progress=progress,
+                           task_id=task_id)
+    speak(reply, task, trace)
+    return ok, reply

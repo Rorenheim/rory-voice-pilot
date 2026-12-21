@@ -65,9 +65,9 @@ GREY = (0.62, 0.63, 0.66)
 LABELS = {
     "listening": "Listening", "transcribing": "Hearing", "thinking": "Thinking",
     "acting": "Working", "looking": "Looking", "speaking": "Speaking",
-    "done": "Done", "failed": "Couldn't do it",
+    "done": "Done", "failed": "Couldn't do it", "waiting": "Waiting for you",
 }
-ACTIVE = {"listening", "transcribing", "thinking", "acting", "looking", "speaking"}
+ACTIVE = {"listening", "transcribing", "thinking", "acting", "looking", "speaking", "waiting"}
 
 # The orb: 37 dots on a hex grid (a centre and three rings), unit radius 1.
 RINGS = 3
@@ -206,8 +206,13 @@ class Pill(Gtk.Window):
         stage = self.state.get("stage", "")
         label = LABELS.get(stage, "Working")
         steps = int(self.state.get("steps") or 0)
-        if steps and stage not in ("done", "failed"):
-            label += f"  ·  step {int(self.state.get('step') or 0)} of {steps}"
+        app = (self.state.get("app") or "").strip()
+        if stage in ("done", "failed"):
+            return label
+        if steps:
+            label = f"{int(self.state.get('step') or 0)}/{steps}" + (f"  ·  {app}" if app else f"  ·  {label}")
+        elif app:
+            label += f"  ·  {app}"
         return label
 
     def _line(self) -> str:

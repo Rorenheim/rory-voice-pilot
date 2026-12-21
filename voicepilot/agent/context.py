@@ -15,6 +15,7 @@ log = logging.getLogger("voicepilot")
 
 _KEYWORDS = {
     "audio": r"\b(sound|audio|volume|mute[ds]?|unmute|hear|silent|quiet|loud|speakers?|headsets?|headphones?|"
+             r"bluetooth|earbuds|buds|tv speakers|hdmi|"
              r"output device|pipewire|crackl\w*)\b",
     "steam": r"\b(steam|library|downloads?|launch options?|proton|verify|integrity|game files|uninstall|install|compatibility|big picture|store|friends?|"
              r"achievements?|screenshots?|steam input|controller (layout|config\w*)|cloud|startup movie|boot "
@@ -25,8 +26,10 @@ _KEYWORDS = {
                  r"tearing|sharpness|night mode|game mode display|refresh rate|integer scaling|composit\w*)\b",
     "desktop": r"\b(windows?|minimi[sz]e|maximi[sz]e|desktop|kde|focus|browser|website|site|web|google|"
                r"search for|firefox|chrome|linkedin|youtube|reddit|twitch|discord|telegram|spotify|dolphin|"
-               r"apps?|type|write|click|mouse|press|screenshot|hdr|folder|file manager|terminal|open \w+\.\w+)\b",
-    "system": r"\b(crash\w*|logs?|process\w*|cpu|gpu|driver|kernel|error|why|broken|not working|doesn'?t work|"
+               r"apps?|type|write|click|mouse|press|screenshot|hdr|folder|file manager|terminal|open \w+\.\w+|"
+               r"e-?mails?|gmail|inbox|mail|calendar|meeting|appointment|schedule|agenda|event)\b",
+    "system": r"\b(resolution|refresh rate|display|monitor|screen scale|scaling|1080p|1440p|4k|"
+              r"crash\w*|logs?|process\w*|cpu|gpu|driver|kernel|error|why|broken|not working|doesn'?t work|"
               r"fix|diagnos\w*|investigate|find out|troubleshoot\w*)\b",
     "memory": r"\b(remember|from now on|always|never|don'?t|do not|prefer|forget|instead)\b",
     "notes": r"\b(notes?|jot|write (it |this )?down|checklist|notepad)\b",
@@ -38,6 +41,14 @@ def environment() -> dict:
     from voicepilot.skills import games
 
     env = {"session": session.session()}
+    try:
+        from voicepilot.discovery import onboarding
+
+        user = onboarding.profile()
+        if user:
+            env["user"] = user
+    except Exception:  # noqa: BLE001 - not set up yet
+        pass
     try:
         running = games.running()
         env["running_games"] = [g["name"] for g in running]
@@ -94,7 +105,7 @@ def domains(text: str, env: dict) -> list[str]:
         picked += ["system", "game"]
     if not picked:
         picked = _model_domains(text, env)
-    picked += ["memory", "assistant"]  # assistant_help answers "what can you do" mid-task too
+    picked += ["memory", "assistant", "input"]  # help mid-task; typing and looking are always useful
     return list(dict.fromkeys(picked))
 
 
@@ -122,6 +133,9 @@ def _model_domains(text: str, env: dict) -> list[str]:
 
 _SYNONYMS = {
     "song": "music", "track": "music", "playlist": "music", "tune": "music",
+    "email": "gmail", "emails": "gmail", "mail": "gmail", "inbox": "gmail", "unread": "gmail",
+    "meeting": "calendar", "meetings": "calendar", "appointment": "calendar", "agenda": "calendar",
+    "schedule": "calendar", "event": "calendar", "events": "calendar",
     "proton": "compat", "wine": "compat", "compatibility": "compat",
     "boot": "startup", "intro": "startup", "movie": "startup",
     "update": "download", "updates": "download", "queue": "download",
@@ -206,8 +220,8 @@ _LIFECYCLE_ASKED = re.compile(r"\b(open|launch(?! options?)|start|play|run|boot(
                               r"offline|online|update steam|apply updates?)\b", re.I)
 _REPAIR_ASKED = re.compile(r"\b(fix|repair|troubleshoot|restart)\b", re.I)
 _REPAIR_TOOLS = {"audio_restart_services"}
-_TEACH = re.compile(r"^\W*(please )?(remember|from now on|always|never|don'?t ever|forget|i prefer|i like|"
-                    r"i want you to|next time|in future|in the future)\b", re.I)
+_TEACH = re.compile(r"^\W*(please )?(remember( that)?|from now on|always|never|don'?t ever|forget( that| about)?|"
+                    r"i prefer|next time|in (the )?future)\b", re.I)
 
 
 def is_teaching(text: str) -> bool:
@@ -217,6 +231,9 @@ def is_teaching(text: str) -> bool:
 def gate_lifecycle(request: str, tools: list) -> list:
     if is_teaching(request):
         return [t for t in tools if t.name not in _LIFECYCLE]
+    # Saving a preference or procedure needs explicit teaching words; complaints and corrections
+    # ("you didn't press enter, do that") are requests to act, never things to remember.
+    tools = [t for t in tools if not (t.domain == "memory" and t.permission != "read")]
     allowed = set()
     if _LIFECYCLE_ASKED.search(request or ""):
         allowed |= _LIFECYCLE - _REPAIR_TOOLS

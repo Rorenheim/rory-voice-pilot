@@ -404,8 +404,25 @@ def open_tab(tab: str) -> tuple[bool, str]:
     return False, f"Could not open the Steam {label} settings tab."
 
 
+_FRIENDS_VIEW = re.compile(r"\b(friends?( list)?|chat|who'?s online)\b")
+
+
+def open_friends() -> tuple[bool, str]:
+    """The friends list itself (Big Picture's "Friends & Chat" menu entry, or the desktop friends window),
+    never the Friends & Chat *settings* tab."""
+    if any((p.get("title") or "").startswith("MainMenu") for p in _pages()):
+        from voicepilot.skills import steamdom
+
+        if steamdom.go("friends"):
+            return True, "Opening your Steam friends list."
+    execute_url("steam://open/friends")
+    return True, "Opening your Steam friends list."
+
+
 def open_page(target: str) -> tuple[bool, str]:
     key = re.sub(r"[^a-z0-9]+", " ", (target or "").lower()).strip() or "settings"
+    if _FRIENDS_VIEW.search(key) and not re.search(r"\b(settings?|options?|preferences?|tab)\b", key):
+        return open_friends()
     tab = tab_key(key)
     if tab and ("setting" in key or tab in key or "controller" in key):
         if "setting" in key or key in TABS or key in _TAB_ALIASES or "controller" in key:

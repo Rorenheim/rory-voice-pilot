@@ -118,6 +118,29 @@ def _api(method: str, params: dict) -> dict:
         from voicepilot import memory
 
         return memory.listing()
+    if method in ("setup_questions", "setup_answer", "knows"):
+        from voicepilot.discovery import onboarding
+
+        if method == "setup_questions":
+            return {"questions": onboarding.questions(), "answers": onboarding.answers()}
+        if method == "setup_answer":
+            onboarding.save(str(params.get("key") or ""), str(params.get("value") or ""))
+            return {"answers": onboarding.answers()}
+        return onboarding.knows()
+    if method == "gaps":
+        from voicepilot.agent import unknown
+
+        return {"gaps": unknown.gaps(int(params.get("limit") or 50))}
+    if method in ("reminders", "reminder_cancel"):
+        from datetime import datetime
+
+        from voicepilot import reminders
+        from voicepilot.core import when
+
+        if method == "reminder_cancel":
+            return {"cancelled": [r["text"] for r in reminders.cancel(str(params.get("words") or ""))]}
+        return {"reminders": [{"id": r["id"], "text": r["text"],
+                               "when": when.spoken(datetime.fromtimestamp(r["due"]))} for r in reminders.upcoming()]}
     if method == "help":
         from voicepilot.agent import help as assistant_help
 

@@ -15,9 +15,7 @@ from voicepilot.agent.tools import Tool, add
 # skill -> (domain, permission)
 EXPOSED = {
     "open_app": ("desktop", "reversible"),
-    "open_website": ("desktop", "reversible"),
     "window": ("desktop", "reversible"),
-    "type_text": ("desktop", "reversible"),
     "mouse": ("desktop", "reversible"),
     "gamepad": ("desktop", "reversible"),
     "screen_task": ("desktop", "reversible"),
