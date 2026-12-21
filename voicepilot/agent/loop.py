@@ -28,7 +28,7 @@ state after each one. Rules:
 - Do exactly what the user asked, nothing else. Use the names the user said; never swap in another game,
   app or person. If something the user named is not found, say so; do not install, buy or search instead
   unless they asked.
-- Web pages: web_open, then web_look / web_click / web_type / web_read act on the page's real elements.
+- Web pages: web_open, then web_look / web_click / web_type / web_read act on what the page shows.
 - Pick the one tool that does the job directly. Use screen tools (ui_look, ui_click, ...) for things visible on
   screen that no other tool covers: buttons, popups, banners, menus, fields. Use the controller only for
   Game Mode menus that ignore the mouse.

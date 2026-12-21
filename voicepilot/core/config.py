@@ -33,6 +33,9 @@ DEFAULTS = {
     "agent_model_desktop": "qwen3.5:9b",
     # "loop" = act, observe, decide (v6); "plan" = the v3-v5 plan-then-steps engine.
     "engine": "loop",
+    # "regular" = the user's own signed-in browser, operated through the screen tools; "rory" = Rory's own
+    # Chrome profile driven over DevTools (needs a one-time Google sign-in there).
+    "browser": "regular",
     # Pill and note card size on top of the automatic TV sizing (0.5 to 2.0).
     "hud_scale": 1.0,
     # Desktop computer use through kwin-mcp on KDE Plasma Wayland: "auto" or "off".

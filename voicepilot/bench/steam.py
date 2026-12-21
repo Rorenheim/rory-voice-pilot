@@ -129,7 +129,9 @@ def run_scenario(sc: dict, verbose: bool = False) -> dict:
     record = {"asked": 0, "ran": [], "read": [], "read_calls": []}
     patches = []
     try:
-        from voicepilot.capabilities import DIRECT, REUSE
+        from voicepilot.capabilities import REUSE, direct
+
+        DIRECT = direct()
     except ImportError:  # an older Rory without capability tools
         DIRECT, REUSE = set(), {}
 

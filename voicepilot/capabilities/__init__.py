@@ -23,7 +23,7 @@ GROUPS = {
               "banners, menus, web pages), or work out a task on screen step by step",
     "typing": "type text or press keys where the focus is, or say something in a game's chat",
     "web": "open a website or search the web, and click, type or read on web pages (cookie banners, forms, "
-           "results) in Rory's browser",
+           "results) in the browser",
     "mail": "Gmail and Google Calendar: read or draft mail, open the calendar, create events",
     "notes": "notes shown on screen, reminders and timers",
     "audio": "volume, mute, sound output device, Bluetooth headphones and devices",
@@ -284,62 +284,68 @@ def _signed_out(result: dict) -> dict:
     return result
 
 
-@cap("web_open", "web", "Open a website by name or address in Rory's browser. Returns the page's buttons, "
-     "links and fields (overlays like cookie banners first) and its text.", {"site": S, "new_tab": B}, ["site"],
+def _own_browser() -> bool:
+    """config browser = "rory": Rory's own DevTools-driven Chrome profile; default: the user's regular,
+    signed-in browser, operated through the screen (KWin / gamescope) tools."""
+    from voicepilot.core import config
+
+    return str(config.load().get("browser") or "regular") == "rory"
+
+
+def _cdp_or(fallback, action):
+    if not _own_browser():
+        return fallback()
+    try:
+        return action()
+    except Exception as exc:  # noqa: BLE001 - DevTools unavailable: the regular browser path
+        log.warning("browser (DevTools) failed: %s", exc)
+        return fallback()
+
+
+@cap("web_open", "web", "Open a website by name or address in the browser.", {"site": S, "new_tab": B}, ["site"],
      "reversible")
 def _web_open(site, new_tab=False):
-    try:
-        return _cdp().open_url(_url(site), new_tab=new_tab)
-    except Exception as exc:  # noqa: BLE001 - DevTools unavailable: the old browser path
-        log.warning("browser (DevTools) failed: %s", exc)
-        return call("browser_go", url=site, new_tab=new_tab)
+    return _cdp_or(lambda: call("browser_go", url=site, new_tab=new_tab),
+                   lambda: _cdp().open_url(_url(site), new_tab=new_tab))
 
 
-@cap("search_web", "web", "Search the web for something; returns the results page's text and links.",
-     {"query": S}, ["query"], "reversible")
+@cap("search_web", "web", "Search the web for something in the browser.", {"query": S}, ["query"], "reversible")
 def _search_web(query):
-    try:
-        return _cdp().open_url("https://www.google.com/search?q=" + urllib.parse.quote(query))
-    except Exception as exc:  # noqa: BLE001
-        log.warning("browser (DevTools) failed: %s", exc)
-        return call("web_search", query=query)
+    return _cdp_or(lambda: call("web_search", query=query),
+                   lambda: _cdp().open_url("https://www.google.com/search?q=" + urllib.parse.quote(query)))
 
 
-@cap("web_look", "web", "The web page open in Rory's browser: its buttons, links and fields as #ids (overlays "
-     "such as cookie banners and dialogs first), plus its text.")
+@cap("web_look", "web", "What the browser page shows now: its buttons, links, fields and text, each with a #id "
+     "(popups and cookie banners included).")
 def _web_look():
-    return _cdp().look()
+    return _cdp_or(lambda: call("ui_look"), lambda: _cdp().look())
 
 
-@cap("web_click", "web", "Click a button or link on the web page: target = its text or its #id from web_look. "
-     "Reports whether the page changed and the target went away.", {"target": S}, ["target"], "reversible")
+@cap("web_click", "web", "Click a button or link on the web page: target = its visible text or #id from web_look. "
+     "Reports whether the page changed.", {"target": S}, ["target"], "reversible")
 def _web_click(target):
-    return _cdp().click(target)
+    return _cdp_or(lambda: call("ui_click", target=target), lambda: _cdp().click(target))
 
 
 @cap("web_type", "web", "Type into a field on the web page: field = its label or #id (empty = the focused one); "
      "submit = press Enter after.", {"text": S, "field": S, "submit": B}, ["text"], "reversible")
 def _web_type(text, field="", submit=False):
-    return _cdp().type_text(text, field=field, submit=submit)
+    return _cdp_or(lambda: call("ui_type", text=text, field=field, submit=submit),
+                   lambda: _cdp().type_text(text, field=field, submit=submit))
 
 
-@cap("web_read", "web", "Read the text of the web page open in Rory's browser (articles, results, mail lists).")
+@cap("web_read", "web", "Read the text of the web page open in the browser (articles, results, mail lists).")
 def _web_read():
-    return _cdp().read()
+    return _cdp_or(lambda: call("ui_look"), lambda: _cdp().read())
 
 
 # ---- mail
 
-@cap("mail_open", "mail", "Open Gmail in Rory's browser: the inbox, or a search (query). Returns the visible "
-     "mail list as text.", {"query": S})
+@cap("mail_open", "mail", "Open Gmail in the browser: the inbox, or a search (query). Returns what it shows.",
+     {"query": S})
 def _mail_open(query=""):
     url = "https://mail.google.com/mail/u/0/#" + ("search/" + urllib.parse.quote(query) if query else "inbox")
-    try:
-        result = _cdp().open_url(url)
-    except Exception as exc:  # noqa: BLE001
-        log.warning("browser (DevTools) failed: %s", exc)
-        return call("gmail_open", query=query)
-    return _signed_out(result)
+    return _cdp_or(lambda: call("gmail_open", query=query), lambda: _signed_out(_cdp().open_url(url)))
 
 
 @cap("mail_draft", "mail", "Start an email with recipient, subject and body filled in (not sent).",
@@ -499,7 +505,11 @@ def _power(action):
 # ---- registry hooks
 
 # Capabilities that act on their own (Rory's DevTools browser), not through an internal tool.
-DIRECT = {"web_open", "search_web", "web_look", "web_click", "web_type", "web_read", "mail_open"}
+_BROWSER_CAPS = {"web_open", "search_web", "web_look", "web_click", "web_type", "web_read", "mail_open"}
+
+
+def direct() -> set[str]:
+    return set(_BROWSER_CAPS) if _own_browser() else set()
 
 
 def install() -> None:
