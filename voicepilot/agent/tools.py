@@ -103,7 +103,7 @@ def load() -> None:
     for module in ("voicepilot.integrations.audio", "voicepilot.integrations.system",
                    "voicepilot.integrations.steam", "voicepilot.adapters.deadlock",
                    "voicepilot.integrations.desktop", "voicepilot.memory.tools",
-                   "voicepilot.integrations.mcp_tools"):
+                   "voicepilot.integrations.mcp_tools", "voicepilot.integrations.skills_tools"):
         try:
             importlib.import_module(module)
         except Exception:  # noqa: BLE001

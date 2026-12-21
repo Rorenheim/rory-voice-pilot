@@ -30,6 +30,7 @@ server = MCPServer("rory-steam", instructions="Steam client: pages, library, gam
 
 DEBUG_URL = "http://127.0.0.1:8080/json"
 READ, REV, SENS = ({"permission": p} for p in ("read", "reversible", "sensitive"))
+BIG_PICTURE_ONLY = {"customization", "display", "audio", "system", "keyboard", "power", "internet", "accessibility"}
 BLOCKED_SETTINGS = re.compile(r"\b(account|password|family|parental|security|steam ?guard|wallet|purchase|"
                               r"payment|sign ?out|log ?out|authori[sz])", re.I)
 
@@ -202,6 +203,10 @@ async def open_page(page: str, tab: str = "") -> dict:
     tab such as display, audio, controller, customization, storage, downloads, notifications)."""
     from voicepilot.skills import steamui
 
+    if page.lower().strip() == "settings" and tab and tab.lower().strip() in BIG_PICTURE_ONLY:
+        if await js("return await SteamClient.UI.GetUIMode();") == 7:
+            return _unsupported(f"Steam's desktop window has no {tab} settings tab: it exists only in Big Picture "
+                                "and Game Mode. Call open_big_picture first, then open the tab.")
     before = await _blocking(steamui.current_route)
     if page.lower().strip() == "settings" and tab:
         ok, msg = await _blocking(steamui.open_tab, tab)
@@ -209,6 +214,21 @@ async def open_page(page: str, tab: str = "") -> dict:
         ok, msg = await _blocking(steamui.open_page, f"{page} {tab}".strip())
     after = await _blocking(steamui.current_route)
     return {"ok": ok, "message": msg, "before": before, "after": after, "verified": bool(ok)}
+
+
+@server.tool(meta=REV)
+@guarded
+async def open_big_picture() -> dict:
+    """Switch the desktop Steam client to Big Picture mode (needed for Big Picture-only settings tabs)."""
+    before = await js("return await SteamClient.UI.GetUIMode();")
+    if before != 4:
+        await js('SteamClient.URL.ExecuteSteamURL("steam://open/bigpicture"); return true;')
+
+    async def bp():
+        return await js("return await SteamClient.UI.GetUIMode();") == 4
+    now = await _wait(bp, 8)
+    return {"ok": True, "before": "big picture" if before == 4 else "desktop", "after": "big picture" if now else "desktop",
+            "verified": bool(now)}
 
 
 @server.tool(meta=READ)

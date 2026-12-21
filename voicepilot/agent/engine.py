@@ -255,6 +255,8 @@ def _run_tool(task_id: int, step: dict, t, args: dict, token, progress, tried: d
         result["verified"] = bool(verified)
         result["check"] = observed
     ok = bool(result.get("ok")) and verified is not False
+    if ok and t.permission != "read":
+        tried.clear()  # the world changed: a call that failed before may work now, and reads are stale
     tried[key] = "ok" if ok else "failed"
     _event(task_id, "tool", {"step": step["idx"], "tool": t.name, "args": args, "result": result,
                              "seconds": round(time.monotonic() - started, 2)})
@@ -287,7 +289,8 @@ def _step_had_findings(task_id: int, idx: int) -> bool:
     for row in store.rows("SELECT data FROM events WHERE task_id=? AND kind='tool'", task_id):
         d = store.loads(row["data"], {})
         r = d.get("result") or {}
-        if d.get("step") == idx and (r.get("problems") or r.get("error") or r.get("note")):
+        if d.get("step") == idx and (r.get("problems") or r.get("error") or r.get("note")
+                                     or r.get("status") == "unsupported"):
             return True
     return False
 
@@ -401,11 +404,26 @@ def run(request: str, source: str, token, progress=None, task_id: int | None = N
     observations = [f"step {s['idx'] + 1} {s['status']}: {s['note'] or ''}" for s in _steps(task_id)
                     if s["status"] in ("done", "failed", "skipped")]
     replans = 0
+    goal = None
     try:
         while True:
             pending = [s for s in _steps(task_id) if s["status"] in ("pending", "running", "waiting_user")]
             if not pending:
-                break
+                if not any(s["status"] == "done" for s in _steps(task_id)):
+                    break
+                if progress is not None:
+                    progress.stage("thinking", "Checking it's done")
+                goal = _goal_check(task_id, request, observations)
+                if goal["achieved"] or replans >= MAX_REPLANS or len(_steps(task_id)) >= MAX_STEPS:
+                    break
+                replans += 1
+                observations.append(f"Not done yet: {goal['missing']}")
+                if progress is not None:
+                    progress.stage("thinking", "Finishing the rest")
+                last = max(s["idx"] for s in _steps(task_id))
+                if not _replan(task_id, request, env, found, tools, observations, last):
+                    break
+                continue
             step = pending[0]
             total = len(_steps(task_id))
             if progress is not None:
@@ -430,10 +448,38 @@ def run(request: str, source: str, token, progress=None, task_id: int | None = N
     ok = any(s["status"] == "done" for s in steps) and not last_failed and \
         not any(s["status"] == "failed" for s in steps if s["idx"] >= max((x["idx"] for x in steps
                                                                          if x["status"] == "done"), default=0))
+    if goal is not None:
+        ok = ok and bool(goal["achieved"])
+        if not goal["achieved"]:
+            observations.append(f"Not achieved: {goal['missing']}")
     reply = _reply(request, observations + _evidence(task_id), ok)
     _set_task(task_id, status="done" if ok else "failed", result=reply, finished=store.now())
     _learn(task_id, request, env, domains, steps, observations, ok)
     return ok, reply
+
+
+GOAL_CHECK = """You check whether a request to a PC assistant has been fully carried out.
+Judge only from the evidence (tool results). Reading or opening something does not achieve a request
+to change it; a step that failed or was unsupported is not achieved. If the request had several parts,
+every part must be done. Answer achieved=false and say in a few words what is still missing."""
+
+
+def _goal_check(task_id: int, request: str, observations: list[str]) -> dict:
+    schema = {"type": "object", "properties": {"achieved": {"type": "boolean"}, "missing": {"type": "string"}},
+              "required": ["achieved", "missing"]}
+    try:
+        data = model.json_call([
+            {"role": "system", "content": GOAL_CHECK},
+            {"role": "user", "content": f"Request: {request}\nSteps:\n" + "\n".join(observations[-10:])
+                                        + "\nEvidence:\n" + ("\n".join(_evidence(task_id)) or "(none)")}], schema, 120)
+    except Cancelled:
+        raise
+    except Exception as error:  # noqa: BLE001 - no verdict: fall back to the step states
+        log.warning("goal check failed: %s", error)
+        return {"achieved": True, "missing": "", "unchecked": True}
+    goal = {"achieved": bool(data.get("achieved")), "missing": str(data.get("missing") or "")[:200]}
+    _event(task_id, "goal", goal)
+    return goal
 
 
 def _evidence(task_id: int) -> list[str]:

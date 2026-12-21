@@ -23,7 +23,9 @@ _KEYWORDS = {
              r"proton|sleep|suspend|shut ?down|reboot|restart (the )?(pc|computer))\b",
     "gamescope": r"\b(fps (limit|cap)|frame ?(limit|cap|rate limit)|fsr|nis|scaling|upscal\w*|hdr|vrr|"
                  r"tearing|sharpness|night mode|game mode display|refresh rate|integer scaling|composit\w*)\b",
-    "desktop": r"\b(windows?|minimi[sz]e|maximi[sz]e|desktop|kde|focus)\b",
+    "desktop": r"\b(windows?|minimi[sz]e|maximi[sz]e|desktop|kde|focus|browser|website|site|web|google|"
+               r"search for|firefox|chrome|linkedin|youtube|reddit|twitch|discord|telegram|spotify|dolphin|"
+               r"apps?|type|write|click|mouse|press|screenshot|hdr|folder|file manager|terminal|open \w+\.\w+)\b",
     "system": r"\b(crash\w*|logs?|process\w*|cpu|gpu|driver|kernel|error|why|broken|not working|doesn'?t work|"
               r"fix|diagnos\w*|investigate|find out|troubleshoot\w*)\b",
     "memory": r"\b(remember|from now on|always|never|don'?t|do not|prefer|forget|instead)\b",

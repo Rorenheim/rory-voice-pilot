@@ -193,6 +193,10 @@ class Pilot:
         trace["text"] = text
         progress.set_title(text)
         progress.stage("thinking")
+        from voicepilot.agent import entry
+
+        if not repaired and entry.use_engine(text):
+            return entry.run(text, task, progress, trace)
         gpu = use_gpu()
         running = ", ".join(g["name"] for g in games.running())
         started = time.monotonic()
@@ -256,6 +260,9 @@ def main() -> None:
     if config.load().get("enabled", True):
         devices.start()
     pilot.apply_config()
+    from voicepilot.agent import entry
+
+    entry.warm_in_background()
     server = api.serve(pilot)
     ptt = config.load()["ptt"]
     log.info("rory ready on %s:%s; push-to-talk %s", config.HOST, config.PORT,
