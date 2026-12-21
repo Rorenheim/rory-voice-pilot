@@ -479,8 +479,9 @@ def run(request: str, source: str, token, progress=None, task_id: int | None = N
             if not pending:
                 if not any(s["status"] == "done" for s in _steps(task_id)):
                     break
-                if not _changed_anything(task_id) and all(s["status"] == "done" for s in _steps(task_id)):
-                    break  # only reads, all done: the reply presents what was found
+                if not _asks_for_change(request) and not _changed_anything(task_id) \
+                        and all(s["status"] == "done" for s in _steps(task_id)):
+                    break  # a question answered by reads: the reply presents what was found
                 if progress is not None:
                     progress.stage("thinking", "Checking it's done")
                 goal = _goal_check(task_id, request, observations)
@@ -569,6 +570,17 @@ def _evidence(task_id: int) -> list[str]:
         else:  # a read: what it returned is the answer the user may be waiting for
             out.append(f"read: {d.get('tool')} {_compact(d.get('args'), 80)} -> {_compact(r, 500)}")
     return out[-8:]
+
+
+_CHANGE_WORDS = re.compile(
+    r"\b(set|change|turn|enable|disable|switch|make|put|move|install|uninstall|pause|resume|mute|unmute|open|"
+    r"close|quit|launch|start|stop|fix|repair|route|limit|cap|increase|decrease|raise|lower|apply|remove|delete|"
+    r"send|join|leave|type|go( to)?|navigate|play|skip|restart|update|use|select|pick|choose|bind|map|save|"
+    r"remember|forget|add|create|rename|clear|reset|toggle|activate|deactivate)\b", re.I)
+
+
+def _asks_for_change(request: str) -> bool:
+    return bool(_CHANGE_WORDS.search(request or ""))
 
 
 def _changed_anything(task_id: int) -> bool:

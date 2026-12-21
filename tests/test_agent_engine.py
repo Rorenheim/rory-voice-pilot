@@ -137,6 +137,13 @@ class EngineTest(unittest.TestCase):
         ok, _ = self.run_with(fake, "set the value to 5")
         self.assertFalse(ok)
 
+    def test_question_answered_by_reads_skips_the_goal_check(self):
+        fake = FakeModel(["read the state"], [call("t_read"), call("step_done", summary="value is 1")],
+                         goals=[{"achieved": False, "missing": "should not be asked"}])
+        ok, _ = self.run_with(fake, "show me the state")
+        self.assertTrue(ok)
+        self.assertEqual(len(fake.goals), 1, "a pure question must not go through the goal check")
+
     def test_failed_call_can_be_retried_after_a_change(self):
         fake = FakeModel(["open the tab"], [call("t_tab"), call("t_mode"), call("t_tab"),
                                             call("step_done", summary="tab open")])
