@@ -278,6 +278,9 @@ def window_action(goal: str, app: str = "") -> tuple[bool, str]:
     windows = list_windows()
     targets = _match_windows(app, windows)
     if app and not targets:
+        known = resolve_app(app)  # "calculator" is KCalc's window
+        targets = _match_windows(known["name"], windows) if known else []
+    if app and not targets:
         names = ", ".join(sorted({w.get("caption") or w.get("cls") or "?" for w in windows})[:8])
         return False, f'No open window matches "{app}".' + (f" Open now: {names}." if names else "")
     if not targets:
@@ -346,13 +349,15 @@ def installed_apps() -> list[dict]:
     found = {}
     for directory in _desktop_dirs():
         for path in glob.glob(os.path.join(directory, "*.desktop")):
-            name = ""
+            name, kinds = "", []
             skip = False
             try:
                 with open(path, "r", encoding="utf-8", errors="replace") as handle:
                     for line in handle:
                         if line.startswith("Name=") and not name:
                             name = line.split("=", 1)[1].strip()
+                        if line.startswith(("GenericName=", "Categories=")):  # KCalc is "Scientific Calculator"
+                            kinds += re.split(r"[;\s]+", line.split("=", 1)[1].strip().lower())
                         if line.strip() in _SKIP_DESKTOP:
                             skip = True
             except OSError:
@@ -360,7 +365,7 @@ def installed_apps() -> list[dict]:
             if skip or not name:
                 continue
             desktop_id = os.path.splitext(os.path.basename(path))[0]
-            found[desktop_id] = {"id": desktop_id, "name": name, "path": path}
+            found[desktop_id] = {"id": desktop_id, "name": name, "path": path, "kinds": kinds}
     return sorted(found.values(), key=lambda app: app["name"].lower())
 
 
@@ -384,6 +389,8 @@ def resolve_app(said: str) -> dict | None:
         )
         if q == name or q in name or name in q:
             score += 0.5
+        elif q in (app.get("kinds") or []):  # "calculator", "terminal": said by what it is, not by its name
+            score = max(score, 0.56)
         if score > best_score:
             best, best_score = app, score
     if best is None or best_score < 0.55:

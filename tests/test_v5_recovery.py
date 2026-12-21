@@ -187,17 +187,5 @@ class Layout(unittest.TestCase):
         self.assertIn("Esc", text)
 
 
-class Honest(unittest.TestCase):
-    def test_claims_removed_when_not_success(self):
-        for outcome in ("not finished", "unverified"):
-            out = engine._honest("Done, the popup is closed. The page shows a form.", outcome)
-            self.assertNotIn("closed", out.lower(), outcome)
-            self.assertIn("form", out)
-
-    def test_success_untouched(self):
-        text = "Done, the popup is closed."
-        self.assertEqual(engine._honest(text, "success"), text)
-
-
 if __name__ == "__main__":
     unittest.main()

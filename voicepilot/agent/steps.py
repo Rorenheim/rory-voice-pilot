@@ -38,8 +38,8 @@ RETRY_WAIT_S = 1.0
 # Tools that act on what is on screen: the next step depends on them, and "done" is checked on screen.
 SCREEN = {"ui_click", "ui_type", "ui_key", "ui_scroll", "web_click", "web_type", "screen_task", "game_menu"}
 # "read" tools that still do what was asked when it was "open ...": they are the action, not a look-up.
-OPENS = SCREEN | {"steam_page", "mail_open", "calendar_open"}
-SHOWS = {"mail_open", "calendar_open"}  # opening these also returns what they show
+OPENS = SCREEN | {"steam_page", "steam_store", "mail_open", "calendar_open"}
+SHOWS = {"mail_open", "calendar_open", "steam_store"}  # opening these also returns what they show
 LONG_TEXT = {"text", "body", "details", "message"}  # arguments that may hold more than a line
 # A short value: no braces or quotes, so a small model can't run the JSON around it into it ("}}]}").
 SHORT_TEXT = r'^[^{}\]"\\\x00-\x1F][^{}"\\\x00-\x1F]{0,159}$'
@@ -138,7 +138,7 @@ def allowed_tools(request: str, found: dict, task_id: int) -> list:
     Words can't tell which tool fits ("ditch Cuphead" closes it), so only tools that must be asked for outright
     are held back by wording. Which game is meant is checked on the planned step instead (_unasked_game)."""
     from voicepilot import capabilities
-    from voicepilot.agent import conversation, loop
+    from voicepilot.agent import conversation
 
     tools = capabilities.for_groups(list(capabilities.GROUPS))
     if conversation.about_rory(request):
@@ -151,7 +151,23 @@ def allowed_tools(request: str, found: dict, task_id: int) -> list:
     tools = [t for t in tools if t.name not in off]
     if E._only_inspects(request, tools):
         tools = [r for r in (t.read_only() for t in tools) if r is not None]
-    return loop._narrow_services(request, tools)
+    return _narrow_services(request, tools)
+
+
+MAX_SERVICE_TOOLS = 8
+
+
+def _narrow_services(request: str, tools: list) -> list:
+    """A connected service can bring dozens of tools: offer only the few that fit the request."""
+    for domain in ("services", "plugins"):
+        svc = [t for t in tools if t.domain == domain]
+        if len(svc) <= MAX_SERVICE_TOOLS:
+            continue
+        keep = {id(t) for t in context.best_match(request, svc, MAX_SERVICE_TOOLS)}
+        reads = [t for t in svc if t.permission == "read" and id(t) not in keep]
+        keep |= {id(t) for t in reads[:max(0, MAX_SERVICE_TOOLS - len(keep))]}  # fill up with look-ups, never with changes
+        tools = [t for t in tools if t.domain != domain or id(t) in keep]
+    return tools
 
 
 _ONLY_IF_ASKED = {
@@ -474,8 +490,6 @@ def _environment(request: str) -> tuple[dict, dict, str]:
 
 
 def run(request: str, source: str, token, progress=None, task_id: int | None = None) -> tuple[bool, str]:
-    from voicepilot.agent import loop
-
     resumed = task_id is not None
     task_id = task_id or E.create(request, source)
     if not resumed and E.asks_to_spend(request):
@@ -486,7 +500,7 @@ def run(request: str, source: str, token, progress=None, task_id: int | None = N
         progress.stage("thinking", "Working it out")
     registry.load()
     env, snap, background = _environment(request)
-    loop._choose_model(snap)
+    model.choose(snap)
     found = memory.retrieve(request, E._scopes(request, env, []))
     remembered = E._memory_text(found)
     if remembered != "(nothing relevant)":
@@ -753,6 +767,11 @@ _CANNOT = re.compile(r"\W*(?:(?:i'?m )?sorry\W+(?:but )?)?i(?: can'?t| cannot| c
                      r"'?m (?:not able|unable)| am (?:not able|unable))\b", re.I)
 
 
+# "set the volume to 40 and tell me which output is in use": a question after an action still wants its answer
+_ALSO_TELL = re.compile(r"\b(?:and|then|,)\s+(?:(?:also|then|please)\s+)*(?:tell me|let me know|say|what|which|who|how (?:many|much|long|"
+                        r"big|full)|when|where|is|are|do i|does)\b", re.I)
+
+
 def _finish(job: Run) -> tuple[bool, str]:
     good, bad = [], []
     for o in job.outcomes:
@@ -772,7 +791,7 @@ def _finish(job: Run) -> tuple[bool, str]:
         if text and text not in sentences:
             sentences.append(text)
     sentences += [s for s in dict.fromkeys(say.failed(o["tool"], o["args"], o["result"]) for o in open_bad[-3:])]
-    if reads and (question or not acted) and not open_bad:
+    if reads and (question or not acted or _ALSO_TELL.search(job.request)) and not open_bad:
         sentences.append(_answer(job))
     if not sentences:
         reply = job.reply or "I couldn't work out how to do that."

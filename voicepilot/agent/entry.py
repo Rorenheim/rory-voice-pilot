@@ -111,43 +111,13 @@ def use_engine(text: str) -> bool:
         engine.drop_waiting(waiting["task_id"])  # a new command replaces the waiting one
     elif answer_for(text) is not None and len(text.split()) <= 3:
         return False  # a bare yes/no with nothing waiting is not a task (the old path handles drafts)
-    from voicepilot.router import planner, rules
-    from voicepilot.skills import answers, htpc, messengers, watch
+    from voicepilot.router import planner
+    from voicepilot.skills import htpc, messengers
 
     text = planner.strip_crumbs(text)
     if htpc.blocked(text) or messengers.pending():
         return False
-    if str(config.load().get("engine") or "steps") != "plan":
-        return True  # one path: the guards above, then the planner decides everything else
-    from voicepilot.agent import context
-
-    if context.is_teaching(text):
-        return True  # preferences, procedures and corrections are learned by the engine
-    if re.search(context._KEYWORDS["steam"], text, re.I) and not re.search(
-            r"\b(volume|louder|quieter|mute|unmute)\b", text, re.I):
-        return True  # Steam goes through the model with the Steam card, never the old regex rules
-    if _SEQUENCE.search(text) or len(planner.split(text)) >= 2:
-        return True
-    from voicepilot.agent import conversation
-
-    if conversation.about_rory(text):
-        return True  # "why did you close the browser?": answered from what Rory did, by the engine
-    if _OWN_STATE.search(text):
-        return True  # about this machine or the user's accounts: tools answer it, not general knowledge
-    rule = rules.match(text)
-    if rule and rule.get("action") in ("open_game", "close_game") and rule.get("game"):
-        from voicepilot.skills import games
-
-        if games.resolve(rule["game"])["status"] != "exact":
-            return True  # not an exact library name: the engine confirms which game first
-    if rule and str(rule.get("action", "")).startswith("steam_setting") and \
-            not re.search(r"\b(settings?|options?|preferences?)\b", text, re.I):
-        return True  # a settings rule fired on words that never asked for settings
-    if rule or watch.match(text):
-        return False
-    if answers.looks_like_game_fact(text) or answers.looks_like_question(text):
-        return False
-    return True
+    return True  # one path: the guards above, then the planner decides everything else
 
 
 def run(text: str, task, progress, trace: dict) -> tuple[bool, str]:
@@ -178,15 +148,9 @@ def run(text: str, task, progress, trace: dict) -> tuple[bool, str]:
     if not ok:
         from voicepilot.agent import unknown
 
-        if str(config.load().get("engine") or "steps") == "steps":
-            # The planner already chose among every tool, screen control included. Clicking around on its own
-            # after a failure does things nobody asked for, so the request is only noted as a gap.
-            unknown.log_gap(text, unknown._tried(trace.get("task_id")), "failed", trace.get("task_id"))
-        elif unknown.should_climb(text, reply, trace.get("task_id")):
-            climbed = unknown.climb(text, trace.get("task_id"), task.token, progress)
-            if climbed is not None:
-                trace["ladder"] = {"engine_reply": reply[:200]}
-                ok, reply = climbed
+        # The planner already chose among every tool, screen control included. Clicking around on its own after a
+        # failure does things nobody asked for, so the request is only noted as a gap.
+        unknown.log_gap(text, unknown._tried(trace.get("task_id")), "failed", trace.get("task_id"))
     speak(reply, task, trace)
     return ok, reply
 

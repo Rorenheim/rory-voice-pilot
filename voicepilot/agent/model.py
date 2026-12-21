@@ -92,3 +92,17 @@ def json_call(messages: list[dict], schema: dict, num_predict: int = 500, local:
     except ValueError:
         log.warning("agent model returned non-JSON: %r", out["content"][:200])
         return {}
+
+
+def choose(snap: dict) -> None:
+    """Bigger model and context on the desktop with no game running; the small one while gaming."""
+    from voicepilot.core import config
+
+    cfg = config.load()
+    gaming = bool(snap.get("running_game")) or snap.get("session") == "gamescope"
+    big = str(cfg.get("agent_model_desktop") or "").strip()
+    if big and not gaming:
+        from voicepilot.core import hardware
+
+        big = big if hardware.fits(big) else ""
+    use(None if gaming or not big else big, 8192)

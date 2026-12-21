@@ -1,15 +1,8 @@
-"""Task Engine: every request becomes a persistent task with a plan of steps.
+"""Tasks: every request is a row in SQLite with its steps, tool calls, questions and results.
 
-The engine, not the model, owns progress. Rows in SQLite hold the request, the plan, each
-step's state (pending / running / done / failed / waiting_user / skipped), every tool call and
-its result, and the verification. A restart resumes from the first step that is not done.
-
-Per step the model gets only: the request, the plan with states, this step's goal, recent
-observations, retrieved memory, the environment, and the tools of the request's domains. It
-answers with tool calls, or with one of the control tools (step_done, step_failed, ask_user,
-revise_plan). A change only counts once the tool's verify() re-reads the real state and agrees;
-a failed or unverified call is never repeated as-is, and after MAX_RECOVERY alternatives the
-step fails.
+steps.py plans a request and carries it out. This module holds what a task needs around that: saving its state so a
+restart can resume it, asking the user and waiting for a yes, matching the game they meant, running one tool with
+its approval and its check, and judging whether work on the screen is really finished.
 """
 
 from __future__ import annotations
@@ -27,85 +20,6 @@ from voicepilot.agent import tools as registry
 from voicepilot.core.tasks import Cancelled
 
 log = logging.getLogger("voicepilot")
-
-MAX_TURNS_PER_STEP = 6
-MAX_RECOVERY = 2
-MAX_STEPS = 8
-MAX_REPLANS = 3
-MAX_GOAL_ROUNDS = 2
-
-REPLANNER = """You revise the remaining plan of a task for Rory (Linux gaming PC assistant) after new results.
-Given the request, the steps done with their results, and the old remaining steps, return the remaining
-steps that now make sense. If a cause was found, the next steps fix that cause and then verify it.
-A setting in a game's config file can be fixed while the game is closed. If "Not done yet" says what is
-missing, return the steps that do it. Drop steps that no longer apply. Return [] only if the request is
-fully handled. JSON only."""
-APPROVAL_TIMEOUT_S = 120
-
-CONTROL = [
-    {"type": "function", "function": {"name": "step_done", "description": "This step is finished. summary = what "
-     "you found or changed, with the evidence.", "parameters": {"type": "object", "properties": {
-         "summary": {"type": "string"}}, "required": ["summary"]}}},
-    {"type": "function", "function": {"name": "step_failed", "description": "This step cannot be done with the "
-     "available tools. reason = why.", "parameters": {"type": "object", "properties": {
-         "reason": {"type": "string"}}, "required": ["reason"]}}},
-    {"type": "function", "function": {"name": "ask_user", "description": "Ask the user a short question when "
-     "you need a choice or a fact only they know.", "parameters": {"type": "object", "properties": {
-         "question": {"type": "string"}}, "required": ["question"]}}},
-    {"type": "function", "function": {"name": "revise_plan", "description": "Replace the remaining steps when "
-     "what you learned changes the plan. steps = new remaining step goals in order.", "parameters": {
-         "type": "object", "properties": {"steps": {"type": "array", "items": {"type": "string"}}},
-         "required": ["steps"]}}},
-]
-CONTROL_NAMES = {c["function"]["name"] for c in CONTROL}
-
-PLANNER = """You plan tasks for Rory, an assistant that manages a Linux gaming PC (Steam, Game Mode/gamescope,
-KDE, PipeWire audio, game config files). You do not play games.
-Write the shortest ordered plan of concrete steps that fully achieves the request, ending with a step
-that checks the result when something is changed. Each step is one short goal in plain words with the
-concrete names and values from the request (e.g. "Move the game's audio to the USB headset"), never a bare
-tool name. Opening something is one step; the steps after it act inside what was opened (type, press keys,
-pick an item), they never open it again. "Search the web for X" is one step (web_search), not "open the
-browser" plus "search". A check step after opening something only looks at the screen. A question is one
-step that reads the answer; never add a check step to a question.
-For "find out why / fix" requests: inspect first (state, settings, logs), then fix the cause, then verify.
-When the request names an action that a tool performs ("verify the game files", "check for updates",
-"pause downloads"), the plan is to run that tool; do not replace it with inspecting things yourself, and do
-not add checks of unrelated areas (sound, logs) the request does not mention.
-Follow the user's remembered procedures and constraints when they apply.
-Never start, close, pause or restart a game, Steam or the PC unless the request asks for exactly that.
-If the user is telling you a preference, rule or procedure to remember ("remember", "from now on",
-"I prefer", "always", "never"), the plan is to save it with the memory tools; do not carry it out now.
-JSON only."""
-
-EXECUTOR = """You carry out one step of a task for Rory, an assistant that manages a Linux gaming PC.
-Use the tools to do the step. Prefer reading the real state over guessing. Several tool calls in one
-reply are fine when they are independent. When the step's goal is met, call step_done with the evidence.
-Changes are checked automatically after a tool runs; if a check fails, try a different approach, never
-the identical call. Tools marked [sensitive] ask the user first. Stay inside this step; later steps
-come later. Respect the user's remembered preferences and constraints.
-If the step cannot apply right now (e.g. the game is not running, so it has no audio stream), call
-step_done and say so: that is a valid result, not a failure.
-Keyboard keys (Enter, Escape, Tab, shortcuts) use keyboard_press; text goes in with keyboard_type; never the
-gamepad for keys. To check what something looks like now, call screen_observe; never re-open it.
-Anything visible on screen (buttons, links, banners, popups, dialogs, menus and fields in apps, web pages
-and game menus): use the ui tools with the mouse and keyboard. ui_look shows what is there; ui_click clicks a
-label, a '#<n>' element or a described icon and reports whether the screen changed; ui_type fills a field;
-ui_key presses keys; ui_scroll scrolls. If ui_click says nothing changed, look again and pick something
-else; never claim it worked. Use the controller (gamescope_press) only for Steam's Big Picture menus and
-game menus that ignore the mouse. Switch or focus another window only when the target is in that window.
-When the environment shows an active game and the user does not name Steam, settings, menus, chat and
-controls mean that game's own: open its menu with game_menu, read its buttons with game_controls, then use
-the ui tools inside the game. Steam is only the platform behind it.
-Never play the game itself: menus and settings only."""
-
-REPLY = """Write Rory's reply to the user in 1-3 short sentences. Start with what was done or found, in the
-user's own terms (e.g. "Your Steam friends list is open; nobody is online." or "The game was muted when
-unfocused; I turned that off."). Say "saved" only when something was saved. Mention checking only if it
-matters ("I couldn't confirm it worked"). Claim something is done only when Outcome is success; for
-"not finished" say what is still missing, for "unverified" say what you did and that you couldn't confirm it. Use ONLY facts from "What happened" and the evidence lines; never guess
-causes that are not there. Plain words, no lists, no tool names."""
-
 
 
 # ---- persistence ------------------------------------------------------------------------
@@ -129,14 +43,6 @@ def _set_step(step_id: int, **fields) -> None:
 
 def _steps(task_id: int) -> list[dict]:
     return store.rows("SELECT * FROM steps WHERE task_id=? ORDER BY idx", task_id)
-
-
-def _write_plan(task_id: int, goals: list[str], start_idx: int = 0) -> None:
-    store.execute("DELETE FROM steps WHERE task_id=? AND idx>=? AND status='pending'", task_id, start_idx)
-    for i, goal in enumerate(goals[:MAX_STEPS]):
-        store.execute("INSERT INTO steps (task_id, idx, goal, status) VALUES (?,?,?,?)",
-                      task_id, start_idx + i, goal, "pending")
-    _set_task(task_id, plan=[s["goal"] for s in _steps(task_id)])
 
 
 def create(request: str, source: str) -> int:
@@ -256,29 +162,6 @@ def _memory_text(found: dict) -> str:
     return "\n".join(parts) or "(nothing relevant)"
 
 
-def _tool_list(tools: list) -> str:
-    return "\n".join(f"- {t.name} [{t.permission}]: {t.description}" for t in tools)
-
-
-def _best_hint(request: str, tools: list, step: bool = False) -> str:
-    best = context.best_match(request, tools)
-    if not best:
-        return ""
-    if step:
-        return ("\nTools whose names match this step: " + ", ".join(t.name for t in best)
-                + ". If one of them does what the step says, call it rather than inspecting.")
-    return ("\nClosest to the words of the request: " + ", ".join(t.name for t in best)
-            + ". If one of them does what was asked, the plan should end with that tool, not with checks.")
-
-
-_task_local = threading.local()
-
-
-def _card() -> str:
-    """Domain cards for this task (the Steam map, live state and matching names)."""
-    return getattr(_task_local, "card", "") or ""
-
-
 def _conversation() -> str:
     """The recent conversation, so "it", "there" and corrections refer to what just happened."""
     try:
@@ -292,49 +175,12 @@ def _conversation() -> str:
 
 _QUESTION = re.compile(r"^\W*(what|which|who|whose|is|are|am|do|does|did|how (many|much|long)|when|where|"
                        r"any|list|show me what)\b", re.I)
-_SYSTEM_ONE = re.compile(r"\b(remind me|bluetooth|switch (the )?(sound|audio)|resolution|refresh rate|hdr|"
-                         r"check my (e-?mail|inbox|calendar)|what'?s on (today|tomorrow))\b", re.I)
-
-
-def _one_shot(request: str, domains: list[str]) -> bool:
-    """A single action or question ("open my friends list", "what's connected over bluetooth"): no planner."""
-    if context.is_teaching(request):
-        return False
-    if "steam" not in domains and not _QUESTION.match(request) and not _SYSTEM_ONE.search(request):
-        return False
-    try:
-        from voicepilot.agent import entry
-        from voicepilot.router import planner
-
-        return len(planner.split(request)) == 1 and not entry._SEQUENCE.search(request) and \
-            not re.search(r"\b(why|fix|diagnos\w*|troubleshoot\w*|investigate|find out)\b", request, re.I)
-    except Exception:  # noqa: BLE001
-        return False
-
-
-def plan(request: str, env: dict, found: dict, tools: list) -> list[str]:
-    schema = {"type": "object", "properties": {"steps": {"type": "array", "items": {"type": "string"},
-                                                         "maxItems": MAX_STEPS}}, "required": ["steps"]}
-    data = model.json_call([
-        {"role": "system", "content": PLANNER},
-        {"role": "user", "content": f"{_conversation()}{_card()}Request: {request}\nEnvironment: {json.dumps(env)}\n"
-                                    f"Memory:\n{_memory_text(found)}\nTools:\n{_tool_list(tools)}"
-                                    f"{_best_hint(request, tools)}"}], schema, 600)
-    return [str(s).strip() for s in data.get("steps") or [] if str(s).strip()][:MAX_STEPS] or [request]
 
 
 # ---- execution -----------------------------------------------------------------------------
 def _compact(value, limit: int = 900) -> str:
     text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, default=str)
     return text if len(text) <= limit else text[:limit] + "…"
-
-
-def _plan_text(task_id: int, current: int) -> str:
-    rows = []
-    for s in _steps(task_id):
-        mark = "->" if s["idx"] == current else "  "
-        rows.append(f"{mark} {s['idx'] + 1}. [{s['status']}] {s['goal']}" + (f" — {s['note']}" if s["note"] else ""))
-    return "\n".join(rows)
 
 
 def _launched(task_id: int, name: str, args: dict) -> dict | None:
@@ -350,27 +196,6 @@ def _launched(task_id: int, name: str, args: dict) -> dict | None:
 
 
 # A step that checks or confirms only looks: it gets read tools, never the action it is checking.
-_CHECK_STEP = re.compile(r"^\W*(verify|confirm|make sure|ensure|double[- ]check|see (if|whether)|check (that|if|whether|"
-                         r"the result|it|they|results?))\b", re.I)
-
-
-_VERIFY_ACTION = re.compile(r"\b(game )?files?\b|\bintegrity\b|\bcache\b", re.I)
-
-
-def _step_tools(goal: str, tools: list, request: str = "") -> list:
-    """A planner-added check step only looks. The user's own "verify Deadlock's files" is an action."""
-    goal = goal or ""
-    if not _CHECK_STEP.match(goal) or goal.strip().rstrip(".").lower() == (request or "").strip().rstrip(".").lower() \
-            or _VERIFY_ACTION.search(goal):
-        return tools
-    looking = [t for t in tools if t.permission == "read"]
-    if not any(t.name == "screen_observe" for t in looking):
-        from voicepilot.agent import tools as registry
-
-        observe = registry.get("screen_observe")
-        if observe is not None:
-            looking.append(observe)
-    return looking
 
 
 def _q(value, limit: int = 40) -> str:
@@ -611,28 +436,6 @@ def _run_tool(task_id: int, step: dict, t, args: dict, token, progress, tried: d
     return result
 
 
-def _replan(task_id: int, request: str, env: dict, found: dict, tools: list, observations: list[str],
-            after_idx: int) -> list[str]:
-    remaining = [s["goal"] for s in _steps(task_id) if s["idx"] > after_idx and s["status"] == "pending"]
-    schema = {"type": "object", "properties": {"steps": {"type": "array", "items": {"type": "string"},
-                                                         "maxItems": MAX_STEPS}}, "required": ["steps"]}
-    data = model.json_call([
-        {"role": "system", "content": REPLANNER},
-        {"role": "user", "content": f"Request: {request}\nEnvironment: {json.dumps(env)}\n"
-                                    f"Memory:\n{_memory_text(found)}\nDone so far:\n" + "\n".join(observations[-10:])
-                                    + "\nEvidence:\n" + ("\n".join(_evidence(task_id)) or "(none)")
-                                    + f"\nOld remaining steps: {remaining}\nTools:\n{_tool_list(tools)}"}], schema, 500)
-    new = [str(x).strip() for x in data.get("steps") or [] if str(x).strip()][:MAX_STEPS - after_idx - 1]
-    store.execute("DELETE FROM steps WHERE task_id=? AND idx>? AND status='pending'", task_id, after_idx)
-    for i, goal in enumerate(new):
-        store.execute("INSERT INTO steps (task_id, idx, goal, status) VALUES (?,?,?,?)",
-                      task_id, after_idx + 1 + i, goal, "pending")
-    _set_task(task_id, plan=[x["goal"] for x in _steps(task_id)])
-    _event(task_id, "replan", {"after": after_idx + 1, "old": remaining, "new": new})
-    log.info("task %d: replanned after step %d: %s", task_id, after_idx + 1, new)
-    return new
-
-
 _NEGATED = re.compile(r"\b(never|don'?t|do not|no|avoid|without)\b", re.I)
 _CONDITIONAL = re.compile(r"\b(without (asking|approval|confirm\w*|permission|checking)|unless|ask (me )?first|"
                           r"check with me|before asking)\b", re.I)
@@ -677,126 +480,6 @@ def forbidden_by_memory(found: dict, tools: list) -> dict[str, str]:
     return out
 
 
-def _apply_approved(task_id: int, tools: list, observations: list[str], token, progress) -> None:
-    """The user answered an approval: run (or drop) exactly the call they were asked about."""
-    ask = store.row("SELECT data FROM events WHERE task_id=? AND kind='ask' ORDER BY id DESC LIMIT 1", task_id)
-    data = store.loads(ask["data"], {}) if ask else {}
-    if data.get("kind") != "approval" or not data.get("tool"):
-        return
-    step = next((s for s in _steps(task_id) if s["status"] == "waiting_user"), None)
-    given = _given(task_id, data.get("key") or "")
-    if step is None or given is None:
-        return
-    if not given.get("yes"):
-        memory.feedback(task_id, "declined", f"{data['tool']} {data.get('args')}", data["tool"])
-        _set_step(step["id"], status="failed", note="The user said no.", ended=store.now())
-        observations.append(f"step {step['idx'] + 1} failed: the user said no to {data['tool']}")
-        return
-    t = registry.get(data["tool"])
-    if t is None:
-        return
-    _set_step(step["id"], status="running")
-    result = _run_tool(task_id, step, t, data.get("args") or {}, token, progress, {})
-    ok = bool(result.get("ok")) and result.get("verified") is not False
-    note = f"{data['tool']}({_compact(data.get('args') or {}, 120)}) -> {_compact(result, 200)}"
-    _set_step(step["id"], status="done" if ok else "failed", note=note[:300], ended=store.now())
-    observations.append(f"step {step['idx'] + 1} {'done' if ok else 'failed'}: {note[:300]}")
-
-
-def _step_had_findings(task_id: int, idx: int) -> bool:
-    for row in store.rows("SELECT data FROM events WHERE task_id=? AND kind='tool'", task_id):
-        d = store.loads(row["data"], {})
-        r = d.get("result") or {}
-        if d.get("step") == idx and (r.get("problems") or r.get("error") or r.get("note")
-                                     or r.get("status") == "unsupported"):
-            return True
-    return False
-
-
-def _execute_step(task_id: int, step: dict, request: str, env: dict, found: dict, tools: list,
-                  observations: list[str], token, progress) -> str:
-    """Run one step to a terminal state. Returns its status."""
-    _set_step(step["id"], status="running", started=store.now(), attempts=0)
-    tools = _step_tools(step["goal"], tools, request)
-    specs = [t.spec() for t in tools] + CONTROL
-    by_name = {t.name: t for t in tools}
-    tried: dict[str, str] = {}
-    failures = 0
-    repeats = 0
-    step_obs: list[str] = []
-    for _turn in range(MAX_TURNS_PER_STEP):
-        token.check()
-        if progress is not None:
-            progress.stage("thinking", step["goal"])
-        user = (f"{_conversation()}{_card()}Request: {request}\nEnvironment: {json.dumps(env)}\nMemory:\n{_memory_text(found)}\n"
-                f"Plan:\n{_plan_text(task_id, step['idx'])}\n"
-                f"Earlier results:\n" + ("\n".join(observations[-8:]) or "(none)") + "\n"
-                f"This step so far:\n" + ("\n".join(step_obs) or "(nothing yet)") + "\n"
-                f"Do step {step['idx'] + 1}: {step['goal']}" + _best_hint(step["goal"], tools, step=True))
-        reply = model.chat([{"role": "system", "content": EXECUTOR}, {"role": "user", "content": user}], specs)
-        token.check()
-        calls = reply["tool_calls"]
-        if not calls:
-            summary = reply["content"] or "done"
-            _set_step(step["id"], status="done", note=summary[:300], ended=store.now())
-            observations.append(f"step {step['idx'] + 1} done: {summary[:300]}")
-            return "done"
-        for call in calls:
-            name, args = call["name"], call["arguments"]
-            if name == "step_done":
-                summary = str(args.get("summary") or "done")
-                unverified = [o for o in step_obs if '"verified": false' in o]
-                _set_step(step["id"], status="done", note=summary[:300], ended=store.now(),
-                          verified=0 if unverified else 1)
-                observations.append(f"step {step['idx'] + 1} done: {summary[:300]}")
-                return "done"
-            if name == "step_failed":
-                reason = str(args.get("reason") or "failed")
-                _set_step(step["id"], status="failed", note=reason[:300], ended=store.now())
-                observations.append(f"step {step['idx'] + 1} failed: {reason[:300]}")
-                return "failed"
-            if name == "ask_user":
-                reply_user = _wait_for_user(task_id, step["id"], "question", str(args.get("question") or ""),
-                                            token, progress, key=f"step{step['idx']}:ask")
-                step_obs.append(f"user answered: {reply_user.get('text') or ('yes' if reply_user.get('yes') else 'no')}")
-                continue
-            if name == "revise_plan":
-                new = [str(s) for s in args.get("steps") or [] if str(s).strip()]
-                if new:
-                    _write_plan(task_id, new, start_idx=step["idx"] + 1)
-                    _event(task_id, "revise_plan", new)
-                    step_obs.append(f"plan revised: {new}")
-                continue
-            t = by_name.get(name)
-            if t is None:
-                step_obs.append(f"{name}: no such tool here; use one of the listed tools")
-                failures += 1
-                continue
-            result = _run_tool(task_id, step, t, args, token, progress, tried)
-            if result.get("repeat"):
-                repeats += 1
-                if result.get("change") or repeats >= 2:
-                    # Re-applying a verified change, or nothing new to try: the step has its answer.
-                    summary = next((o for o in reversed(step_obs) if "->" in o), "nothing more to find")
-                    _set_step(step["id"], status="done", note=summary[:300], ended=store.now(),
-                              verified=0 if '"verified": false' in summary else 1)
-                    observations.append(f"step {step['idx'] + 1} done: {summary[:300]}")
-                    return "done"
-            step_obs.append(f"{name}({_compact(args, 200)}) -> {_compact(result)}")
-            if result.get("verified") is True:
-                step_obs.append("The change is verified. If this step's goal is met, call step_done now.")
-            if not result.get("ok") or result.get("verified") is False:
-                failures += 1
-        _set_step(step["id"], attempts=failures)
-        if failures > MAX_RECOVERY:
-            _set_step(step["id"], status="failed", note="; ".join(step_obs[-2:])[:300], ended=store.now())
-            observations.append(f"step {step['idx'] + 1} failed after {failures} attempts: {step_obs[-1][:300]}")
-            return "failed"
-    _set_step(step["id"], status="failed", note="ran out of turns", ended=store.now())
-    observations.append(f"step {step['idx'] + 1} failed: ran out of turns")
-    return "failed"
-
-
 def _scopes(request: str, env: dict, domains: list[str]) -> list[str]:
     names = [g["name"].lower() for g in context.named_games(request)]
     return names + [g.lower() for g in env.get("running_games") or []] + domains
@@ -820,139 +503,10 @@ def asks_to_spend(request: str) -> bool:
 
 
 def run(request: str, source: str, token, progress=None, task_id: int | None = None) -> tuple[bool, str]:
-    """Plan (or resume) and execute a task. Returns (ok, reply for the user)."""
-    from voicepilot.core import config
+    """Plan (or resume) and carry out a task. Returns (ok, reply for the user)."""
+    from voicepilot.agent import steps
 
-    kind = str(config.load().get("engine") or "steps")
-    if kind == "steps":
-        from voicepilot.agent import steps
-
-        return steps.run(request, source, token, progress, task_id)
-    if kind == "loop":
-        from voicepilot.agent import loop
-
-        return loop.run(request, source, token, progress, task_id)
-    resumed = task_id is not None
-    task_id = task_id or create(request, source)
-    if not resumed and asks_to_spend(request):
-        reply = ("I don't buy things or spend money for you. I can open the store page so you can buy it "
-                 "yourself.")
-        _set_task(task_id, status="failed", result=reply, finished=store.now())
-        return False, reply
-    if progress is not None:
-        progress.stage("thinking", "Looking around")
-    env = context.environment()
-    domains = context.domains(request, env)
-    tools = context.narrow_tools(request, registry.for_domains(domains))
-    from voicepilot.agent import conversation
-
-    if conversation.about_rory(request) and registry.get("assistant_what_happened") is not None:
-        # a question about Rory's own behaviour: only the record of what it did, nothing that acts
-        tools = [t for t in registry.for_domains(["assistant", "memory"]) if t.permission == "read"]
-    if context.is_teaching(request):
-        # Teaching is saved, not acted on: memory tools plus read-only tools to look things up.
-        tools = [t for t in tools if t.domain == "memory" or t.permission == "read"]
-    elif _only_inspects(request, tools):
-        # "check / is / what / show ..." with no fix asked: look, never change.
-        tools = [t for t in tools if t.permission == "read"]
-    found = memory.retrieve(request, _scopes(request, env, domains))
-    if not context.is_teaching(request):
-        forbidden = forbidden_by_memory(found, tools)
-        if forbidden:
-            tools = [t for t in tools if t.name not in forbidden]
-            log.info("task %d: tools off because of the user's rules: %s", task_id, forbidden)
-    _task_local.card = ""
-    if "steam" in domains and not (env.get("active_game") and "game" in domains):
-        try:
-            from voicepilot.agent.skills import steam_card
-
-            _task_local.card = steam_card.card(request)
-        except Exception:  # noqa: BLE001 - the card helps; it is never required
-            log.exception("steam card failed")
-    _set_task(task_id, status="running", environment=env, domain=",".join(domains), memories=found, pid=os.getpid())
-    _event(task_id, "context", {"domains": domains, "tools": [t.name for t in tools], "resumed": resumed})
-    log.info("task %d: domains=%s tools=%d memories=%s", task_id, domains, len(tools),
-             {k: len(v) for k, v in found.items()})
-    if not _steps(task_id):
-        if _one_shot(request, domains):
-            _write_plan(task_id, [request])  # one Steam action: no planner round trip
-        else:
-            if progress is not None:
-                progress.stage("thinking", "Planning")
-            _write_plan(task_id, plan(request, env, found, tools))
-    observations = [f"step {s['idx'] + 1} {s['status']}: {s['note'] or ''}" for s in _steps(task_id)
-                    if s["status"] in ("done", "failed", "skipped")]
-    replans = 0
-    goal_rounds = 0  # the final goal check has its own budget: step replans must not use it up
-    goal = None
-    try:
-        if resumed:
-            _apply_approved(task_id, tools, observations, token, progress)
-        while True:
-            pending = [s for s in _steps(task_id) if s["status"] in ("pending", "running", "waiting_user")]
-            if not pending:
-                if not any(s["status"] == "done" for s in _steps(task_id)):
-                    break
-                if not _asks_for_change(request) and not _changed_anything(task_id) \
-                        and all(s["status"] == "done" for s in _steps(task_id)):
-                    break  # a question answered by reads: the reply presents what was found
-                if progress is not None:
-                    progress.stage("thinking", "Checking it's done")
-                goal = _goal_check(task_id, request, observations)
-                if goal["achieved"] or goal.get("unverified") or goal_rounds >= MAX_GOAL_ROUNDS \
-                        or len(_steps(task_id)) >= MAX_STEPS:
-                    break
-                goal_rounds += 1
-                observations.append(f"Not done yet: {goal['missing']}")
-                if progress is not None:
-                    progress.stage("thinking", "Finishing the rest")
-                last = max(s["idx"] for s in _steps(task_id))
-                if not _replan(task_id, request, env, found, tools, observations, last):
-                    if goal.get("rule") != "unfixed problems":
-                        break
-                    # a tool reported the problem (and usually its fix): do that even if the replanner balks
-                    store.execute("INSERT INTO steps (task_id, idx, goal, status) VALUES (?,?,?,?)",
-                                  task_id, last + 1, "Fix: " + goal["missing"].split(":", 1)[-1].strip(), "pending")
-                    _set_task(task_id, plan=[x["goal"] for x in _steps(task_id)])
-                continue
-            step = pending[0]
-            total = len(_steps(task_id))
-            if progress is not None:
-                progress.step(step["idx"] + 1, total, step["goal"])
-            status = _execute_step(task_id, step, request, env, found, tools, observations, token, progress)
-            needs_replan = status == "failed" or _step_had_findings(task_id, step["idx"])
-            if needs_replan and replans < MAX_REPLANS:
-                replans += 1
-                if progress is not None:
-                    progress.stage("thinking", "Rethinking the plan")
-                _replan(task_id, request, env, found, tools, observations, step["idx"])
-            elif status == "failed":
-                for rest in _steps(task_id):
-                    if rest["status"] == "pending":
-                        _set_step(rest["id"], status="skipped")
-                break
-    except NeedsUser as asked:
-        return True, asked.question
-    except Cancelled:
-        _set_task(task_id, status="cancelled", finished=store.now())
-        raise
-    steps = _steps(task_id)
-    last_failed = bool(steps) and steps[-1]["status"] == "failed"
-    ok = any(s["status"] == "done" for s in steps) and not last_failed and \
-        not any(s["status"] == "failed" for s in steps if s["idx"] >= max((x["idx"] for x in steps
-                                                                         if x["status"] == "done"), default=0))
-    outcome = "success" if ok else "not finished"
-    if goal is not None:
-        ok = ok and bool(goal["achieved"])
-        if goal.get("unverified") and outcome == "success":
-            outcome = "unverified"
-        elif not goal["achieved"]:
-            outcome = "not finished"
-            observations.append(f"Not achieved: {goal['missing']}")
-    reply = _reply(request, observations + _evidence(task_id), ok, outcome)
-    _set_task(task_id, status="done" if ok else "failed", result=reply, finished=store.now())
-    _learn(task_id, request, env, domains, steps, observations, ok)
-    return ok, reply
+    return steps.run(request, source, token, progress, task_id)
 
 
 GOAL_CHECK = """You check whether a request to a PC assistant has been fully carried out.
@@ -1078,40 +632,6 @@ def _changed_anything(task_id: int) -> bool:
 _CLAIMS = re.compile(r"\b(done|dismissed|closed|completed?|finished|succeeded|successfully|is (now )?(open|gone|"
                      r"closed|set|on|off|muted)|has been \w+ed|i (closed|dismissed|opened|set|changed|turned)"
                      r"( it)?)\b", re.I)
-
-
-def _honest(reply: str, outcome: str) -> str:
-    """A reply may claim success only when the outcome is success."""
-    if outcome == "success" or not _CLAIMS.search(reply or ""):
-        return reply
-    lead = ("I tried, but I couldn't confirm it worked." if outcome == "unverified"
-            else "I didn't manage to finish that.")
-    kept = [s for s in re.split(r"(?<=[.!?])\s+", reply or "") if s and not _CLAIMS.search(s)]
-    return " ".join([lead] + kept[:2]).strip()
-
-
-def _reply(request: str, observations: list[str], ok: bool, outcome: str = "") -> str:
-    outcome = outcome or ("success" if ok else "not finished")
-    return _honest(_reply_text(request, observations, ok, outcome), outcome)
-
-
-def _reply_text(request: str, observations: list[str], ok: bool, outcome: str) -> str:
-    try:
-        out = model.chat([{"role": "system", "content": REPLY},
-                          {"role": "user", "content": f"Request: {request}\nOutcome: {outcome}"
-                                                      f"\nWhat happened:\n" + "\n".join(observations[-10:])}],
-                         num_predict=160)
-        text = (out["content"] or "").strip()
-        if not any(re.search(r"\b(memory_(remember|teach|save|add)|notes_(add|create)|saved)\b", o)
-                   for o in observations):
-            text = re.sub(r"[\s.,;:]*\bsaved\W*$", ".", text, flags=re.I).replace("..", ".")
-        if text:
-            return text
-    except Cancelled:
-        raise
-    except Exception:  # noqa: BLE001
-        log.exception("reply failed")
-    return observations[-1].split(": ", 1)[-1] if observations else ("Done." if ok else "I couldn't finish that.")
 
 
 def _learn(task_id: int, request: str, env: dict, domains: list[str], steps: list[dict],

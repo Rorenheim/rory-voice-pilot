@@ -2,7 +2,7 @@
 
 Written from the code by `rory tools > docs/tools.md`. Don't edit it by hand.
 
-These are the 69 tools the model is offered, in 12 groups. For each request, code narrows them to the ones that can matter and
+These are the 76 tools the model is offered, in 12 groups. For each request, code narrows them to the ones that can matter and
 that work in the current session, and the model plans with those.
 
 - **looks**: changes nothing.
@@ -19,6 +19,8 @@ Your own tools appear under "plugins" on your PC ([extending.md](extending.md)).
 |---|---|---|
 | `app_close` | changes | Close a desktop app's window (not a game: use game_close). |
 | `app_open` | changes | Start a desktop app that is not a game (browser, Discord, file manager, ...). |
+| `discord` | changes | Discord voice: join a voice room, leave it, mute or unmute the microphone, deafen or undeafen. |
+| `message_draft` | changes | Write a Telegram or Discord message to someone. It is only drafted: the user says 'send it' afterwards. (Steam friends: use steam_message.) |
 | `window_focus` | changes | Bring an open app or window to the front (a page inside Steam: use steam_page). |
 | `window_minimize` | changes | Minimize one window, or all of them (name = "all"). |
 | `windows` | looks | The open windows or apps, and which one is focused. |
@@ -29,12 +31,14 @@ Your own tools appear under "plugins" on your PC ([extending.md](extending.md)).
 |---|---|---|
 | `game_close` | changes | Quit, exit or close a running game (game empty = the one running now). |
 | `game_controls` | looks | The running game's controller layout from Steam Input: what each button, stick, pad, trigger and grip does (for 'how do I open the map?' or before navigating a game menu). game = name or app id, empty = the running game. |
+| `game_details` | looks | Facts Steam has about one of the user's games: which Proton version it uses, size on disk, install folder, launch options, cloud saves, whether it is running. |
 | `game_info` | looks | Facts about a game: will it run (ProtonDB), how long to beat, patch notes, status. |
 | `game_launch` | changes | Start an installed game. |
 | `game_menu` | changes | Open or leave the running game's own menu with the keys its controller layout uses (not Steam's). action = open (the pause/main menu), back (one level up) or close. Looks at the screen afterwards and reports whether it changed. Menus only: it never presses gameplay buttons. |
 | `game_progress` | looks | The user's own progress in a game: hours played, last played, achievements. |
 | `game_rebind` | changes | Change a key or button binding in a game. goal = e.g. 'bind jump to B'. |
 | `game_setting` | changes | Change a setting inside a game (graphics, resolution, in-game audio, fps...). |
+| `games_list` | looks | The user's games by name: which = installed, recent (last played), unplayed, biggest (by disk space), running, or all (the whole library). For 'what do I have', 'what did I play', 'what should I play'. |
 
 ## steam
 
@@ -43,7 +47,8 @@ Your own tools appear under "plugins" on your PC ([extending.md](extending.md)).
 | `controller` | changes; only looks for: list | The gamepad: list = which are connected, turn_off, identify (it rumbles). |
 | `game_library` | changes | Where a game sits in the Steam library: favorite, unfavorite, hide, unhide; or when Steam updates it: update_always, update_on_launch, update_first. |
 | `steam_add_app` | changes | Add an installed Linux app (not a Steam game) to the Steam library. |
-| `steam_client` | changes | The Steam client itself: go offline or online, check for client updates, restart Steam, open or leave Big Picture. |
+| `steam_client` | changes | The Steam client itself: go offline or online, check for client updates, restart Steam, open or leave Big Picture, open the quick access (...) menu or the Steam menu. |
+| `steam_cloud` | changes; only looks for: status; asks for: keep_local, keep_cloud | Steam Cloud saves of a game: status, retry a failed sync, or settle a conflict by keeping this PC's saves (keep_local) or the cloud's (keep_cloud). |
 | `steam_download` | changes; only looks for: list | Downloads and updates: list, pause, resume, queue or remove. game = only that game's; empty = all of them. |
 | `steam_friends` | looks | The user's Steam friends and what they're playing. |
 | `steam_install` | asks | Open Steam's install dialog for a game the user owns. |
@@ -52,9 +57,11 @@ Your own tools appear under "plugins" on your PC ([extending.md](extending.md)).
 | `steam_message` | asks | Send a Steam chat message to a friend. |
 | `steam_music` | changes | Steam music: play or pause, next or previous track, louder, quieter, shuffle on or off. |
 | `steam_page` | looks | Open a Steam client page: library, store, downloads, friends (the friends list), profile, news, screenshots, settings (tab = a settings tab), or a game's page (game, section = page, properties, controller, achievements, ...). |
-| `steam_proton` | changes | Choose the Proton version (compatibility tool) a game runs with, e.g. 'Proton Experimental' or 'GE-Proton'. version 'default' = Steam's choice. |
+| `steam_proton` | changes | Choose the Proton version (compatibility tool) a game runs with, e.g. 'Proton Experimental' or 'GE-Proton'. version 'default' = Steam's choice. (Which one it uses now: game_details.) |
 | `steam_setting` | changes | Change one of Steam's own settings, in words: startup movie, overlay, Reduce Motion, download limits, notifications, language... |
 | `steam_state` | looks | Steam's state: mode (desktop or Big Picture), online, which page is open. |
+| `steam_storage` | changes; only looks for: list; asks for: move | Steam library folders: list them with free space, or move a game to another folder or drive (folder = its number, or part of its path). |
+| `steam_store` | looks | Open a game's page in the Steam store, owned or not, and tell its price. It never buys. |
 | `steam_uninstall` | asks | Uninstall a game. |
 | `steam_verify` | asks | Verify a game's files (repairs broken ones). |
 
@@ -121,7 +128,7 @@ Your own tools appear under "plugins" on your PC ([extending.md](extending.md)).
 |---|---|---|
 | `display_set` | changes | Change the screen: resolution ('1080p', '4k', '2560x1440'), refresh (Hz), hdr (turn HDR on or off), scale (desktop only). |
 | `display_state` | looks | The screen's current resolution, refresh rate, HDR and scale. |
-| `display_tune` | changes | Picture options: hdr (on/off), and in Game Mode fps_limit (0 = none), vrr, night_mode (0-100), brightness (%), low_latency, tearing, scaling (fsr, nis, sgsr, linear, nearest, pixel). |
+| `display_tune` | changes | Picture options: hdr (on/off), and in Game Mode fps_limit (0 = none), vrr, night_mode (0-100), brightness (%), low_latency, tearing, scaling (fsr, nis, sgsr, linear, nearest, pixel), sharpness (0-20, 0 = sharpest), vibrance (0-100), underscan (0-50, when a TV cuts off the edges). |
 | `screenshot` | changes | Take a screenshot of the screen and save it in Pictures. |
 
 ## system
@@ -131,7 +138,7 @@ Your own tools appear under "plugins" on your PC ([extending.md](extending.md)).
 | `network` | changes; only looks for: status; asks for: connect, wifi_on, wifi_off | Internet and Wi-Fi: status (online? which network?), connect to a known network, wifi_on, wifi_off. |
 | `power` | asks | Put the PC to sleep, restart it or shut it down. |
 | `session_mode` | asks | Switch the PC to Game Mode or to the desktop (closes all apps). |
-| `system_info` | looks | Facts about this PC: hardware, OS, drivers, uptime. |
+| `system_info` | looks | Facts about this PC: free disk space, memory, uptime, hardware, OS, drivers. |
 
 ## assistant
 

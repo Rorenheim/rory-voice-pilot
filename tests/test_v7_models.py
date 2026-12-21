@@ -4,7 +4,7 @@ import unittest
 from unittest import mock
 
 from voicepilot import cli, doctor
-from voicepilot.agent import loop, model
+from voicepilot.agent import model
 from voicepilot.core import config, hardware
 
 
@@ -26,19 +26,19 @@ class Choice(unittest.TestCase):
         self.setting()
         for free, want in ((12, "qwen3.5:9b"), (5, "qwen3.5:4b")):
             self.memory(24, free)
-            loop._choose_model({"session": "desktop"})
+            model.choose({"session": "desktop"})
             self.assertEqual(model.current(), want)
 
     def test_small_model_next_to_a_game(self):
         self.setting()
         self.memory(24, 20)
-        loop._choose_model({"session": "desktop", "running_game": "Hades"})
+        model.choose({"session": "desktop", "running_game": "Hades"})
         self.assertEqual(model.current(), "qwen3.5:4b")
 
     def test_the_users_choice_wins(self):
         self.setting(agent_model="mine:7b", agent_model_desktop="")
         self.memory(24, 24)
-        loop._choose_model({"session": "desktop"})
+        model.choose({"session": "desktop"})
         self.assertEqual(model.current(), "mine:7b")
 
     def test_auto_leaves_a_full_card_to_the_game(self):

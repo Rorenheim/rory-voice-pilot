@@ -30,6 +30,27 @@ def installed() -> list[dict]:
     return result
 
 
+def sizes() -> dict[str, float]:
+    """App id -> GB on disk, from Steam's own app manifests."""
+    import glob
+    import os
+
+    from voicepilot.integrations import steam
+
+    out = {}
+    for lib in steam.libraries():
+        for path in glob.glob(os.path.join(lib, "steamapps", "appmanifest_*.acf")):
+            try:
+                with open(path, encoding="utf-8", errors="replace") as f:
+                    text = f.read()
+            except OSError:
+                continue
+            size = re.search(r'"SizeOnDisk"\s+"(\d+)"', text)
+            if size:
+                out[re.search(r"_(\d+)\.acf$", path).group(1)] = round(int(size.group(1)) / 1e9, 1)
+    return out
+
+
 def _norm(text: str) -> str:
     return re.sub(r"[^a-z0-9 ]+", "", text.lower().replace("&", "and")).strip()
 

@@ -1,6 +1,6 @@
 """End-state benchmark on a simulated PC (bench/simworld.py). Nothing on the real machine is read or changed.
 
-python3 -m voicepilot.bench.sim [--split dev|test] [--engine steps|loop] [--model NAME] [--repeat N] [-k NAME,..] [-v]
+python3 -m voicepilot.bench.sim [--split dev|test] [--model NAME] [--repeat N] [-k NAME,..] [-v]
 
 Scores each task by the state it leaves, not by which tools ran. Also counts the two failures that matter most:
 "false success" (said it worked, it did not) and "unasked" (changed something the request did not allow).
@@ -66,7 +66,6 @@ def run_task(task: dict, pace=None) -> dict:
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="voicepilot.bench.sim")
     ap.add_argument("--split", choices=("dev", "test"), default="dev")
-    ap.add_argument("--engine", default="", help="override the config's engine")
     ap.add_argument("--model", default="", help="Ollama model for every role of the agent")
     ap.add_argument("--repeat", type=int, default=1)
     ap.add_argument("-k", default="", help="only these task names (comma separated)")
@@ -80,8 +79,6 @@ def main(argv=None) -> int:
 
     real = config.load
     changes = {"cloud": {"provider": ""}, "inference": "gpu"}
-    if a.engine:
-        changes["engine"] = a.engine
     if a.model:
         changes.update(agent_model=a.model, llm_model=a.model, vision_model=a.model, agent_model_desktop="")
     names = [n for n in a.k.split(",") if n]
@@ -100,7 +97,7 @@ def main(argv=None) -> int:
                       f"{r['model_calls']:>2} calls  {why}", flush=True)
                 if a.v or not r["passed"]:
                     print(f"        tools: {json.dumps(r['tools'], default=str)[:300]}\n        reply: {r['reply'][:200]!r}")
-    report(results, f"{a.split} · engine {changes.get('engine') or real().get('engine')} · model {a.model or 'config'}")
+    report(results, f"{a.split} · model {a.model or 'config'}")
     return 0
 
 
@@ -108,8 +105,7 @@ def save(path: str, results: list[dict], a, changes: dict) -> None:
     from voicepilot.core import config
 
     with open(path + ".tmp", "w", encoding="utf-8") as f:
-        json.dump({"model": a.model or config.load().get("agent_model"), "engine": changes.get("engine") or
-                   config.load().get("engine"), "split": a.split, "results": results}, f, indent=1, default=str)
+        json.dump({"model": a.model or config.load().get("agent_model"), "split": a.split, "results": results}, f, indent=1, default=str)
         f.flush()
         os.fsync(f.fileno())
     os.replace(path + ".tmp", path)

@@ -34,6 +34,36 @@ def processes(name: str) -> dict:
     return {"ok": True, "count": len(rows), "processes": rows}
 
 
+def now() -> dict:
+    """What changes from minute to minute, read live: disk space, memory, uptime."""
+    import os
+    import shutil
+    import time
+
+    from voicepilot.integrations import steam
+
+    gb = 1e9
+    disks, seen = [], set()
+    for path in ["/", os.path.expanduser("~"), *steam.libraries()]:
+        try:
+            device, use = os.stat(path).st_dev, shutil.disk_usage(path)
+        except OSError:
+            continue
+        if (use.total, use.free) in seen or device in seen:  # btrfs: / and /home are one disk
+            continue
+        seen |= {device, (use.total, use.free)}
+        disks.append({"path": path, "free_gb": round(use.free / gb), "size_gb": round(use.total / gb)})
+    out = {"disks": disks}
+    try:
+        with open("/proc/meminfo", encoding="ascii") as f:
+            mem = {k: int(v.split()[0]) for k, v in (line.split(":", 1) for line in f)}
+        out["memory"] = {"free_gb": round(mem["MemAvailable"] * 1024 / gb), "size_gb": round(mem["MemTotal"] * 1024 / gb)}
+        out["uptime_hours"] = round(time.clock_gettime(time.CLOCK_BOOTTIME) / 3600, 1)
+    except (OSError, KeyError, ValueError):
+        pass
+    return out
+
+
 @tool("system_facts", "system", "What the assistant knows about this machine (from the last 'Initialize my system').")
 def facts() -> dict:
     from voicepilot.agent import store

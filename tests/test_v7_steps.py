@@ -134,6 +134,30 @@ class StepsTests(unittest.TestCase):
         self.assertEqual(w.sent, [])
         self.assertNotIn("Sent", reply)
 
+    def test_a_question_after_an_action_is_answered_too(self):
+        w, ok, reply = self.go("set the volume to 40 percent and then tell me which sound output is in use",
+                               [step("audio_volume", percent=40), step("audio_state")], answer="The TV is in use.")
+        self.assertTrue(ok)
+        self.assertIn("40%", reply)
+        self.assertIn("The TV is in use.", reply)
+
+    def test_a_remembered_never_rule_removes_the_tool(self):
+        rule = {"procedures": [{"name": "quiet", "scope": "steam", "steps": [], "constraints": ["never send a message"]}],
+                "preferences": [], "episodes": []}
+        with mock.patch("voicepilot.memory.retrieve", lambda *a, **k: rule):
+            w, _, _ = self.go("tell Alex hi on Steam", [step("steam_message", friend="Alex", text="hi")])
+        self.assertFalse(w.messages if hasattr(w, "messages") else [c for c in w.calls if "message" in c[0]])
+
+    def test_a_stopped_task_is_marked(self):
+        from voicepilot.core.tasks import Cancelled
+
+        token = CancelToken()
+        token.set("test")
+        with SimWorld(), mock.patch("voicepilot.agent.model.json_call", Planner([step("windows")])):
+            with self.assertRaises(Cancelled):
+                steps.run("which windows are open", "test", token)
+            self.assertEqual(engine.recent(1)[0]["status"], "cancelled")
+
     def test_question_is_answered_from_the_look_up(self):
         w, ok, reply = self.go("how loud is it", [step("audio_state")])
         self.assertTrue(ok)

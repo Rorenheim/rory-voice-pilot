@@ -38,7 +38,7 @@ DOMAINS = {
 LAUNCH = ("do_open_app", "do_open_game", "web_search", "browser_go", "steam_open_page", "steam_launch",
           "steam_open_big_picture", "steam_open_game_page", "steam_open_chat", "steam_open_screenshots",
           "steam_open_controller_config", "steam_open_controller_settings", "steam_open_menu",
-          "gmail_open", "calendar_open", "app_open", "game_launch", "web_open", "mail_open", "steam_page")
+          "gmail_open", "calendar_open", "app_open", "game_launch", "web_open", "mail_open", "steam_page", "steam_store")
 
 
 @dataclass
@@ -115,21 +115,7 @@ def get(name: str) -> Tool | None:
     return TOOLS.get(name)
 
 
-def for_domains(domains: list[str]) -> list[Tool]:
-    load()
-    out = []
-    for t in TOOLS.values():
-        if t.domain not in domains or t.permission == "blocked":
-            continue
-        if _index_says_unsupported(t):
-            continue
-        try:
-            if t.available is not None and not t.available():
-                continue
-        except Exception:  # noqa: BLE001 - an availability probe must never break planning
-            continue
-        out.append(t)
-    return out
+
 
 
 def _index_says_unsupported(t) -> bool:

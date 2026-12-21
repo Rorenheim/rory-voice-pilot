@@ -36,7 +36,9 @@ TRY = {
     "steam_message": "send that to {friend}", "steam_download": "{action} the download",
     "steam_proton": "change {game}'s Proton version", "steam_client": "{action} in Steam",
     "game_library": "change {game} in your library", "steam_add_app": "add {app} to Steam",
-    "steam_invite": "invite {friend}", "controller": "{action} the controller", "network": "change the network",
+    "steam_store": "find {game} in the store", "steam_storage": "move {game}", "steam_cloud": "sync {game}'s saves",
+    "discord": "{action} on Discord", "message_draft": "write to {contact}", "games_list": "list your games",
+    "game_details": "look up {game}", "steam_invite": "invite {friend}", "controller": "{action} the controller", "network": "change the network",
     "session_mode": "switch to {to}", "screenshot": "take a screenshot",
     "audio_output": "switch the sound to {device}", "audio_volume": "change the volume",
     "bluetooth": "{action} {device}", "display_set": "change the display", "display_tune": "change {setting}",
@@ -67,6 +69,17 @@ def _special(name: str, a: dict, result: dict) -> str:
             return f"{a.get('app') or 'The volume'} is at {a['percent']}%."
         after = result.get("after")
         return f"The volume is at {after}%." if isinstance(after, (int, float)) else f"Turned it {a.get('change') or 'down'}."
+    if name == "steam_proton" and not str(a.get("version") or "").strip():
+        return f"{result.get('game') or a.get('game')} runs with {result.get('proton_version') or 'the default version'}."
+    if name == "discord":
+        return {"join": f"Joining {a.get('room') or 'the room'} on Discord.", "leave": "You left the voice room.",
+                "mute": "Your Discord microphone is muted.", "unmute": "Your Discord microphone is on.",
+                "deafen": "Discord is deafened.", "undeafen": "You can hear Discord again."}.get(str(a.get("action")), "")
+    if name == "steam_storage" and a.get("action") == "move":
+        return f"Steam is moving {a.get('game')}."
+    if name == "steam_cloud" and a.get("action") != "status":
+        return f"{a.get('game')}'s cloud saves are syncing again." if a.get("action") == "retry" else \
+            f"Kept {'this PC' if a.get('action') == 'keep_local' else 'the cloud'}'s saves for {a.get('game')}."
     if name == "steam_page":
         if a.get("game"):
             section = str(a.get("section") or "page").replace("_", " ")
@@ -124,7 +137,8 @@ def _special(name: str, a: dict, result: dict) -> str:
     if name == "steam_client":
         return {"go_offline": "Steam is offline now.", "go_online": "Steam is back online.",
                 "check_updates": "Steam is checking for updates.", "restart_steam": "Steam is restarting.",
-                "open_big_picture": "Big Picture is open.", "exit_big_picture": "Big Picture is closed."
+                "open_big_picture": "Big Picture is open.", "exit_big_picture": "Big Picture is closed.",
+                "quick_access_menu": "The quick access menu is open.", "steam_menu": "The Steam menu is open."
                 }.get(str(a.get("action")), "")
     if name == "game_menu":
         return "The game's menu is open." if a.get("action") != "close" else "The game's menu is closed."

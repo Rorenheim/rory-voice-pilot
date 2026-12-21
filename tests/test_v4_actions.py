@@ -27,11 +27,6 @@ class LaunchOnceTest(unittest.TestCase):
         self.assertEqual(engine._launched(task, "web_search", {"query": "cats"}), {"ok": True})
         self.assertIsNone(engine._launched(task, "web_search", {"query": "dogs"}))
 
-    def test_check_steps_only_look(self):
-        for goal in ("Verify the results are displayed", "Make sure Steam is open", "Check that it worked"):
-            self.assertTrue(engine._CHECK_STEP.search(goal), goal)
-        self.assertFalse(engine._CHECK_STEP.search("Check my email"))
-
 
 class EndOfSpeechTest(unittest.TestCase):
     def test_unfinished_sentences_keep_listening(self):

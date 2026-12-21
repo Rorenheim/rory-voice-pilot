@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 import re
+import time
 import urllib.parse
 
 from voicepilot.agent import tools as registry
@@ -136,6 +137,27 @@ def _window_minimize(name=""):
     return _window("minimize", "" if name.lower() in ("all", "everything", "") else name)
 
 
+_DISCORD = {"mute": ("do_discord_mute", {"goal": "mute"}), "unmute": ("do_discord_mute", {"goal": "unmute"}),
+            "deafen": ("do_discord_deafen", {"goal": "deafen"}), "undeafen": ("do_discord_deafen", {"goal": "undeafen"}),
+            "leave": ("do_discord_leave", {})}
+
+
+@cap("discord", "apps", "Discord voice: join a voice room, leave it, mute or unmute the microphone, deafen or undeafen.",
+     {"action": enum("join", *_DISCORD), "room": S}, ["action"], "reversible")
+def _discord(action, room=""):
+    if action == "join":
+        return call("do_discord_join", target=room) if room else unsupported("which voice room?")
+    tool, args = _DISCORD[action]
+    return call(tool, **args)
+
+
+@cap("message_draft", "apps", "Write a Telegram or Discord message to someone. It is only drafted: the user says 'send it' "
+     "afterwards. (Steam friends: use steam_message.)", {"app": enum("Telegram", "Discord"), "contact": S, "text": S},
+     ["app", "contact", "text"], "reversible")
+def _message_draft(app, contact, text):
+    return call("do_send_message", app=app, contact=contact, text=text)
+
+
 @cap("windows", "apps", "The open windows or apps, and which one is focused.")
 def _windows():
     return call("gamescope_list_apps") if _session() == "gamescope" else call("desktop_windows")
@@ -146,6 +168,52 @@ def _windows():
 @cap("game_launch", "games", "Start an installed game.", {"game": S}, ["game"], "reversible")
 def _game_launch(game):
     return call("steam_launch", game=game)
+
+
+@cap("games_list", "games", "The user's games by name: which = installed, recent (last played), unplayed, biggest (by disk "
+     "space), running, or all (the whole library). For 'what do I have', 'what did I play', 'what should I play'.",
+     {"which": enum("installed", "recent", "unplayed", "biggest", "running", "all")}, ["which"])
+def _games_list(which="installed"):
+    from voicepilot.skills import games
+
+    sizes = games.sizes()
+    out = call("steam_list_games", which={"recent": "recent", "running": "running", "all": "all"}.get(which, "installed"),
+               limit=300)
+    if out.get("ok"):
+        rows = [{"name": g.get("name"), "hours": round((g.get("minutes") or 0) / 60, 1), "last": g.get("last_played") or 0,
+                 "gb": sizes.get(str(g.get("appid")))} for g in out.get("games") or [] if g.get("name")]
+    elif which in ("installed", "biggest"):  # Steam is closed: its files still say what is installed
+        rows = [{"name": g["name"], "gb": sizes.get(str(g["appid"]))} for g in games.installed()]
+    else:
+        return out
+    if which == "unplayed":
+        rows = [r for r in rows if not r.get("hours")]
+    if which == "biggest":
+        rows = sorted(rows, key=lambda r: -(r.get("gb") or 0))[:10]
+    if which == "recent":
+        rows = [r for r in rows if r.get("last")][:10]
+    count = len(rows)
+    if which in ("installed", "all", "unplayed", "running"):  # names only: a long list has to fit the model
+        return {"ok": True, "which": which, "count": count, "names": [r["name"] for r in rows[:80]]}
+    for r in rows:
+        last = r.pop("last", 0)
+        if last:
+            r["last_played"] = time.strftime("%Y-%m-%d", time.localtime(last))
+    return {"ok": True, "which": which, "count": count, "games": rows}
+
+
+@cap("game_details", "games", "Facts Steam has about one of the user's games: which Proton version it uses, size on disk, "
+     "install folder, launch options, cloud saves, whether it is running.", {"game": S}, ["game"])
+def _game_details(game):
+    d = call("steam_get_game", game=game)
+    if not d.get("ok"):
+        return d
+    size = d.pop("size_bytes", None)
+    proton = d.pop("compat_tool_name", None) or d.pop("compat_tool", None)
+    out = {"ok": True, "game": d.get("name") or game, "proton_version": proton or "Steam's default",
+           "size_gb": round(int(size) / 1e9, 1) if size else None}
+    out.update({k: d.get(k) for k in ("running", "launch_options", "install_folder", "cloud_enabled", "auto_update")})
+    return {k: v for k, v in out.items() if v not in (None, "")}
 
 
 @cap("game_close", "games", "Quit, exit or close a running game (game empty = the one running now).", {"game": S}, [],
@@ -180,8 +248,52 @@ def _game_rebind(goal):
      "properties, controller, achievements, ...).", {"page": S, "tab": S, "game": S, "section": S}, [])
 def _steam_page(page="", tab="", game="", section=""):
     if game:
+        if "store" in (page.lower().strip(), section.lower().strip()):
+            return _steam_store(game)
         return call("steam_open_game_page", game=game, section=section or "page")
     return call("steam_open_page", page=page or "library", tab=tab)
+
+
+@cap("steam_store", "steam", "Open a game's page in the Steam store, owned or not, and tell its price. It never buys.",
+     {"game": S}, ["game"])
+def _steam_store(game):
+    from voicepilot.integrations import steam_store
+
+    found = steam_store.find(game)
+    if not found.get("ok"):
+        return found
+    opened = call("steam_open_store_page", appid=found["appid"])
+    if not opened.get("ok"):
+        return opened
+    return {**found, "message": f"{found['game']} is open in the store" + (f": {found['price']}." if found.get("price") else ".")}
+
+
+@cap("steam_storage", "steam", "Steam library folders: list them with free space, or move a game to another folder or drive "
+     "(folder = its number, or part of its path).",
+     {"action": enum("list", "move"), "game": S, "folder": S}, ["action"], "reversible", reads=("list",), asks=("move",))
+def _steam_storage(action, game="", folder=""):
+    out = call("steam_list_install_folders")
+    if action == "list" or not out.get("ok"):
+        return out
+    if not game or not str(folder).strip():
+        return unsupported("say which game, and which folder or drive")
+    said = str(folder).strip().lower()
+    hits = [f for f in out["folders"] if said == str(f["index"]) or (not said.isdigit() and said in str(f["path"]).lower())]
+    if len(hits) != 1:
+        return unsupported("which folder? " + ", ".join(f"{f['index']} = {f['path']}" for f in out["folders"]))
+    return call("steam_move_install", game=game, folder_index=hits[0]["index"])
+
+
+@cap("steam_cloud", "steam", "Steam Cloud saves of a game: status, retry a failed sync, or settle a conflict by keeping this "
+     "PC's saves (keep_local) or the cloud's (keep_cloud).",
+     {"action": enum("status", "retry", "keep_local", "keep_cloud"), "game": S}, ["action", "game"], "reversible",
+     reads=("status",), asks=("keep_local", "keep_cloud"))
+def _steam_cloud(action, game):
+    if action == "status":
+        return call("steam_get_cloud_state", game=game)
+    if action == "retry":
+        return call("steam_retry_cloud_sync", game=game)
+    return call("steam_resolve_cloud_conflict", game=game, keep=action.removeprefix("keep_"))
 
 
 @cap("steam_setting", "steam", "Change one of Steam's own settings, in words: startup movie, overlay, "
@@ -230,20 +342,23 @@ def _steam_launch_options(game, options):
 
 
 @cap("steam_proton", "steam", "Choose the Proton version (compatibility tool) a game runs with, e.g. 'Proton Experimental' "
-     "or 'GE-Proton'. version 'default' = Steam's choice.", {"game": S, "version": S}, ["game", "version"], "reversible")
+     "or 'GE-Proton'. version 'default' = Steam's choice. (Which one it uses now: game_details.)", {"game": S, "version": S}, ["game", "version"], "reversible")
 def _steam_proton(game, version):
-    if str(version).strip().lower() in ("", "default", "none", "steam's choice", "automatic"):
+    if not str(version).strip():  # a question that landed here: look, never clear the user's choice
+        return _game_details(game)
+    if str(version).strip().lower() in ("default", "none", "steam's choice", "automatic"):
         return call("steam_clear_compat_tool", game=game)
     return call("steam_set_compat_tool", game=game, tool=version)
 
 
 _CLIENT = {"go_offline": ("steam_set_offline", {"offline": True}), "go_online": ("steam_set_offline", {"offline": False}),
            "check_updates": ("steam_check_for_updates", {}), "restart_steam": ("steam_restart_steam", {}),
-           "open_big_picture": ("steam_open_big_picture", {}), "exit_big_picture": ("steam_exit_big_picture", {})}
+           "open_big_picture": ("steam_open_big_picture", {}), "exit_big_picture": ("steam_exit_big_picture", {}),
+           "quick_access_menu": ("steam_open_menu", {"which": "quick_access"}), "steam_menu": ("steam_open_menu", {"which": "main"})}
 
 
 @cap("steam_client", "steam", "The Steam client itself: go offline or online, check for client updates, restart Steam, "
-     "open or leave Big Picture.", {"action": enum(*_CLIENT)}, ["action"], "reversible")
+     "open or leave Big Picture, open the quick access (...) menu or the Steam menu.", {"action": enum(*_CLIENT)}, ["action"], "reversible")
 def _steam_client(action):
     tool, args = _CLIENT[action]
     return call(tool, **args)
@@ -553,13 +668,16 @@ _TUNE = {"fps_limit": ("gamescope_set_fps_limit", "fps", int), "vrr": ("gamescop
          "night_mode": ("gamescope_set_night_mode", "strength", int),
          "brightness": ("gamescope_set_brightness", "percent", int),
          "low_latency": ("gamescope_set_low_latency", "enabled", bool),
-         "tearing": ("gamescope_set_tearing", "allowed", bool), "scaling": ("gamescope_set_scaling", "filter", str)}
+         "tearing": ("gamescope_set_tearing", "allowed", bool), "scaling": ("gamescope_set_scaling", "filter", str),
+         "sharpness": ("gamescope_set_scaling", "sharpness", int),
+         "vibrance": ("gamescope_set_color_vibrance", "percent", int), "underscan": ("gamescope_set_underscan", "level", int)}
 _ON = {"1", "true", "on", "yes", "enable", "enabled", "allow", "allowed"}
 _OFF = {"0", "false", "off", "no", "none", "disable", "disabled", "unlimited", "remove"}
 
 
 @cap("display_tune", "display", "Picture options: hdr (on/off), and in Game Mode fps_limit (0 = none), vrr, night_mode (0-100), "
-     "brightness (%), low_latency, tearing, scaling (fsr, nis, sgsr, linear, nearest, pixel).",
+     "brightness (%), low_latency, tearing, scaling (fsr, nis, sgsr, linear, nearest, pixel), sharpness (0-20, 0 = sharpest), "
+     "vibrance (0-100), underscan (0-50, when a TV cuts off the edges).",
      {"setting": enum("hdr", *_TUNE), "value": S}, ["setting", "value"], "reversible")
 def _display_tune(setting, value):
     if setting == "vrr" and _session() != "gamescope" and str(value).strip().lower() in _ON | _OFF:
@@ -613,9 +731,11 @@ def _session_mode(to):
     return call("session_switch", to=to)
 
 
-@cap("system_info", "system", "Facts about this PC: hardware, OS, drivers, uptime.")
+@cap("system_info", "system", "Facts about this PC: free disk space, memory, uptime, hardware, OS, drivers.")
 def _system_info():
-    return call("system_facts")
+    from voicepilot.integrations import system
+
+    return {"ok": True, "now": system.now(), **{k: v for k, v in call("system_facts").items() if k == "facts"}}
 
 
 @cap("power", "system", "Put the PC to sleep, restart it or shut it down.", {"action": enum("sleep", "restart", "shutdown")},

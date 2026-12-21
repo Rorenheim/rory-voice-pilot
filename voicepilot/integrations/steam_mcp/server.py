@@ -255,6 +255,14 @@ async def open_game_page(game: str, section: str = "page") -> dict:
 
 @server.tool(meta=READ)
 @guarded
+async def open_store_page(appid: int) -> dict:
+    """Open any game's store page by app id, owned or not."""
+    await js(f"SteamClient.URL.ExecuteSteamURL('steam://store/{int(appid)}'); return true;")
+    return {"ok": True, "appid": int(appid), "opened": "store"}
+
+
+@server.tool(meta=READ)
+@guarded
 async def back() -> dict:
     """Go back one page in Steam's UI."""
     from voicepilot.skills import steamdom

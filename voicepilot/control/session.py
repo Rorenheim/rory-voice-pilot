@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import stat
 import subprocess
 
@@ -94,6 +95,8 @@ def _is_nested(pid: int) -> bool:
             return True
         parent, hops = _ppid(parent), hops + 1
     args = _cmdline(pid).split(" -- ", 1)[0].split()
+    if re.search(r"--backend[ =](headless|wayland|sdl)\b", " ".join(args)):
+        return True  # it draws into a window or nowhere; Game Mode owns the screen
     if "--steam" in args or "-e" in args:
         return False
     return any(_proc_name(p) in _DESKTOPS for p in _user_pids())
