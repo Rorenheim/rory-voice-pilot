@@ -61,7 +61,8 @@ class Convert(unittest.TestCase):
 class Anthropic(unittest.TestCase):
     def test_request_shape(self):
         kw = anthropic_api.request("claude-opus-5-5", MSGS, TOOLS, SCHEMA, 4096, "low")
-        self.assertEqual(kw["system"], "Be brief.")
+        self.assertEqual(kw["system"], [{"type": "text", "text": "Be brief.",
+                                         "cache_control": {"type": "ephemeral"}}])
         blocks = kw["messages"][0]["content"]
         self.assertEqual(blocks[0]["type"], "image")
         self.assertEqual(blocks[0]["source"]["data"], "aGVsbG8=")
@@ -82,7 +83,9 @@ class Anthropic(unittest.TestCase):
             types.SimpleNamespace(type="thinking", thinking=""),
             types.SimpleNamespace(type="text", text="Opening."),
             types.SimpleNamespace(type="tool_use", name="open_app", input={"app": "steam"})])
-        self.assertEqual(anthropic_api.parse(resp),
+        out = anthropic_api.parse(resp)
+        out.pop("usage")
+        self.assertEqual(out,
                          {"content": "Opening.", "tool_calls": [{"name": "open_app", "arguments": {"app": "steam"}}]})
         with self.assertRaises(cloud.CloudError):
             anthropic_api.parse(types.SimpleNamespace(stop_reason="refusal", content=[]))
@@ -104,6 +107,7 @@ class OpenAI(unittest.TestCase):
             {"type": "reasoning"},
             {"type": "message", "content": [{"type": "output_text", "text": "ok"}]},
             {"type": "function_call", "name": "open_app", "arguments": "{\"app\": \"steam\"}"}]})
+        out.pop("usage")
         self.assertEqual(out, {"content": "ok", "tool_calls": [{"name": "open_app", "arguments": {"app": "steam"}}]})
 
 

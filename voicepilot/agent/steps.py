@@ -233,8 +233,10 @@ def plan(request: str, tools: list, background: str, results: list[str], problem
         user += problem + "\n"
     user += f"Request: {request}"
     names = {t.name for t in tools} | set(controls)
-    data = model.json_call([{"role": "system", "content": _prompt(tools)}, {"role": "user", "content": user}],
-                           schema(tools, controls), num_predict=600)
+    data = _plan_in_cloud(tools, controls, user)
+    if data is None:  # the schema that holds every tool is for local models only
+        data = model.json_call([{"role": "system", "content": _prompt(tools)}, {"role": "user", "content": user}],
+                               schema(tools, controls), num_predict=600, local=True)
     steps = []
     for item in data.get("steps") or []:
         if not isinstance(item, dict) or item.get("tool") not in names:
@@ -249,6 +251,38 @@ def plan(request: str, tools: list, background: str, results: list[str], problem
         if not steps or steps[-1] != step:  # the same step twice in a row is a stutter
             steps.append(step)
     return {"parts": [str(p).strip() for p in data.get("parts") or [] if str(p).strip()], "steps": steps[:MAX_STEPS]}
+
+
+def _plan_in_cloud(tools: list, controls: tuple, user: str) -> dict | None:
+    """Cloud models plan with their own tool calls: several calls in one turn are the steps, in order. One schema
+    holding every tool, which keeps a small local model on the rails, is more than their APIs accept.
+    None = no cloud model is in use (or it failed and the local one may take over)."""
+    from voicepilot import cloud
+
+    if not cloud.active():
+        return None
+    specs = [{"name": t.name, "description": t.description, "parameters": {
+        "type": "object", "properties": t.params or {}, "required": t.required or []}} for t in tools]
+    what = {"decide_next": "Stop here and plan again once the results of the calls before this one are known.",
+            "answer": "Reply without doing anything.", "ask_user": "Ask for a detail you cannot do without."}
+    specs += [{"name": n, "description": what[n], "parameters": {
+        "type": "object", "properties": CONTROL[n][0], "required": CONTROL[n][1]}} for n in controls]
+    rules = PROMPT[PROMPT.index("Rules:"):PROMPT.index("Examples:")]
+    system = ("You are the planner of Rory, a voice assistant that operates a Linux gaming PC (Steam, games, the KDE desktop "
+              "or Game Mode, a browser). Turn the user's request into tool calls. Make all the calls it needs in one turn, "
+              "in the right order; they run one after the other. When a later call needs what an earlier one finds, end "
+              "with decide_next. Don't write any text.\n" + rules)
+    try:
+        out = cloud.chat([{"role": "system", "content": system}, {"role": "user", "content": user}], specs, num_predict=1500)
+    except cloud.CloudError as error:
+        if not cloud.fallback_local():
+            raise
+        log.warning("cloud planner failed, using the local model: %s", error)
+        return None
+    steps = [{"tool": c["name"], "args": c["arguments"]} for c in out["tool_calls"]]
+    if not steps and out["content"] and "answer" in controls:
+        steps = [{"tool": "answer", "args": {"text": out["content"]}}]
+    return {"parts": [], "steps": steps}
 
 
 # ---- running ------------------------------------------------------------------------------

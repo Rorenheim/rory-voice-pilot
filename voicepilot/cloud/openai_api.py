@@ -58,7 +58,11 @@ def parse(data: dict) -> dict:
             except ValueError:
                 args = {}
             calls.append({"name": item.get("name", ""), "arguments": args if isinstance(args, dict) else {}})
-    return {"content": "".join(text).strip(), "tool_calls": calls}
+    used = data.get("usage") or {}
+    cached = int((used.get("input_tokens_details") or {}).get("cached_tokens") or 0)
+    return {"content": "".join(text).strip(), "tool_calls": calls,
+            "usage": {"input": max(0, int(used.get("input_tokens") or 0) - cached), "cache_read": cached,
+                      "output": int(used.get("output_tokens") or 0)}}
 
 
 def chat(model: str, msgs: list[dict], specs: list[dict] | None, schema: dict | None,

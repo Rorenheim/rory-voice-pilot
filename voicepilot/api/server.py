@@ -94,6 +94,9 @@ def _cloud_api(method: str, params: dict) -> dict:
         if method == "cloud_set":
             if params.get("key"):
                 keys.set(str(params.get("key_for") or params.get("provider") or ""), str(params["key"]))
+            options = {k: params[k] for k in cloud.OPTIONS if k in params}
+            if options:
+                cloud.configure(**options)
             if "provider" in params:
                 model = params.get("model")
                 effort = params.get("effort")
@@ -109,7 +112,7 @@ def _cloud_api(method: str, params: dict) -> dict:
             elif name in keys.ENV:
                 keys.clear(name)
             else:
-                raise ValueError("provider must be anthropic, openai or codex")
+                raise ValueError("provider must be anthropic, openai, compatible or codex")
             return cloud.status()
     except cloud.CloudError as error:
         raise ValueError(str(error)) from error

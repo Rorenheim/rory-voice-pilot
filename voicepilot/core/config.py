@@ -29,13 +29,18 @@ DEFAULTS = {
     "vision_model": "qwen3.5:4b",
     # Plans multi-step requests, fixes misheard names and drives the screen (sees screenshots).
     "agent_model": "qwen3.5:4b",
-    # Used instead of agent_model on the desktop while no game runs (16k context); "" = always agent_model.
+    # Used instead of agent_model on the desktop while no game runs and it fits in the free video
+    # memory; "" = always agent_model.
     "agent_model_desktop": "qwen3.5:9b",
     # Main agent and screenshot calls in the cloud instead of Ollama (voicepilot/cloud). provider: "" = local,
     # "anthropic" (API key), "openai" (API key), "codex" (ChatGPT plan via the Codex CLI). model "" = provider
     # default. effort: reasoning effort ("" = provider default). fallback_local: use Ollama if the cloud fails.
-    # Intent routing and small text-only calls stay local.
-    "cloud": {"provider": "", "model": "", "effort": "low", "fallback_local": True},
+    # "compatible" = any server with the OpenAI chat format at base_url (OpenRouter, LM Studio, vLLM, ...).
+    # scope: "agent" = planning and screenshots, "all" = every model call, so Ollama is not needed.
+    # send_screenshots false = pictures of the screen never leave this PC (they go to the local model).
+    # monthly_limit_usd 0 = no limit. price = {"input", "output"} per million tokens for models Rory has no price for.
+    "cloud": {"provider": "", "model": "", "effort": "low", "fallback_local": True, "base_url": "", "scope": "agent",
+              "send_screenshots": True, "monthly_limit_usd": 0, "price": None},
     # "steps" = the model plans typed steps once and code runs, retries and checks them (agent/steps.py).
     # "loop" = the v6 loop, one model decision per action; kept to compare against.
     "engine": "steps",

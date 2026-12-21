@@ -7,9 +7,15 @@
   python -m voicepilot.cli requests [N]                 # last N requests from the request log
   python -m voicepilot.cli tools                        # list tools
   python -m voicepilot.cli tools game_guide Cuphead     # run one tool
+  python -m voicepilot.cli doctor                       # what works on this PC and what doesn't
+  python -m voicepilot.cli models                       # the model of each role; also:
+  python -m voicepilot.cli models set ROLE NAME         # e.g. models set agent_model qwen3.5:9b
+  python -m voicepilot.cli models recommend             # use the models recommended for this PC
   python -m voicepilot.cli cloud status                 # cloud agent: provider, key, sign-in
   python -m voicepilot.cli cloud use anthropic [MODEL]  # or openai, codex, local
   python -m voicepilot.cli cloud key anthropic          # save an API key (asked, not echoed); or openai
+  python -m voicepilot.cli cloud set base_url https://...  # another server; also scope, send_screenshots,
+                                                       # monthly_limit_usd, fallback_local
   python -m voicepilot.cli cloud login                  # sign in to Codex with a ChatGPT plan
   python -m voicepilot.cli cloud logout PROVIDER        # forget a key / sign Codex out
   python -m voicepilot.cli cloud test                   # one tool turn and one JSON call, with timings
@@ -70,6 +76,10 @@ def _cloud(args: list[str]) -> int:
     elif sub == "use" and len(args) >= 2:
         print(cloud.describe(cloud.use(args[1], args[2] if len(args) > 2 else None)))
         print("Restart Rory (or change it in the panel) for a running service to pick it up.")
+    elif sub == "set" and len(args) == 3 and args[1] != "price":
+        print(cloud.describe(cloud.configure(**{args[1]: args[2]})))
+    elif sub == "set" and len(args) == 4 and args[1] == "price":
+        print(cloud.describe(cloud.configure(price={"input": args[2], "output": args[3]})))
     elif sub == "key" and len(args) == 2:
         import getpass
 
@@ -102,10 +112,44 @@ def _cloud(args: list[str]) -> int:
     return 0
 
 
+ROLES = ("agent_model", "agent_model_desktop", "llm_model", "vision_model")
+
+
+def _models(args: list[str]) -> int:
+    from voicepilot.core import config, hardware, llm
+
+    installed = llm.installed_models()
+    changes = {}
+    if args[:1] == ["set"] and len(args) == 3 and args[1] in ROLES:
+        changes = {args[1]: "" if args[2] in ("none", "off") else args[2]}
+    elif args == ["recommend"]:
+        changes = hardware.recommended()
+    elif args:
+        print(f"models set ROLE NAME, with ROLE one of {', '.join(ROLES)}; or: models recommend")
+        return 2
+    missing = sorted({m for m in changes.values() if m and m not in installed})
+    if missing:
+        print("Nothing changed. Install first: " + "; ".join(f"ollama pull {m}" for m in missing))
+        return 1
+    if changes:
+        config.update(changes)
+        print("Saved. Restart a running Rory service to use them.")
+    for role in ROLES:
+        print(f"{role}: {config.load().get(role) or '(same as agent_model)'}")
+    return 0
+
+
 def main(argv: list[str]) -> int:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     if argv[:1] in (["requests"], ["debug"]):
         return _requests(int(argv[1]) if len(argv) > 1 else 30)
+    if argv[:1] == ["doctor"]:
+        from voicepilot import doctor
+
+        logging.disable(logging.WARNING)
+        return doctor.main()
+    if argv[:1] == ["models"]:
+        return _models(argv[1:])
     if argv[:1] == ["cloud"]:
         return _cloud(argv[1:])
     if argv[:1] == ["tools"]:

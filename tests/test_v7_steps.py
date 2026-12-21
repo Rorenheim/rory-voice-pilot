@@ -20,7 +20,7 @@ class Planner:
         self.plans, self.prompts, self.schemas = list(plans), [], []
         self.answer, self.achieved = answer, achieved
 
-    def __call__(self, messages, schema, num_predict=500):
+    def __call__(self, messages, schema, num_predict=500, local=False):
         props = schema["properties"]
         if "steps" in props:
             self.prompts.append(messages[-1]["content"])

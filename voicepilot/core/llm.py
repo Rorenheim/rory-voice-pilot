@@ -125,16 +125,15 @@ def prewarm(use_gpu: bool) -> None:
 def chat(model: str, messages: list[dict], schema: dict, use_gpu: bool, timeout: float = 120,
          keep_alive: int | str | None = None, num_ctx: int = 2048, num_predict: int = 1536,
          attempts: int = 2) -> dict:
-    if any(m.get("images") for m in messages):
-        from voicepilot import cloud
+    from voicepilot import cloud
 
-        if cloud.active():  # screenshot calls go to the cloud model when one is set; text-only calls stay local
-            try:
-                return cloud.json_call(messages, schema, num_predict=num_predict, timeout=timeout)
-            except cloud.CloudError as error:
-                if not cloud.fallback_local():
-                    raise RuntimeError(str(error)) from error
-                log.warning("cloud vision call failed, using the local model: %s", error)
+    if cloud.takes(images=any(m.get("images") for m in messages)):
+        try:
+            return cloud.json_call(messages, schema, num_predict=num_predict, timeout=timeout)
+        except cloud.CloudError as error:
+            if not cloud.fallback_local():
+                raise RuntimeError(str(error)) from error
+            log.warning("cloud call failed, using the local model: %s", error)
     body = {
         "model": model,
         "messages": messages,

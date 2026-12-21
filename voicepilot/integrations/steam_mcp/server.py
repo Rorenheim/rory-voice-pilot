@@ -167,7 +167,10 @@ PROBES = {
     "music_volume": "Music.IncreaseVolume", "invite_to_game": "Friends.InviteUserToGame",
     "retry_cloud_sync": "Cloud.RetryAppSync", "resolve_cloud_conflict": "Cloud.ResolveAppSyncConflict",
     "list_startup_movies": "Customization.GetLocalStartupMovies", "suspend": "System.SuspendPC",
-    "restart_pc": "System.RestartPC", "shutdown_pc": "System.ShutdownPC", "open_url": "URL.ExecuteSteamURL",
+    "restart_pc": "System.RestartPC", "shutdown_pc": "System.ShutdownPC", "add_shortcut": "Apps.AddShortcut",
+    "set_auto_update": "Apps.SetAppAutoUpdateBehavior", "get_progress": "Apps.GetMyAchievementsForApp",
+    "turn_off_controller": "Input.TurnOffController", "identify_controller": "Input.IdentifyController",
+    "open_url": "URL.ExecuteSteamURL",
 }
 
 
@@ -178,6 +181,7 @@ async def capabilities() -> dict:
     found = await js("""const p = %s; const out = {};
       for (const [tool, path] of Object.entries(p)) { const [ns, fn] = path.split(".");
         out[tool] = !!(SteamClient[ns] && typeof SteamClient[ns][fn] === "function"); }
+      out.set_favorite = typeof collectionStore !== "undefined" && typeof collectionStore.SetAppsAsFavorite === "function";
       out.settings_dom = !!document; out.friends = typeof friendStore !== "undefined";
       out.chat = typeof g_FriendsUIApp !== "undefined"; return out;""" % json.dumps(PROBES))
     return {"ok": True, "tools": found}

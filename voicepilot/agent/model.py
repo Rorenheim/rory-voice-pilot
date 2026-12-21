@@ -25,7 +25,16 @@ def current() -> str:
 
 
 def _gpu() -> bool:
-    return str(config.load().get("inference") or "auto") != "cpu"
+    mode = str(config.load().get("inference") or "auto")
+    if mode != "auto":
+        return mode != "cpu"
+    try:  # auto: next to a game only if there is enough memory for both
+        from voicepilot.core import hardware
+        from voicepilot.skills import games
+
+        return not games.running() or hardware.fits(current(), in_game=True)
+    except Exception:  # noqa: BLE001
+        return True
 
 
 def _post(body: dict, timeout: float) -> dict:
@@ -36,12 +45,13 @@ def _post(body: dict, timeout: float) -> dict:
 
 
 def chat(messages: list[dict], tools: list[dict] | None = None, schema: dict | None = None,
-         num_predict: int = 700, timeout: float = 120) -> dict:
+         num_predict: int = 700, timeout: float = 120, local: bool = False) -> dict:
     """One model turn. Returns {"content": str, "tool_calls": [{"name", "arguments"}]}.
     With a cloud provider set and signed in (config "cloud"), the turn runs there instead."""
     from voicepilot import cloud
 
-    if cloud.active():
+    pictures = any(m.get("images") for m in messages)
+    if not local and cloud.active() and (not pictures or cloud.takes(images=True)):
         try:
             return cloud.chat(messages, tools, schema, num_predict, timeout)
         except cloud.CloudError as error:
@@ -75,8 +85,8 @@ def chat(messages: list[dict], tools: list[dict] | None = None, schema: dict | N
     return {"content": (message.get("content") or "").strip(), "tool_calls": calls}
 
 
-def json_call(messages: list[dict], schema: dict, num_predict: int = 500) -> dict:
-    out = chat(messages, schema=schema, num_predict=num_predict)
+def json_call(messages: list[dict], schema: dict, num_predict: int = 500, local: bool = False) -> dict:
+    out = chat(messages, schema=schema, num_predict=num_predict, local=local)
     try:
         return json.loads(out["content"] or "{}")
     except ValueError:

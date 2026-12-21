@@ -111,7 +111,11 @@ def _choose_model(snap: dict) -> None:
     cfg = config.load()
     gaming = bool(snap.get("running_game")) or snap.get("session") == "gamescope"
     big = str(cfg.get("agent_model_desktop") or "").strip()
-    model.use(None if gaming or not big else big, 8192 if gaming or not big else 16384)
+    if big and not gaming:
+        from voicepilot.core import hardware
+
+        big = big if hardware.fits(big) else ""
+    model.use(None if gaming or not big else big, 8192)
 
 
 def _checklist_text(task_id: int, current: int | None) -> str:

@@ -9,7 +9,7 @@ import os
 
 from voicepilot.core import config
 
-ENV = {"anthropic": "ANTHROPIC_API_KEY", "openai": "OPENAI_API_KEY"}
+ENV = {"anthropic": "ANTHROPIC_API_KEY", "openai": "OPENAI_API_KEY", "compatible": "RORY_CLOUD_KEY"}
 
 
 def _path() -> str:

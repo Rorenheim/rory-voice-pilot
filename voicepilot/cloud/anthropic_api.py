@@ -8,9 +8,9 @@ from voicepilot.cloud import convert, keys
 from voicepilot.cloud.errors import CloudError
 
 log = logging.getLogger("voicepilot")
-DEFAULT_MODEL = "claude-opus-5-5"
+DEFAULT_MODEL = "claude-sonnet-5-6"  # fast, and enough for planning steps; opus for more
 # Models with server-side refusal fallbacks ("default" picks the fallback by refusal category).
-_FALLBACK_PREFIXES = ("claude-opus-5", "claude-sonnet-5-5", "claude-fable-5")
+_FALLBACK_PREFIXES = ("claude-opus-5", "claude-sonnet-5-5", "claude-sonnet-5-6", "claude-fable-5")
 _FALLBACK_BETA = "server-side-fallback-2026-07-01"
 
 
@@ -36,7 +36,8 @@ def request(model: str, msgs: list[dict], specs: list[dict] | None, schema: dict
     kwargs: dict = {"model": model, "max_tokens": int(max_tokens), "messages": messages(msgs)}
     system = convert.system_text(msgs)
     if system:
-        kwargs["system"] = system
+        # The tool list and the rules are the same for every request: cached, they cost a tenth or less.
+        kwargs["system"] = [{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}]
     if specs:
         kwargs["tools"] = tools(specs)
     output_config: dict = {}
@@ -55,6 +56,8 @@ def request(model: str, msgs: list[dict], specs: list[dict] | None, schema: dict
 def parse(response) -> dict:
     if getattr(response, "stop_reason", "") == "refusal":
         raise CloudError("Claude declined this request")
+    if getattr(response, "stop_reason", "") in ("schema_enforcement_failed", "max_tokens"):
+        raise CloudError("Claude's answer was cut off or didn't fit the format")
     text, calls = [], []
     for block in response.content or []:
         kind = getattr(block, "type", "")
@@ -63,7 +66,19 @@ def parse(response) -> dict:
         elif kind == "tool_use":
             args = block.input if isinstance(block.input, dict) else {}
             calls.append({"name": block.name, "arguments": args})
-    return {"content": "".join(text).strip(), "tool_calls": calls}
+    return {"content": "".join(text).strip(), "tool_calls": calls, "usage": usage(response)}
+
+
+def usage(response) -> dict:
+    """Tokens of every attempt: a request that a fallback model answered is billed for both."""
+    used = getattr(response, "usage", None)
+    parts = getattr(used, "iterations", None) or [used]
+    total = {"input": 0, "output": 0, "cache_read": 0, "cache_write": 0}
+    for part in parts:
+        for ours, theirs in (("input", "input_tokens"), ("output", "output_tokens"),
+                             ("cache_read", "cache_read_input_tokens"), ("cache_write", "cache_creation_input_tokens")):
+            total[ours] += int(getattr(part, theirs, 0) or 0)
+    return total
 
 
 def chat(model: str, msgs: list[dict], specs: list[dict] | None, schema: dict | None,
