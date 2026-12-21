@@ -37,6 +37,20 @@ class CapabilityTests(unittest.TestCase):
                 capabilities.CAPS["display_tune"].run(setting="fps_limit", value="60 fps")
         self.assertEqual(self.ran, [("gamescope_set_fps_limit", {"fps": 60})])
 
+    def test_a_move_without_a_clear_folder_names_the_choices(self):
+        folders = {"ok": True, "folders": [{"index": 0, "path": "/home/user/Steam"}, {"index": 1, "path": "/mnt/games/Steam"}]}
+        for folder in ("", "steam", "attic"):
+            with mock.patch.object(capabilities, "call", lambda name, **a: folders):
+                r = capabilities.CAPS["steam_storage"].run(action="move", game="Hades", folder=folder)
+            self.assertFalse(r["ok"])
+            self.assertFalse(r.get("unsupported"))  # it can be planned again
+            self.assertIn("1 = /mnt/games/Steam", r["reason"])
+
+    def test_system_info_keeps_everything_that_was_found(self):
+        with mock.patch.object(capabilities, "call", lambda name, **a: {"ok": True, "gpu": "Radeon", "facts": {"cpu": "Ryzen"}}):
+            r = capabilities.CAPS["system_info"].run()
+        self.assertEqual((r["gpu"], r["facts"]), ("Radeon", {"cpu": "Ryzen"}))
+
     def test_only_capabilities_are_offered(self):
         names = {t.name for t in capabilities.for_groups(list(capabilities.GROUPS))}
         self.assertFalse(any(n.startswith(("kwin_", "gamescope_", "do_")) for n in names))
@@ -64,7 +78,7 @@ class CapabilityTests(unittest.TestCase):
                                               "steam_move_install": self.fake("steam_move_install")}):
             move = capabilities.CAPS["steam_storage"]
             self.assertTrue(move.needs_approval({"action": "move"}))
-            self.assertTrue(move.run(action="move", game="Hades", folder="steam").get("unsupported"))
+            self.assertFalse(move.run(action="move", game="Hades", folder="steam")["ok"])
             move.run(action="move", game="Hades", folder="/mnt/games")
         self.assertEqual(self.ran, [("steam_move_install", {"game": "Hades", "folder_index": 1})])
 

@@ -198,6 +198,8 @@ _CHOICE_ASKED = {
     ("steam_client", "restart_steam"): re.compile(r"\b(re-?start|re-?open|re-?launch|reboot)\b", re.I),
     ("steam_client", "open_big_picture"): re.compile(r"\b(big ?picture|controller mode|tv mode|full ?screen)\b", re.I),
     ("steam_client", "exit_big_picture"): re.compile(r"\b(big ?picture|controller mode|tv mode|full ?screen)\b", re.I),
+    ("steam_client", "quick_access_menu"): re.compile(r"\b(menu|quick ?access|qam)\b", re.I),
+    ("steam_client", "steam_menu"): re.compile(r"\b(menu|steam button)\b", re.I),
     ("steam_download", "remove"): re.compile(r"\b(remove|cancel|delete|clear|drop|stop)\b", re.I),
     ("note", "delete"): re.compile(r"\b(delete|remove|trash|throw|get rid|erase|clear)\b", re.I),
     # "add milk to my shopping note" is not a new note
@@ -219,6 +221,17 @@ def _unasked_choice(name: str, args: dict, request: str) -> bool:
         return bool(_STEAM_PAGE.search(request))  # a page was asked for, not just the window
     asked = _CHOICE_ASKED.get((name, str(args.get("action") or "")))
     return asked is not None and not asked.search(request)
+
+
+_OPEN = re.compile(r"\b(open|start|launch|run|bring up|fire up)\b", re.I)
+
+
+def _opened_for_sound(steps: list, request: str) -> list:
+    """"Play Discord on my headset" moves its sound; opening Discord as well was not asked for."""
+    if _OPEN.search(request):
+        return []
+    routed = {str(a.get("app") or "").strip().lower() for n, a in steps if n == "audio_output"} - {""}
+    return [s for s in steps if s[0] == "app_open" and str(s[1].get("name") or "").strip().lower() in routed]
 
 
 def _without_action(t, action: str):
@@ -585,7 +598,7 @@ def _carry_out(job: Run, tools: list, by_name: dict, background: str) -> tuple[b
             job.parts = max(parts, asked, key=len) if len(asked) > 1 else asked
             steps = _without_repeats(job, made["steps"])
             said = " ".join([job.request, *job.results, spoken])
-            wrong = [s for s in steps if _unasked_game(*s, said)]
+            wrong = [s for s in steps if _unasked_game(*s, said)] + _opened_for_sound(steps, job.request)
             odd = [s for s in steps if _unasked_choice(*s, job.request)]
             if wrong or odd:
                 log.info("task %d: dropped steps nobody asked for: %s", job.id, wrong + odd)

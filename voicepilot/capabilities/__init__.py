@@ -275,12 +275,12 @@ def _steam_storage(action, game="", folder=""):
     out = call("steam_list_install_folders")
     if action == "list" or not out.get("ok"):
         return out
-    if not game or not str(folder).strip():
-        return unsupported("say which game, and which folder or drive")
+    if not game:
+        return unsupported("say which game to move")
     said = str(folder).strip().lower()
     hits = [f for f in out["folders"] if said == str(f["index"]) or (not said.isdigit() and said in str(f["path"]).lower())]
-    if len(hits) != 1:
-        return unsupported("which folder? " + ", ".join(f"{f['index']} = {f['path']}" for f in out["folders"]))
+    if not said or len(hits) != 1:  # not "unsupported": with the choices in view, it can be planned again
+        return {"ok": False, "reason": "which folder? " + ", ".join(f"{f['index']} = {f['path']}" for f in out["folders"])}
     return call("steam_move_install", game=game, folder_index=hits[0]["index"])
 
 
@@ -739,7 +739,7 @@ def _session_mode(to):
 def _system_info():
     from voicepilot.integrations import system
 
-    return {"ok": True, "now": system.now(), **{k: v for k, v in call("system_facts").items() if k == "facts"}}
+    return {"ok": True, "now": system.now(), **{k: v for k, v in call("system_facts").items() if k != "ok"}}
 
 
 @cap("power", "system", "Put the PC to sleep, restart it or shut it down.", {"action": enum("sleep", "restart", "shutdown")},

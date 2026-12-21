@@ -291,6 +291,18 @@ class AfterTheFirstTestRun(unittest.TestCase):
         for said in ("take a note to add milk", "add a note saying call home", "write this in a new note", "note that I park on level 2"):
             self.assertFalse(steps._unasked_choice("note", create, said), said)
 
+    def test_a_steam_menu_opens_only_when_a_menu_was_asked_for(self):
+        for action in ("quick_access_menu", "steam_menu"):
+            self.assertTrue(steps._unasked_choice("steam_client", {"action": action}, "mute it and open the Steam library"))
+            self.assertFalse(steps._unasked_choice("steam_client", {"action": action}, "open the steam menu"))
+        self.assertFalse(steps._unasked_choice("steam_client", {"action": "quick_access_menu"}, "show quick access"))
+
+    def test_moving_an_apps_sound_does_not_open_the_app(self):
+        plan = [("app_open", {"name": "Discord"}), ("audio_output", {"device": "headset", "app": "discord"})]
+        self.assertEqual(steps._opened_for_sound(plan, "play Discord on my headset"), plan[:1])
+        self.assertEqual(steps._opened_for_sound(plan, "open Discord and play it on my headset"), [])
+        self.assertEqual(steps._opened_for_sound([plan[0], ("audio_output", {"device": "tv"})], "discord, sound on tv"), [])
+
     def test_writing_a_mail_is_not_sending_it(self):
         asked = steps._ONLY_IF_ASKED["mail_send"]
         self.assertFalse(asked.search("write an email to Sam saying hello"))
