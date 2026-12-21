@@ -43,6 +43,11 @@ class EngineTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         store.use(os.path.join(self.tmp.name, "rory.db"))
+        from voicepilot.core import config as _config
+
+        real_load = _config.load
+        self._engine_mode = mock.patch.object(_config, "load", lambda: dict(real_load(), engine="plan"))
+        self._engine_mode.start()  # these tests cover the plan-then-steps engine
         self.calls = []
         self.saved = dict(tools.TOOLS)
         tools.TOOLS.clear()
@@ -87,6 +92,7 @@ class EngineTest(unittest.TestCase):
             self.addCleanup(p.stop)
 
     def tearDown(self):
+        self._engine_mode.stop()
         tools.TOOLS.clear()
         tools.TOOLS.update(self.saved)
         self.tmp.cleanup()

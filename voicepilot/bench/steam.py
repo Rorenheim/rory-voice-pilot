@@ -128,7 +128,14 @@ def run_scenario(sc: dict, verbose: bool = False) -> dict:
     tools.load()
     record = {"asked": 0, "ran": [], "read": [], "read_calls": []}
     patches = []
+    try:
+        from voicepilot.capabilities import DIRECT, REUSE
+    except ImportError:  # an older Rory without capability tools
+        DIRECT, REUSE = set(), {}
+
     for t in list(tools.TOOLS.values()):
+        if getattr(t, "cap", False) and t.name not in REUSE and t.name not in DIRECT:
+            continue  # a capability runs its own dispatch; the tools it calls are faked below
         if _real(t):
             def real(_name=t.name, _run=t.run, **args):
                 record["read"].append(_name)
@@ -145,6 +152,8 @@ def run_scenario(sc: dict, verbose: bool = False) -> dict:
             return {"ok": True, "after": args, "verified": True, "note": "done"}
         patches += [mock.patch.object(t, "run", fake), mock.patch.object(t, "verify", None)]
     # The screen check would judge the real screen, which a dry run never changes: it agrees with the fakes.
+    if sc.get("running"):  # the scenario says a game is running (e.g. a request to close it)
+        patches.append(mock.patch("voicepilot.skills.games.running", lambda: list(sc["running"])))
     patches.append(mock.patch("voicepilot.agent.verify.on_screen",
                               lambda *a, **k: {"achieved": not record.get("failed"), "why": "bench"}))
     for p in patches:
@@ -187,6 +196,7 @@ def run_scenario(sc: dict, verbose: bool = False) -> dict:
               "seconds": round(seconds, 1), "steps": len(task["steps"]), "tool_calls": len(called),
               "reply": (reply or "")[:200], "called": called, "ran": record["ran"],
               "plan": [st["goal"] for st in task["steps"]], "asked": record["asked"],
+              "read_calls": record["read_calls"],
               "questions": record.get("questions", []), "failed": bool(record.get("failed"))}
     if verbose:
         print(json.dumps(result, indent=1))

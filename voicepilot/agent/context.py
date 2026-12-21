@@ -249,7 +249,8 @@ def prefer_kwin(tools: list) -> list:
 # Tools that start or stop things, offered only when the request asks for that.
 _LIFECYCLE = {"do_open_game", "do_close_game", "do_pause_game", "do_resume_game", "steam_launch", "steam_close",
               "steam_cancel_launch", "steam_restart_steam", "steam_suspend", "steam_restart_pc", "steam_shutdown_pc",
-              "steam_apply_updates", "steam_set_offline", "audio_restart_services"}
+              "steam_apply_updates", "steam_set_offline", "audio_restart_services",
+              "game_launch", "game_close", "power"}
 _LIFECYCLE_ASKED = re.compile(r"\b(open|launch(?! options?)|start|play|run|boot( up)?|fire up|load( up)?|close|quit|"
                               r"exit|kill|stop|end|shut|pause|resume|unpause|continue|restart|reboot|sleep|suspend|"
                               r"offline|online|update steam|apply updates?)\b", re.I)
@@ -268,7 +269,8 @@ def gate_lifecycle(request: str, tools: list) -> list:
         return [t for t in tools if t.name not in _LIFECYCLE]
     # Saving a preference or procedure needs explicit teaching words; complaints and corrections
     # ("you didn't press enter, do that") are requests to act, never things to remember.
-    tools = [t for t in tools if not (t.domain == "memory" and t.permission != "read")]
+    tools = [t for t in tools if not ((t.domain == "memory" or t.name.startswith("memory_save"))
+                                      and t.permission != "read")]
     allowed = set()
     if _LIFECYCLE_ASKED.search(request or ""):
         allowed |= _LIFECYCLE - _REPAIR_TOOLS
@@ -280,7 +282,7 @@ def gate_lifecycle(request: str, tools: list) -> list:
     if not _INSTALL_ASKED.search(request or ""):
         tools = [t for t in tools if t.name not in ("steam_install", "steam_move_install")]
     if _LIFECYCLE_ASKED.search(request or "") and not _WEB_ASKED.search(request or ""):
-        tools = [t for t in tools if t.name not in ("web_search", "browser_go")]
+        tools = [t for t in tools if t.name not in ("web_search", "browser_go", "web_open")]
     return tools
 
 

@@ -38,7 +38,7 @@ DOMAINS = {
 LAUNCH = ("do_open_app", "do_open_game", "web_search", "browser_go", "steam_open_page", "steam_launch",
           "steam_open_big_picture", "steam_open_game_page", "steam_open_chat", "steam_open_screenshots",
           "steam_open_controller_config", "steam_open_controller_settings", "steam_open_menu",
-          "gmail_open", "calendar_open")
+          "gmail_open", "calendar_open", "app_open", "game_launch", "web_open", "mail_open", "steam_page")
 
 
 @dataclass
@@ -127,8 +127,15 @@ def load() -> None:
                    "voicepilot.notes.tools", "voicepilot.agent.help", "voicepilot.agent.conversation", "voicepilot.integrations.input_tools", "voicepilot.integrations.ui", "voicepilot.integrations.controller_layout", "voicepilot.reminders.tools",
                    "voicepilot.integrations.google_web", "voicepilot.integrations.bluetooth",
                    "voicepilot.integrations.display",
-                   "voicepilot.integrations.mcp_tools", "voicepilot.integrations.skills_tools"):
+                   "voicepilot.integrations.mcp_tools", "voicepilot.integrations.skills_tools",
+                   "voicepilot.capabilities"):
         try:
             importlib.import_module(module)
         except Exception:  # noqa: BLE001
             log.exception("tools: %s failed to load", module)
+    try:
+        from voicepilot import capabilities
+
+        capabilities.install()
+    except Exception:  # noqa: BLE001
+        log.exception("tools: capabilities failed to install")

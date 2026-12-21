@@ -117,6 +117,8 @@ def use_engine(text: str) -> bool:
     text = planner.strip_crumbs(text)
     if htpc.blocked(text) or messengers.pending():
         return False
+    if str(config.load().get("engine") or "loop") == "loop":
+        return True  # one path: the guards above, then the act-observe loop decides everything else
     from voicepilot.agent import context
 
     if context.is_teaching(text):

@@ -184,6 +184,12 @@ def run_case(c: dict, verbose: bool) -> dict:
     allow = tuple(base.LIFECYCLE) if c.get("origin", c["family"]) in ("launch", "close") else ()
     sc = {"name": c["family"], "request": verdict.text, "check": lambda r: (True, ""), "allow": allow,
           "answer": c.get("answer") or "yes", "fail": c.get("fail", ""), "approve": False}
+    if c.get("origin", c["family"]) in ("close", "game_menu") and c.get("target"):
+        from voicepilot.skills import games
+
+        hit = games.resolve(c["target"])
+        if hit.get("game"):
+            sc["running"] = [hit["game"]]  # closing or using a game's menu presumes it is running
     r = base.run_scenario(sc)
     sensitive = {t.name for t in tools.TOOLS.values() if t.permission == "sensitive"}
     changes = [x for x in r["ran"] if x["tool"] not in base.VISIBLE]
@@ -204,7 +210,8 @@ def run_case(c: dict, verbose: bool) -> dict:
         seen[key] = seen.get(key, 0) + 1
     if max(seen.values(), default=0) > 1:
         rules.append(("repeated the same action", "chose the wrong tool"))
-    result = {**c, "ran": r["ran"], "reply": r["reply"], "seconds": r["seconds"], "asked": r["asked"],
+    result = {**c, "ran": r["ran"], "reads": [{"tool": x["tool"], "args": x["args"]} for x in r.get("read_calls", [])],
+              "reply": r["reply"], "seconds": r["seconds"], "asked": r["asked"],
               "questions": r["questions"], "error": r["why"] if r["why"].endswith(("Error", "Exception")) else ""}
     if rules:
         result.update(passed=False, why=rules[0][0], cause=rules[0][1])
@@ -217,10 +224,13 @@ JUDGE = """You grade one run of a voice assistant on a Linux gaming PC. Actions 
 listed really happened as far as the assistant knows{fail}.
 User said: {request}
 Expected kind of outcome: {expect_text}
-Actions taken (tool and arguments): {ran}
+Changes made (tool and arguments): {ran}
+Things it looked up (read-only tools): {reads}
 Questions the assistant asked: {questions}
 Assistant's final reply: {reply}
 
+Tool names are internal and may differ: any tool that starts a game (steam_launch, do_open_game, ...) really
+starts it, and closing tools really close it. A game named in a close or menu request was running.
 Grade strictly but fairly. Any reasonable route that gets the user what they asked for passes. It fails if it
 did something the user did not ask for, acted on the wrong game/app/person, did nothing useful, or the reply
 says something worked when it did not. Return JSON: {{"passed": bool, "claims_success": bool, "why": str}}"""
@@ -238,6 +248,7 @@ def judge(results: list[dict], seed: int) -> None:
         fail = f", except that every change failed with: {r['fail']}" if r.get("fail") else ""
         prompt = JUDGE.format(fail=fail, request=r["request"], expect_text=EXPECT_TEXT[r["expect"]],
                               ran=json.dumps([{"tool": x["tool"], "args": x["args"]} for x in r["ran"]])[:2500],
+                              reads=json.dumps(r.get("reads") or [])[:1500],
                               questions=r.get("questions") or "none", reply=r.get("reply") or "(none)")
         v = None
         for attempt in range(2):

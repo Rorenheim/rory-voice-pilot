@@ -775,6 +775,12 @@ _MONEY = re.compile(r"\b(buy|purchase|pay( for)?|check ?out|add (it )?to (my )?c
 
 def run(request: str, source: str, token, progress=None, task_id: int | None = None) -> tuple[bool, str]:
     """Plan (or resume) and execute a task. Returns (ok, reply for the user)."""
+    from voicepilot.core import config
+
+    if str(config.load().get("engine") or "loop") == "loop":
+        from voicepilot.agent import loop
+
+        return loop.run(request, source, token, progress, task_id)
     resumed = task_id is not None
     task_id = task_id or create(request, source)
     if not resumed and _MONEY.search(request or ""):

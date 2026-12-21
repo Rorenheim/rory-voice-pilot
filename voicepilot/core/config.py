@@ -29,6 +29,10 @@ DEFAULTS = {
     "vision_model": "qwen3.5:4b",
     # Plans multi-step requests, fixes misheard names and drives the screen (sees screenshots).
     "agent_model": "qwen3.5:4b",
+    # Used instead of agent_model on the desktop while no game runs (16k context); "" = always agent_model.
+    "agent_model_desktop": "qwen3.5:9b",
+    # "loop" = act, observe, decide (v6); "plan" = the v3-v5 plan-then-steps engine.
+    "engine": "loop",
     # Pill and note card size on top of the automatic TV sizing (0.5 to 2.0).
     "hud_scale": 1.0,
     # Desktop computer use through kwin-mcp on KDE Plasma Wayland: "auto" or "off".

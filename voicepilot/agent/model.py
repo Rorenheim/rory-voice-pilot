@@ -11,6 +11,17 @@ from voicepilot.core.tasks import abandonable
 
 log = logging.getLogger("voicepilot")
 CTX = 8192
+_task_model: str | None = None  # set per task by the loop: a bigger model on the desktop when no game runs
+_task_ctx = CTX
+
+
+def use(name: str | None, ctx: int = CTX) -> None:
+    global _task_model, _task_ctx
+    _task_model, _task_ctx = name, ctx
+
+
+def current() -> str:
+    return _task_model or llm.agent_model()
 
 
 def _gpu() -> bool:
@@ -27,10 +38,10 @@ def _post(body: dict, timeout: float) -> dict:
 def chat(messages: list[dict], tools: list[dict] | None = None, schema: dict | None = None,
          num_predict: int = 700, timeout: float = 120) -> dict:
     """One model turn. Returns {"content": str, "tool_calls": [{"name", "arguments"}]}."""
-    options = {"temperature": 0, "num_ctx": CTX, "num_predict": num_predict}
+    options = {"temperature": 0, "num_ctx": _task_ctx, "num_predict": num_predict}
     if not _gpu():
         options.update(num_gpu=0, num_thread=int(config.load().get("cpu_threads_in_game") or 6))
-    body = {"model": llm.agent_model(), "messages": messages, "stream": False, "think": False,
+    body = {"model": current(), "messages": messages, "stream": False, "think": False,
             "keep_alive": config.load().get("llm_keep_alive", "3m"), "options": options}
     if tools:
         body["tools"] = tools
