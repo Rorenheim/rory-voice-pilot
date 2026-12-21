@@ -239,7 +239,7 @@ The unit file expects the repo at `~/voice-pilot`. Change `WorkingDirectory` if 
 
 There is one panel, and three ways to open it:
 
-- **In Steam, without Decky.** Nothing to install. While Rory runs, Steam's Quick Access menu has a "Rory" microphone icon below Steam's own tabs; on a controller, press View there. It uses Steam's local debugging port (127.0.0.1:8080), the same way in that Decky uses, so Steam has to run with it open: `touch ~/.steam/steam/.cef-enable-remote-debugging`, then restart Steam. If Decky already shows Rory, this one stays away. A Steam update can break it; the app below doesn't depend on Steam.
+- **In Steam, without Decky.** Nothing to install. While Rory runs, Steam's Quick Access menu has a microphone icon among its tabs, right above Decky's if you have it. Move to it like to any other tab, or press View on the controller. It uses Steam's local debugging port (127.0.0.1:8080), the same way in that Decky uses, so Steam has to run with it open: `touch ~/.steam/steam/.cef-enable-remote-debugging`, then restart Steam. If Decky already shows Rory, this one stays away. A Steam update can break it; the app below doesn't depend on Steam.
 - **As an app.** `python3 -m voicepilot.panel` opens a window (needs `pip install PySide6`). `python3 -m voicepilot.panel install` adds it to the app menu, and `python3 -m voicepilot.panel add-to-steam` to your Steam library, so it also opens in Game Mode.
 - **In Decky.** Copy `decky-plugin/` to your Decky plugins folder (needs root) and restart Decky Loader. It is not distributed through the Decky store.
 

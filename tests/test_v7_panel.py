@@ -117,6 +117,12 @@ class InSteam(unittest.TestCase):
         self.assertNotIn("right: \"", steam.BUTTON)
         self.assertNotIn("inset", steam.BUTTON)
 
+    def test_the_tab_goes_above_deckys_and_is_not_taken_for_one_of_steams(self):
+        self.assertIn('DECKY = "quickaccess_tab_999"', steam.BUTTON)
+        self.assertIn("list.insertBefore(button, document.getElementById(DECKY))", steam.BUTTON)
+        self.assertIn('button.setAttribute("role", "tab")', steam.BUTTON)
+        self.assertIn('button.id = "rory-panel-button"', steam.BUTTON)
+
     def test_a_web_page_with_the_same_title_gets_nothing(self):
         page = self.attach("https://example.com", [True])
         self.assertEqual(page.sent, ["self.origin"])
