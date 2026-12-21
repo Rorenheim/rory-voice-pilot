@@ -13,10 +13,13 @@ class Help(unittest.TestCase):
         registry.load()
         with open(capabilities.__file__, encoding="utf-8") as f:
             source = f.read()
-        for _title, _words, items in rory_help.FEATURES:
-            for what, _say, names in items:
-                if names:
-                    self.assertTrue([n for n in names if n in capabilities.CAPS or re.search(rf'"{n}"', source)], what)
+        # names in quotes, and names built like f"steam_{action}_download"
+        used = [re.sub(r"\\{[^}]*\\}", r"\\w+", re.escape(n)) for n in re.findall(r'call\(f?"([^"]+)"', source)]
+        used += [re.escape(n) for n in re.findall(r'"([a-z]+_[a-z_]+)"', source)]
+        reached = re.compile("|".join(used))
+        empty = [what for _title, _words, items in rory_help.FEATURES for what, _say, names in items
+                 if names and not [n for n in names if n in capabilities.CAPS or reached.fullmatch(n)]]
+        self.assertEqual(empty, [])
 
 
 if __name__ == "__main__":
