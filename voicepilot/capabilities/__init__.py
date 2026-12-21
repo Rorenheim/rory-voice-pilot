@@ -523,6 +523,9 @@ def _display_tune(setting, value):
     tool, arg, kind = _TUNE[setting]
     text = str(value).strip().lower()
     number = re.fullmatch(r"(\d{1,4})(?:\.\d+)?\s*(%|percent|fps|hz|frames?.*)?", text)
+    if kind is int and not number:  # "capped at 60", "fps_limit(60)": one number can only mean that one
+        found = re.findall(r"\d{1,4}", text)
+        number = re.fullmatch(r"(\d+)", found[0]) if len(found) == 1 else None
     if kind is bool:
         v = True if text in _ON else False if text in _OFF else None
     elif kind is int:  # "on" has a sensible meaning only for night mode; never guess a number

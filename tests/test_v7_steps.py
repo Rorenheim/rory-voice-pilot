@@ -185,6 +185,16 @@ class StepsTests(unittest.TestCase):
         w, _, _ = self.go("I'm bored", [step("game_launch", game="Stardew Valley")])
         self.assertEqual(w.launched, [])
 
+    def test_a_choice_nobody_asked_for_is_planned_again(self):
+        w, ok, _ = self.go("mute the sound and open the steam library",
+                           [step("audio_mute", mute=True), step("steam_client", action="go_offline")],
+                           [step("audio_mute", mute=True), step("steam_page", page="library")])
+        self.assertTrue(ok)
+        self.assertEqual((w.offline, w.muted), (False, True))
+        offered = {v["properties"]["tool"]["enum"][0]
+                   for v in self.model.schemas[1]["properties"]["steps"]["items"]["anyOf"]}
+        self.assertNotIn("steam_client", offered)
+
     def test_power_and_installs_must_be_asked_for(self):
         tools = {t.name for t in steps.allowed_tools("open youtube", {}, 0)}
         self.assertIn("web_open", tools)

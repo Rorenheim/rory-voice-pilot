@@ -77,7 +77,7 @@ Examples:
 
 ANSWER = """You are Rory, a voice assistant on a gaming PC. Answer the user's question from the results below, in one or two
 short spoken sentences. Use only facts from the results. If they don't contain the answer, say you couldn't find it.
-No lists, no tool names, no JSON inside the reply."""
+Write numbers as digits (50%, 120 Hz), not as words. No lists, no tool names, no JSON inside the reply."""
 
 CONTROL = {
     "decide_next": ({"then": {"type": "string"}}, ["then"]),
@@ -166,6 +166,21 @@ def _words(text: str) -> set[str]:
     return {w for w in re.findall(r"[a-z0-9]+", str(text).lower()) if len(w) > 2 and w not in ("the", "and", "game")}
 
 
+# Choices with side effects that a planner must not slip in for something else.
+_CHOICE_ASKED = {
+    ("steam_client", "go_offline"): re.compile(r"\boff ?line\b", re.I),
+    ("steam_client", "go_online"): re.compile(r"\b(on ?line|offline mode|reconnect)\b", re.I),
+    ("steam_client", "restart_steam"): re.compile(r"\b(re-?start|re-?open|re-?launch|reboot)\b", re.I),
+    ("steam_download", "remove"): re.compile(r"\b(remove|cancel|delete|clear|drop|stop)\b", re.I),
+    ("note", "delete"): re.compile(r"\b(delete|remove|trash|throw|get rid|erase|clear)\b", re.I),
+}
+
+
+def _unasked_choice(name: str, args: dict, request: str) -> bool:
+    asked = _CHOICE_ASKED.get((name, str(args.get("action") or "")))
+    return asked is not None and not asked.search(request)
+
+
 def _unasked_game(name: str, args: dict, said: str) -> bool:
     """The planner named a game that neither the user, the results nor the state mentions."""
     game = str(args.get("game") or "")
@@ -175,7 +190,7 @@ def _unasked_game(name: str, args: dict, said: str) -> bool:
 
 
 # An argument the planner could not know yet ("[from the email]"), and JSON that ran into a value.
-_BLANK = re.compile(r"^\s*[\[<{(].*[\])}>]\s*$|\b(to be (filled|determined|added)|placeholder|based on (the )?(email|result|look)|"
+_BLANK = re.compile(r"^\s*[\[<{(].*[\])}>]\s*$|[\[<{][^\])}>]*\b(from|date|time|name|title|insert|tbd|here)\b[^\])}>]*[\])}>]|\b(to be (filled|determined|added)|placeholder|based on (the )?(email|result|look)|"
                     r"(result|output|content) (of|from) (the )?(step|previous|above|email))\b", re.I | re.S)
 _SPILL = re.compile(r"[\"'}\]]*\}\s*\]|\*\*Note\*\*|\"(tool|args|steps)\"\s*:")
 
@@ -263,6 +278,7 @@ class Run:
         self.repairs = 0
         self.tried: dict[str, str] = {}
         self.reply = ""
+        self.dropped = False                    # a planned step was turned down and nothing took its place
 
     # ---- steps as rows
     def add(self, steps: list) -> None:
@@ -405,6 +421,7 @@ def _carry_out(job: Run, tools: list, by_name: dict, background: str) -> tuple[b
     # what may name a game besides the request: a misheard name, the running game, earlier turns
     spoken = background.split("Facts (installed games and more):")[0] + " " + _sounds_like(job.request)
     garbled = 0
+    refused: set[str] = set()
     while True:
         job.token.check()
         step = job.pending()
@@ -422,7 +439,12 @@ def _carry_out(job: Run, tools: list, by_name: dict, background: str) -> tuple[b
             if job.progress is not None:
                 job.progress.stage("thinking", "Planning" if not job.rounds else "Planning the next step")
             job.rounds += 1
-            made = plan(job.request, tools, background, job.results, problem, controls)
+            # A small model repeats its plan when it is only told not to, so what must not come again is left
+            # out of the schema: look-ups that are done, and a tool that was just turned down.
+            known = {o["tool"] for o in job.outcomes if o["ok"] and _is_read(o["tool"])} - LOOKS
+            offered = [t for t in tools if t.name not in known | refused]
+            refused = set()
+            made = plan(job.request, offered, background, job.results, problem, controls)
             problem = ""
             if made.get("garbled") and not made["steps"] and garbled < 2:
                 garbled += 1
@@ -432,9 +454,17 @@ def _carry_out(job: Run, tools: list, by_name: dict, background: str) -> tuple[b
             steps = _without_repeats(job, made["steps"])
             said = " ".join([job.request, *job.results, spoken])
             wrong = [s for s in steps if _unasked_game(*s, said)]
-            if wrong:
-                log.info("task %d: dropped steps on a game nobody named: %s", job.id, wrong)
-                steps = [s for s in steps if s not in wrong]
+            odd = [s for s in steps if _unasked_choice(*s, job.request)]
+            if wrong or odd:
+                log.info("task %d: dropped steps nobody asked for: %s", job.id, wrong + odd)
+                steps = [s for s in steps if s not in wrong + odd]
+            job.dropped = bool(odd)
+            if odd and garbled < 2:  # the part it was meant for is still open: plan again, without running half
+                garbled += 1
+                refused = {odd[0][0]}
+                problem = (f"Your last plan used {odd[0][0]} {odd[0][1].get('action')}, which the user did not ask for. "
+                           "Use the tool made for each part.")
+                continue
             if len(steps) == 1 and steps[0][0] in IN_WORDS and job.rounds == 1:
                 steps = [(steps[0][0], {**steps[0][1], IN_WORDS[steps[0][0]]: job.request})]
             E._event(job.id, "plan", {"round": job.rounds, "parts": made["parts"], "steps": steps})
@@ -458,6 +488,7 @@ def _carry_out(job: Run, tools: list, by_name: dict, background: str) -> tuple[b
         if name == "decide_next":
             job.close(step, True, "looked first")
             job.drop_pending()
+            controls = ("ask_user",) if _gave_up_early(job, by_name) else ("answer", "ask_user")
             problem = f"The look-up is done. Now plan what is left: {args.get('then') or job.request}. Use the results above."
             background_state = state.snapshot()
             background = re.sub(r"State: .*\n", lambda _m: f"State: {json.dumps(background_state, default=str)}\n",
@@ -594,7 +625,9 @@ def _finish(job: Run) -> tuple[bool, str]:
         return ok, reply
     if job.reply and open_bad and not acted:
         sentences = [job.reply] if len(job.reply) < 240 and not E._CLAIMS.search(job.reply) else sentences
-    ok = bool(good) and not open_bad and not (reads and not acted and not question)
+    if job.dropped:
+        sentences.append("I couldn't work out the rest of it.")
+    ok = bool(good) and not open_bad and not job.dropped and not (reads and not acted and not question)
     return ok, " ".join(sentences)
 
 
