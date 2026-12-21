@@ -3,6 +3,6 @@
   "version": "0.1.0",
   "description": "Local voice commands for Steam and games",
   "type": "module",
-  "author": "Rorenheim",
+  "author": "Paul Kalaba (Rorenheim)",
   "license": "Apache-2.0"
 }

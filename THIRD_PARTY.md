@@ -1,6 +1,6 @@
 # Third-party software, and thanks
 
-Rory is mostly other people's work. Thank you to everyone below.
+Rory Voice Pilot is mostly other people's work. Thank you to everyone below.
 
 **Only one of these is copied into the repo: Preact, under the MIT license** ([where and why](#copied-into-this-repo)). Everything else you download or install yourself, and it stays under its own license. I list the license I found, and where, so you can check it. Licenses can change and I'm not a lawyer. Read the real license before you rely on it, especially if you want to redistribute a build that includes any of these.
 
@@ -15,7 +15,7 @@ Most of the code was written with Claude Code. Whether and how copyright applies
 
 `tests/fixtures/steam_settings.json` holds names of Steam's settings pages, so that the tests can check they are found. Those names are Valve's.
 
-`decky-plugin/assets/logo.png` is not covered by the licenses above until I add its source here.
+The logo, `decky-plugin/assets/logo.png`, was made for this project with Claude (Anthropic), an AI assistant. As far as I hold rights in it, it is under the same Apache License 2.0 as the code. In some countries nobody can hold copyright in a picture made by AI.
 
 ## Runtime programs and models
 

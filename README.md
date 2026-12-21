@@ -1,4 +1,4 @@
-# Rory
+# Rory Voice Pilot
 
 Voice control for a Linux gaming PC. By default everything runs on your machine: no cloud, no account. A cloud model is there if you want one.
 
@@ -6,7 +6,7 @@ You say "Hey Rory, turn the volume down and open my Steam downloads", and Rory d
 
 I wanted this for my own living-room PC. It's built around a few small local models, and it's meant to stay out of the way of the game you're playing.
 
-The repo is called `voice-pilot`. The assistant is called Rory. It is a hobby project by one person, not made or endorsed by Valve, NVIDIA, OpenAI, Anthropic or anyone else named here.
+The project is called Rory Voice Pilot, or Rory for short: that is the name you say. In the code and in file paths it is `voicepilot` or `voice-pilot`. It is a hobby project by Paul Kalaba (Rorenheim), not made or endorsed by Valve, NVIDIA, OpenAI, Anthropic or anyone else named here.
 
 ## What this is, and what it isn't
 
@@ -88,7 +88,7 @@ While a game runs, the language model moves to the processor by default, so the 
 **Software.**
 
 - Linux with PipeWire. Tested only on Nobara (Fedora based), KDE Plasma on Wayland, and Steam Game Mode.
-- Python 3. I develop on 3.14 and haven't tried older versions (the code needs at least 3.10)
+- Python 3. I develop on 3.14 and haven't tried older versions (the package asks for at least 3.12)
 - [Ollama](https://ollama.com) running locally
 - A C compiler and `libei` development files (only for Game Mode input)
 - CMake and a C++ compiler, to build whisper.cpp
@@ -298,6 +298,7 @@ Issues and pull requests are welcome, especially: other distros, other desktops,
 
 - **Code:** [Apache License 2.0](LICENSE)
 - **Documentation** (README and everything in `docs/`): [CC BY 4.0](LICENSES/CC-BY-4.0.txt)
+- **Copyright** 2026 Paul Kalaba (Rorenheim), see [NOTICE](NOTICE)
 - **Third-party software and models** keep their own licenses. They are listed, with thanks, in [THIRD_PARTY.md](THIRD_PARTY.md). The only one copied into this repo is Preact (MIT).
 
 The software comes with no warranty. It controls your computer. You run it at your own risk.

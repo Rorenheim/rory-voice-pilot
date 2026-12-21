@@ -1,10 +1,12 @@
 [project]
-name = "rory-voice"
+name = "rory-voice-pilot"
 version = "7.0.0"
 description = "Local-first voice assistant for Steam, Gamescope and the Linux desktop"
 readme = "README.md"
 requires-python = ">=3.12"
 license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE", "LICENSES/*"]
+authors = [{ name = "Paul Kalaba (Rorenheim)" }]
 dependencies = [
   "vosk", "onnxruntime", "numpy",
   "evdev", "python-xlib",
