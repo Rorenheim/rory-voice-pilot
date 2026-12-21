@@ -262,7 +262,7 @@ def main() -> None:
     pilot.apply_config()
     from voicepilot.agent import entry
 
-    entry.warm_in_background()
+    entry.warm_in_background(pilot)
     server = api.serve(pilot)
     ptt = config.load()["ptt"]
     log.info("rory ready on %s:%s; push-to-talk %s", config.HOST, config.PORT,

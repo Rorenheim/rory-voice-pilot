@@ -42,8 +42,30 @@ def warm() -> None:
         log.exception("discovery refresh failed")
 
 
-def warm_in_background() -> None:
-    threading.Thread(target=warm, daemon=True, name="agent-warm").start()
+def warm_in_background(pilot=None) -> None:
+    """Load tools off the request path; then continue a task a restart interrupted, if it is recent."""
+    def job():
+        warm()
+        if pilot is None:
+            return
+        from voicepilot.agent import engine
+
+        def runner(task_id, request):
+            log.info("resuming task %d after a restart: %s", task_id, request)
+            pilot.submit(lambda task, trace, progress: _continue(task_id, request, task, progress, trace),
+                         "resume", title=request)
+        try:
+            engine.resume_unfinished(runner)
+        except Exception:  # noqa: BLE001
+            log.exception("resuming tasks failed")
+    threading.Thread(target=job, daemon=True, name="agent-warm").start()
+
+
+def _continue(task_id: int, request: str, task, progress, trace: dict) -> tuple[bool, str]:
+    from voicepilot.agent import engine
+
+    trace.update(route="engine", skill="engine", task_id=task_id, resumed=True, text=request)
+    return engine.run(request, "voice", task.token, progress=progress, task_id=task_id)
 
 
 _YES = re.compile(r"^\W*(yes|yeah|yep|yup|sure|ok(ay)?|do it|go ahead|confirm(ed)?|approve[ds]?|allow(ed)?|send it|"

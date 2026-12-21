@@ -69,6 +69,11 @@ def db(path: str | None = None) -> sqlite3.Connection:
         with _init_lock:
             if path not in _initialized:
                 conn.executescript(SCHEMA)
+                for migration in ("ALTER TABLE tasks ADD COLUMN pid INTEGER",):
+                    try:
+                        conn.execute(migration)
+                    except sqlite3.OperationalError:
+                        pass  # already there
                 _initialized.add(path)
         conns[path] = conn
     return conn

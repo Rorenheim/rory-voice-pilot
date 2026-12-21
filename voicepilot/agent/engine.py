@@ -15,6 +15,7 @@ step fails.
 from __future__ import annotations
 
 import json
+import os
 import re
 import logging
 import threading
@@ -114,8 +115,8 @@ def _write_plan(task_id: int, goals: list[str], start_idx: int = 0) -> None:
 
 
 def create(request: str, source: str) -> int:
-    return store.execute("INSERT INTO tasks (request, source, status, created, updated) VALUES (?,?,?,?,?)",
-                         request, source, "running", store.now(), store.now())
+    return store.execute("INSERT INTO tasks (request, source, status, created, updated, pid) VALUES (?,?,?,?,?,?)",
+                         request, source, "running", store.now(), store.now(), os.getpid())
 
 
 def get(task_id: int) -> dict | None:
@@ -458,7 +459,7 @@ def run(request: str, source: str, token, progress=None, task_id: int | None = N
         # Teaching is saved, not acted on: memory tools plus read-only tools to look things up.
         tools = [t for t in tools if t.domain == "memory" or t.permission == "read"]
     found = memory.retrieve(request, _scopes(request, env, domains))
-    _set_task(task_id, status="running", environment=env, domain=",".join(domains), memories=found)
+    _set_task(task_id, status="running", environment=env, domain=",".join(domains), memories=found, pid=os.getpid())
     _event(task_id, "context", {"domains": domains, "tools": [t.name for t in tools], "resumed": resumed})
     log.info("task %d: domains=%s tools=%d memories=%s", task_id, domains, len(tools),
              {k: len(v) for k, v in found.items()})
@@ -478,6 +479,8 @@ def run(request: str, source: str, token, progress=None, task_id: int | None = N
             if not pending:
                 if not any(s["status"] == "done" for s in _steps(task_id)):
                     break
+                if not _changed_anything(task_id) and all(s["status"] == "done" for s in _steps(task_id)):
+                    break  # only reads, all done: the reply presents what was found
                 if progress is not None:
                     progress.stage("thinking", "Checking it's done")
                 goal = _goal_check(task_id, request, observations)
@@ -530,7 +533,9 @@ def run(request: str, source: str, token, progress=None, task_id: int | None = N
 GOAL_CHECK = """You check whether a request to a PC assistant has been fully carried out.
 Judge only from the evidence (tool results). Reading or opening something does not achieve a request
 to change it; a step that failed or was unsupported is not achieved. If the request had several parts,
-every part must be done. Answer achieved=false and say in a few words what is still missing."""
+every part must be done. For a request to show, list, check, find or tell something, having read that
+information is enough: the reply will present it to the user. Answer achieved=false only when something
+the user asked for was not done, and say in a few words what is still missing."""
 
 
 def _goal_check(task_id: int, request: str, observations: list[str]) -> dict:
@@ -556,10 +561,23 @@ def _evidence(task_id: int) -> list[str]:
     for row in store.rows("SELECT data FROM events WHERE task_id=? AND kind='tool'", task_id):
         d = store.loads(row["data"], {})
         r = d.get("result") or {}
+        if r.get("repeat"):
+            continue
         if "before" in r or r.get("problems"):
             out.append(f"evidence: {d.get('tool')} {_compact(d.get('args'), 100)} -> "
                        f"{_compact({k: r.get(k) for k in ('ok', 'before', 'after', 'verified', 'problems', 'error') if k in r}, 300)}")
-    return out[-6:]
+        else:  # a read: what it returned is the answer the user may be waiting for
+            out.append(f"read: {d.get('tool')} {_compact(d.get('args'), 80)} -> {_compact(r, 500)}")
+    return out[-8:]
+
+
+def _changed_anything(task_id: int) -> bool:
+    for row in store.rows("SELECT data FROM events WHERE task_id=? AND kind='tool'", task_id):
+        d = store.loads(row["data"], {})
+        t = registry.get(d.get("tool", ""))
+        if t is None or t.permission != "read":
+            return True
+    return False
 
 
 def _reply(request: str, observations: list[str], ok: bool) -> str:
@@ -600,14 +618,36 @@ def _learn(task_id: int, request: str, env: dict, domains: list[str], steps: lis
                        verified=ok and all(s["verified"] != 0 for s in steps if s["status"] == "done"))
 
 
-def resume_unfinished(runner) -> list[int]:
-    """Tasks left running by a restart: hand each to runner(task_id, request) to continue."""
-    ids = []
-    for task in store.rows("SELECT id, request FROM tasks WHERE status='running' ORDER BY id"):
-        for s in _steps(task["id"]):
-            if s["status"] in ("running", "waiting_user"):
-                _set_step(s["id"], status="pending")  # re-run the interrupted step from the start
-        _event(task["id"], "resume", {})
-        ids.append(task["id"])
-        runner(task["id"], task["request"])
-    return ids
+RESUME_MAX_AGE_S = 600
+
+
+def _owner_alive(pid) -> bool:
+    """A task another live process is still running (e.g. the CLI) is not ours to resume."""
+    if not pid or int(pid) == os.getpid():
+        return False
+    try:
+        os.kill(int(pid), 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def resume_unfinished(runner, max_age_s: float = RESUME_MAX_AGE_S) -> list[int]:
+    """After a restart: the newest task that was still running, if recent, continues from its last
+    finished step via runner(task_id, request). Older interrupted tasks are closed, not replayed."""
+    rows = [t for t in store.rows("SELECT id, request, created, pid FROM tasks WHERE status='running' ORDER BY id DESC")
+            if not _owner_alive(t["pid"])]
+    resumed = []
+    for i, task in enumerate(rows):
+        if i == 0 and time.time() - float(task["created"] or 0) <= max_age_s:
+            for s in _steps(task["id"]):
+                if s["status"] in ("running", "waiting_user"):
+                    _set_step(s["id"], status="pending")  # re-run the interrupted step from the start
+            _event(task["id"], "resume", {})
+            resumed.append(task["id"])
+            runner(task["id"], task["request"])
+        else:
+            _set_task(task["id"], status="failed", result="Interrupted by a restart.", finished=store.now())
+    return resumed

@@ -434,6 +434,20 @@ def main(argv: list[str]) -> int:
         return 2
     pill = Pill(gamescope="--gamescope" in argv)
     server = Server(argv[1], pill)
+    owner = int(os.environ.get("RORY_HUD_OWNER") or 0)
+
+    def owner_alive() -> bool:
+        # The HUD runs in its own session, so nothing else ends it when Rory exits: check every 3 s.
+        if owner:
+            try:
+                os.kill(owner, 0)
+            except ProcessLookupError:
+                Gtk.main_quit()
+                return False
+            except PermissionError:
+                pass
+        return True
+    GLib.timeout_add_seconds(3, owner_alive)
     try:
         Gtk.main()
     finally:

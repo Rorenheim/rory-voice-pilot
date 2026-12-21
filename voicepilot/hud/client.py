@@ -136,6 +136,7 @@ class _Hud:
         env["NO_AT_BRIDGE"] = "1"
         root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
         env["PYTHONPATH"] = root
+        env["RORY_HUD_OWNER"] = str(os.getpid())  # the HUD quits when this process is gone
         argv = [sys.executable, "-m", "voicepilot.hud.hud", _socket_path()]
         if mode == "gamescope":
             argv.append("--gamescope")
