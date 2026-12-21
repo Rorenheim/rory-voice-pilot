@@ -302,19 +302,33 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("-k", help="only scenarios whose name contains this")
     ap.add_argument("-v", action="store_true", help="print each result in full")
+    ap.add_argument("--model", help="run the agent on this Ollama model instead of the configured one")
     args = ap.parse_args(argv)
     chosen = [s for s in SCENARIOS if not args.k or args.k in s["name"]]
     results = []
-    for sc in chosen:
-        r = run_scenario(sc, args.v)
-        results.append(r)
-        print(f"{'PASS' if r['passed'] else 'FAIL'}  {r['name']:30} {r['seconds']:5.1f}s  steps={r['steps']} "
-              f"calls={r['tool_calls']}  {r['why']}", flush=True)
+    from voicepilot.bench import model_memory, using_model
+    from voicepilot.core import llm
+
+    with using_model(args.model):
+        model = llm.agent_model()
+        results = _run_all(chosen, args.v)
+        memory = model_memory(model)
     n = sum(r["passed"] for r in results)
     secs = [r["seconds"] for r in results]
     print(f"\n{n}/{len(results)} passed · median {sorted(secs)[len(secs) // 2]:.1f}s · "
-          f"mean tool calls {sum(r['tool_calls'] for r in results) / max(1, len(results)):.1f}")
+          f"mean tool calls {sum(r['tool_calls'] for r in results) / max(1, len(results)):.1f} · "
+          f"model {model} · {memory}")
     return 0 if n == len(results) else 1
+
+
+def _run_all(chosen, verbose):
+    results = []
+    for sc in chosen:
+        r = run_scenario(sc, verbose)
+        results.append(r)
+        print(f"{'PASS' if r['passed'] else 'FAIL'}  {r['name']:30} {r['seconds']:5.1f}s  steps={r['steps']} "
+              f"calls={r['tool_calls']}  {r['why']}", flush=True)
+    return results
 
 
 if __name__ == "__main__":

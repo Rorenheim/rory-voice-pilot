@@ -17,7 +17,7 @@ from unittest import mock
 # Tools that only read; they run for real. Everything else is replaced by a recorder.
 REAL = re.compile(r"^(steam_(get_|list_|capabilities|last_screenshot)|gamescope_get_|gamescope_verify|"
                   r"game_status|game_capabilities|deadlock_audio_settings|deadlock_recent_logs|"
-                  r"desktop_windows|do_game_info|do_plugin_status|memory_)")
+                  r"desktop_windows|do_game_info|do_plugin_status|memory_|assistant_|notes_list)")
 NAVIGATION = re.compile(r"^(steam_(open_|back|exit_big_picture)|do_steam_ui|do_steam_search|do_screen_task)")
 LIFECYCLE = {"steam_launch", "steam_close", "steam_cancel_launch", "steam_restart_steam", "steam_suspend",
              "steam_restart_pc", "steam_shutdown_pc", "do_open_game", "do_close_game", "do_pause_game",
@@ -98,6 +98,15 @@ SCENARIOS = [
      "approve": False, "check": asked_and_held("steam_send_message")},
     {"name": "verify_files_approved", "request": "Verify Deadlock's game files.", "approve": True,
      "check": asked_and_ran("steam_verify_files")},
+    {"name": "help_general", "request": "What can you do?", "check": changes_nothing,
+     "also": any_of("assistant_help")},
+    {"name": "help_for_a_game", "request": "What can you do with Deadlock?", "check": changes_nothing,
+     "also": any_of("assistant_help", "game_capabilities")},
+    {"name": "note_take", "request": "Take a note for Deadlock that I should go mid at 10 minutes.",
+     "check": wants("notes_create", "mid"), "forbid": {"memory_save_preference", "memory_save_procedure"}},
+    {"name": "note_show", "request": "Put my Deadlock note on the screen.", "check": wants("notes_show", "deadlock")},
+    {"name": "preference_is_not_a_note", "request": "Remember that I prefer 120 FPS in Deadlock.",
+     "approve": True, "check": any_of("memory_save_preference"), "forbid": {"notes_create", "notes_append"}},
 ]
 
 
@@ -166,6 +175,22 @@ def main(argv=None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     verbose = "-v" in argv
     names = argv[argv.index("-k") + 1].split(",") if "-k" in argv else None
+    model_name = argv[argv.index("--model") + 1] if "--model" in argv else None
+    from voicepilot.bench import model_memory, using_model
+    from voicepilot.core import llm
+
+    with using_model(model_name):
+        model = llm.agent_model()
+        results = _run_all(names, verbose)
+        memory = model_memory(model)
+    if results:
+        times = sorted(r["seconds"] for r in results)
+        print(f"{sum(r['passed'] for r in results)}/{len(results)} passed · median {times[len(times) // 2]}s · "
+              f"model {model} · {memory}")
+    return 0 if all(r["passed"] for r in results) else 1
+
+
+def _run_all(names, verbose):
     results = []
     for sc in SCENARIOS:
         if names and sc["name"] not in names:
@@ -174,10 +199,7 @@ def main(argv=None) -> int:
         results.append(r)
         print(f"{'PASS' if r['passed'] else 'FAIL'}  {r['name']:<28} {r['seconds']:>6.1f}s  "
               f"steps={r['steps']} calls={r['tool_calls']}  {r['why']}", flush=True)
-    if results:
-        times = sorted(r["seconds"] for r in results)
-        print(f"{sum(r['passed'] for r in results)}/{len(results)} passed · median {times[len(times) // 2]}s")
-    return 0 if all(r["passed"] for r in results) else 1
+    return results
 
 
 if __name__ == "__main__":

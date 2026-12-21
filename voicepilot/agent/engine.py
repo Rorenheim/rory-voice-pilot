@@ -32,6 +32,7 @@ MAX_TURNS_PER_STEP = 6
 MAX_RECOVERY = 2
 MAX_STEPS = 8
 MAX_REPLANS = 3
+MAX_GOAL_ROUNDS = 2
 
 REPLANNER = """You revise the remaining plan of a task for Rory (Linux gaming PC assistant) after new results.
 Given the request, the steps done with their results, and the old remaining steps, return the remaining
@@ -65,6 +66,9 @@ that checks the result when something is changed. Each step is one short goal in
 concrete names and values from the request (e.g. "Move Deadlock's audio to the USB Headset"), never a bare
 tool name.
 For "find out why / fix" requests: inspect first (state, settings, logs), then fix the cause, then verify.
+When the request names an action that a tool performs ("verify the game files", "check for updates",
+"pause downloads"), the plan is to run that tool; do not replace it with inspecting things yourself, and do
+not add checks of unrelated areas (sound, logs) the request does not mention.
 Follow the user's remembered procedures and constraints when they apply.
 Never start, close, pause or restart a game, Steam or the PC unless the request asks for exactly that.
 If the user is telling you a preference, rule or procedure to remember ("remember", "from now on",
@@ -239,10 +243,13 @@ def _tool_list(tools: list) -> str:
     return "\n".join(f"- {t.name} [{t.permission}]: {t.description}" for t in tools)
 
 
-def _best_hint(request: str, tools: list) -> str:
+def _best_hint(request: str, tools: list, step: bool = False) -> str:
     best = context.best_match(request, tools)
     if not best:
         return ""
+    if step:
+        return ("\nTools whose names match this step: " + ", ".join(t.name for t in best)
+                + ". If one of them does what the step says, call it rather than inspecting.")
     return ("\nClosest to the words of the request: " + ", ".join(t.name for t in best)
             + ". If one of them does what was asked, the plan should end with that tool, not with checks.")
 
@@ -448,7 +455,7 @@ def _execute_step(task_id: int, step: dict, request: str, env: dict, found: dict
                 f"Plan:\n{_plan_text(task_id, step['idx'])}\n"
                 f"Earlier results:\n" + ("\n".join(observations[-8:]) or "(none)") + "\n"
                 f"This step so far:\n" + ("\n".join(step_obs) or "(nothing yet)") + "\n"
-                f"Do step {step['idx'] + 1}: {step['goal']}")
+                f"Do step {step['idx'] + 1}: {step['goal']}" + _best_hint(step["goal"], tools, step=True))
         reply = model.chat([{"role": "system", "content": EXECUTOR}, {"role": "user", "content": user}], specs)
         token.check()
         calls = reply["tool_calls"]
@@ -530,7 +537,7 @@ def run(request: str, source: str, token, progress=None, task_id: int | None = N
     if context.is_teaching(request):
         # Teaching is saved, not acted on: memory tools plus read-only tools to look things up.
         tools = [t for t in tools if t.domain == "memory" or t.permission == "read"]
-    elif _only_inspects(request):
+    elif _only_inspects(request, tools):
         # "check / is / what / show ..." with no fix asked: look, never change.
         tools = [t for t in tools if t.permission == "read"]
     found = memory.retrieve(request, _scopes(request, env, domains))
@@ -550,6 +557,7 @@ def run(request: str, source: str, token, progress=None, task_id: int | None = N
     observations = [f"step {s['idx'] + 1} {s['status']}: {s['note'] or ''}" for s in _steps(task_id)
                     if s["status"] in ("done", "failed", "skipped")]
     replans = 0
+    goal_rounds = 0  # the final goal check has its own budget: step replans must not use it up
     goal = None
     try:
         if resumed:
@@ -565,15 +573,20 @@ def run(request: str, source: str, token, progress=None, task_id: int | None = N
                 if progress is not None:
                     progress.stage("thinking", "Checking it's done")
                 goal = _goal_check(task_id, request, observations)
-                if goal["achieved"] or replans >= MAX_REPLANS or len(_steps(task_id)) >= MAX_STEPS:
+                if goal["achieved"] or goal_rounds >= MAX_GOAL_ROUNDS or len(_steps(task_id)) >= MAX_STEPS:
                     break
-                replans += 1
+                goal_rounds += 1
                 observations.append(f"Not done yet: {goal['missing']}")
                 if progress is not None:
                     progress.stage("thinking", "Finishing the rest")
                 last = max(s["idx"] for s in _steps(task_id))
                 if not _replan(task_id, request, env, found, tools, observations, last):
-                    break
+                    if goal.get("rule") != "unfixed problems":
+                        break
+                    # a tool reported the problem (and usually its fix): do that even if the replanner balks
+                    store.execute("INSERT INTO steps (task_id, idx, goal, status) VALUES (?,?,?,?)",
+                                  task_id, last + 1, "Fix: " + goal["missing"].split(":", 1)[-1].strip(), "pending")
+                    _set_task(task_id, plan=[x["goal"] for x in _steps(task_id)])
                 continue
             step = pending[0]
             total = len(_steps(task_id))
@@ -689,8 +702,14 @@ def _asks_for_change(request: str) -> bool:
     return bool(_CHANGE_WORDS.search(text))
 
 
-def _only_inspects(request: str) -> bool:
-    return bool(_INSPECT.search(request or "")) and not _asks_for_change(request)
+def _only_inspects(request: str, tools: list = ()) -> bool:
+    m = _INSPECT.search(request or "")
+    if not m or _asks_for_change(request):
+        return False
+    # "verify the game files", "check for updates": the verb is the name of a tool's action, not a look-only ask
+    verb = (m.group(2) or "").split()[0].lower()
+    return not any(t.permission != "read" and verb in t.name.lower().split("_")
+                   for t in context.best_match(request, list(tools)))
 
 
 def _changed_anything(task_id: int) -> bool:
