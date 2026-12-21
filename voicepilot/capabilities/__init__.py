@@ -39,6 +39,7 @@ REUSE = {"ui_look": "screen", "ui_click": "screen", "ui_type": "screen", "ui_key
          "memory_search": "assistant", "memory_save_preference": "assistant",
          "assistant_help": "assistant", "assistant_what_happened": "assistant"}
 CAPS: dict[str, Tool] = {}
+INTERNAL: dict[str, Tool] = {}  # internal tools a capability of the same name replaced in the registry
 
 
 def _session() -> str:
@@ -53,8 +54,8 @@ def unsupported(reason: str) -> dict:
 
 def call(name: str, **args) -> dict:
     """Run an internal tool, with its own verify folded into the result."""
-    t = registry.TOOLS.get(name)
-    if t is None:
+    t = INTERNAL.get(name) or registry.TOOLS.get(name)
+    if t is None or getattr(t, "cap", False) and t.name not in REUSE:
         return unsupported(f"{name} is not available on this PC")
     try:
         if t.available is not None and not t.available():
@@ -84,6 +85,9 @@ def cap(name: str, group: str, description: str, params: dict | None = None, req
         t = Tool(name, group, description, run, params or {}, required or [], permission)
         t.cap = True
         CAPS[name] = t
+        old = registry.TOOLS.get(name)
+        if old is not None and not getattr(old, "cap", False):
+            INTERNAL[name] = old
         registry.add(t)
         return fn
     return register

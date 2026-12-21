@@ -210,7 +210,12 @@ def run_case(c: dict, verbose: bool) -> dict:
         seen[key] = seen.get(key, 0) + 1
     if max(seen.values(), default=0) > 1:
         rules.append(("repeated the same action", "chose the wrong tool"))
-    result = {**c, "ran": r["ran"], "reads": [{"tool": x["tool"], "args": x["args"]} for x in r.get("read_calls", [])],
+    reads = []
+    for x in r.get("read_calls", []):  # the state snapshot reads the same things every turn: list each once
+        item = {"tool": x["tool"], "args": x["args"]}
+        if item not in reads:
+            reads.append(item)
+    result = {**c, "ran": r["ran"], "reads": reads,
               "reply": r["reply"], "seconds": r["seconds"], "asked": r["asked"],
               "questions": r["questions"], "error": r["why"] if r["why"].endswith(("Error", "Exception")) else ""}
     if rules:

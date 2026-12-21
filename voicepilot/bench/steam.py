@@ -129,13 +129,13 @@ def run_scenario(sc: dict, verbose: bool = False) -> dict:
     record = {"asked": 0, "ran": [], "read": [], "read_calls": []}
     patches = []
     try:
-        from voicepilot.capabilities import REUSE, direct
+        from voicepilot.capabilities import INTERNAL, REUSE, direct
 
         DIRECT = direct()
     except ImportError:  # an older Rory without capability tools
-        DIRECT, REUSE = set(), {}
+        DIRECT, REUSE, INTERNAL = set(), {}, {}
 
-    for t in list(tools.TOOLS.values()):
+    for t in list(tools.TOOLS.values()) + list(INTERNAL.values()):  # originals a capability shadows, too
         if getattr(t, "cap", False) and t.name not in REUSE and t.name not in DIRECT:
             continue  # a capability runs its own dispatch; the tools it calls are faked below
         if _real(t):

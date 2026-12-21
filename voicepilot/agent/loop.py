@@ -150,6 +150,7 @@ def run(request: str, source: str, token, progress=None, task_id: int | None = N
     final_reply = ""
     last_message = ""
     finished = False
+    nudged = False
     try:
         if resumed:
             E._apply_approved(task_id, tools, observations, token, progress)
@@ -177,7 +178,15 @@ def run(request: str, source: str, token, progress=None, task_id: int | None = N
                                num_predict=400)
             token.check()
             calls = reply["tool_calls"][:1]  # one move per turn: the next one sees its result
+            log.info("task %d move %d: %s", task_id, actions,
+                     f"{calls[0]['name']}({E._compact(calls[0]['arguments'], 120)})" if calls
+                     else f"text: {reply['content'][:120]!r}")
             if not calls:
+                if not nudged and actions == 0 and E._asks_for_change(request):
+                    nudged = True  # a plain-text answer to a request to act: one reminder to act or finish
+                    recent.append("You answered in text without doing anything. Call the tool that does the "
+                                  "request now, or call finish and say why it cannot be done.")
+                    continue
                 final_reply = reply["content"]
                 finished = True
                 break
