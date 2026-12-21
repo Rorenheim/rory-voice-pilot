@@ -51,6 +51,8 @@ const rpc = {
   gaps: callable("gaps"),
   reminders: callable("reminders"),
   reminderCancel: callable("reminder_cancel"),
+  saved: callable("saved"),
+  savedDelete: callable("saved_delete"),
   notes: callable("notes"),
   noteSave: callable("note_save"),
   noteDelete: callable("note_delete"),
@@ -277,7 +279,7 @@ function MainPage(props) {
       h(CommandBox, { onSent: refresh })) : null,
     h(PanelSection, { title: "Yours" },
       h(Button, { onClick: () => go("notes") }, "Notes"),
-      h(Button, { onClick: () => go("reminders") }, "Reminders")),
+      h(Button, { onClick: () => go("reminders") }, "Reminders and scenes")),
     h(PanelSection, { title: "More" },
       h(Button, { onClick: () => go("help") }, "What can Rory do?"),
       h(Button, { onClick: () => go("activity") }, "Activity"),
@@ -939,11 +941,25 @@ function SetupPage(props) {
 
 function RemindersPage(props) {
   const [rows, setRows] = useState(null);
-  const load = async () => { const r = await rpc.reminders(); setRows(r && r.ok ? r.data.reminders : []); };
+  const [saved, setSaved] = useState({ timer: "", profiles: [], scenes: [] });
+  const load = async () => {
+    const r = await rpc.reminders(); setRows(r && r.ok ? r.data.reminders : []);
+    const s = await rpc.saved(); if (s && s.ok) setSaved(s.data);
+  };
   useEffect(() => { load(); }, []);
+  const item = (kind, key, title, text, label) => h("div", { key: kind + key },
+    h(Text, null, title), text ? h(Text, { dim: true }, text) : null,
+    h(Button, { onClick: async () => { await rpc.savedDelete(kind, key); load(); } }, label));
   return h("div", null,
-    h(BackHeader, { title: "Reminders", onBack: props.back }),
-    h(PanelSection, null,
+    h(BackHeader, { title: "Reminders and scenes", onBack: props.back }),
+    saved.timer ? h(PanelSection, { title: "Sleep timer" }, item("timer", "", saved.timer, "", "Cancel")) : null,
+    h(PanelSection, { title: "Scenes" },
+      saved.scenes.length ? null : h(Text, { dim: true }, "None. Change some settings, then say “save this as movie night”."),
+      ...saved.scenes.map((s) => item("scene", s.name, s.name, s.text, "Delete"))),
+    h(PanelSection, { title: "Settings per game" },
+      saved.profiles.length ? null : h(Text, { dim: true }, "None. Say “always run Hades with HDR on”."),
+      ...saved.profiles.map((p) => item("profile", p.appid, p.game, p.text, "Delete"))),
+    h(PanelSection, { title: "Reminders" },
       rows === null ? h(Text, { dim: true }, "Loading…") : null,
       rows && !rows.length ? h(Text, { dim: true }, "None. Say “remind me in 20 minutes to …”.") : null,
       ...(rows || []).map((r) => h("div", { key: r.id },

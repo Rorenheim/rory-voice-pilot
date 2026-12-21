@@ -232,6 +232,12 @@ class Plugin:
     async def reminders(self):
         return await _relay("reminders")
 
+    async def saved(self):
+        return await _relay("saved")
+
+    async def saved_delete(self, kind: str = "", name: str = ""):
+        return await _relay("saved_delete", {"kind": str(kind), "name": str(name)})
+
     async def reminder_cancel(self, words: str = ""):
         return await _relay("reminder_cancel", {"words": str(words)})
 

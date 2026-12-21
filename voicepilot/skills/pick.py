@@ -13,7 +13,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from voicepilot.agent import store
 
-LOOK_UP = 6
+LOOK_UP = 8
 _HOURS = re.compile(r"(?:main story\W+|main objectives,? .{0,80}?about )(\d+)(½|\.5)?\s*hours?", re.I)
 
 

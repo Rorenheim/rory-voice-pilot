@@ -199,6 +199,21 @@ class GameProfile(Base):
             watchers._profile_tick()
             self.assertNotIn("fps_limit", w.tune)
 
+    def test_the_panel_lists_and_deletes(self):
+        from voicepilot.api import server
+
+        handle = server._api
+        with SimWorld(timer=("sleep", 30), scenes={"movie night": [["audio_volume", {"percent": 30}]]},
+                      profiles={"Hades": {"hdr": False}}):
+            got = handle("saved", {})
+            self.assertIn("go to sleep", got["timer"])
+            self.assertEqual(got["profiles"][0]["text"], "HDR off")
+            self.assertIn("30", got["scenes"][0]["text"])
+            for kind, name in (("timer", ""), ("scene", "movie night"), ("profile", got["profiles"][0]["appid"])):
+                self.assertTrue(handle("saved_delete", {"kind": kind, "name": name})["deleted"])
+            got = handle("saved", {})
+            self.assertEqual((got["timer"], got["profiles"], got["scenes"]), ("", [], []))
+
 
 if __name__ == "__main__":
     unittest.main()

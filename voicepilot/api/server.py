@@ -172,6 +172,21 @@ def _api(method: str, params: dict) -> dict:
         from voicepilot.agent import unknown
 
         return {"gaps": unknown.gaps(int(params.get("limit") or 50))}
+    if method in ("saved", "saved_delete"):  # what runs later or by name: sleep timer, settings per game, scenes
+        from voicepilot.agent import scenes
+        from voicepilot.core import watchers
+
+        if method == "saved_delete":
+            kind, name = str(params.get("kind") or ""), str(params.get("name") or "")
+            done = {"timer": lambda: watchers.cancel_timer(), "profile": lambda: watchers.delete_profile(name),
+                    "scene": lambda: scenes.delete(name)["ok"]}.get(kind, lambda: False)()
+            return {"deleted": bool(done)}
+        timer = watchers.status()
+        return {"timer": timer["message"] if timer["timer"] else "",
+                "profiles": [{"appid": p["appid"], "game": p["game"], "text": ", ".join(
+                    f"{ {'fps_limit': 'FPS limit', 'hdr': 'HDR', 'output': 'sound'}[k]} {'on' if v is True else 'off' if v is False else v}"
+                    for k, v in p.items() if k not in ("appid", "game"))} for p in watchers.profiles()],
+                "scenes": [{"name": s["name"], "text": ", ".join(scenes.describe(*x) for x in s["steps"])} for s in scenes.every()]}
     if method in ("reminders", "reminder_cancel"):
         from datetime import datetime
 

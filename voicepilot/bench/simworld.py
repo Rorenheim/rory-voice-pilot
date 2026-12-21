@@ -98,6 +98,8 @@ class SimWorld:
         self.game_settings, self.game_menu_open, self.prefs, self.screen_tasks = [], False, [], []
         self.mail = [("Alex", "Deadlock beta", "The beta starts on Friday at 6 pm."),
                      ("Getsafe", "Invoice", "Your invoice for December is ready.")]
+        self.timer, self.profiles, self.scenes = None, {}, {}  # live in Rory's database, see _saved()
+        self.before = []                    # (tool, args) the user's last request did
         for k, v in state.items():
             if not hasattr(self, k):
                 raise AttributeError(f"SimWorld has no {k}")
@@ -121,8 +123,46 @@ class SimWorld:
         return [k for k, v in self._state().items() if v != self.start.get(k)]
 
     def _state(self) -> dict:
-        skip = {"calls", "start", "fail", "fail_once", "focused", "_patches", "_tmp", "_old_db"}
+        self._saved()
+        skip = {"before", "calls", "start", "fail", "fail_once", "focused", "_patches", "_tmp", "_old_db"}
         return {k: copy.deepcopy(v) for k, v in vars(self).items() if k not in skip}
+
+    def _saved(self) -> None:
+        """Bring what Rory keeps in its database (sleep timer, settings per game, scenes) into this object."""
+        from voicepilot.agent import scenes, store
+        from voicepilot.core import watchers
+
+        if not store.DB_PATH.startswith(getattr(self, "_tmp", None) or "\0"):
+            return  # not running (any more): keep what was seen last
+        row = watchers.pending()
+        minutes = round((row["due"] - row["created"]) / 60) if row and row["due"] else "downloads"
+        self.timer = (row["action"], minutes) if row else None
+        self.profiles = {p.pop("game"): {k: v for k, v in p.items() if k != "appid"} for p in watchers.profiles()}
+        self.scenes = {s["name"].lower(): s["steps"] for s in scenes.every()}
+
+    def _prepare(self) -> None:
+        """The world as it was when the request comes in: saved things, and what the last request did."""
+        from voicepilot import capabilities
+        from voicepilot.agent import engine, store
+        from voicepilot.core import watchers
+        from voicepilot.core.tasks import CancelToken
+
+        for name, steps in self.scenes.items():
+            store.execute("INSERT INTO scenes (name, steps, created) VALUES (?,?,?)", name, store.dumps(steps), store.now())
+        for appid, name in GAMES:
+            if name in self.profiles:
+                watchers.set_profile(appid, name, self.profiles[name])
+        if self.timer:
+            store.execute("INSERT INTO power_timers (action, due, created) VALUES (?,?,?)", self.timer[0],
+                          store.now() + self.timer[1] * 60, store.now())
+        if self.before:
+            task = engine.create("the request before", "bench")
+            for i, (name, args) in enumerate(self.before):
+                step = store.execute("INSERT INTO steps (task_id, idx, goal, status, tool, args) VALUES (?,?,?,?,?,?)", task, i,
+                                     name, "done", name, store.dumps(args))
+                engine._run_tool(task, {"id": step, "idx": i}, capabilities.CAPS[name], args, CancelToken(), None, {})
+            store.execute("UPDATE tasks SET status='done', finished=? WHERE id=?", store.now(), task)
+        self.calls.clear()
 
     # ---- the tools: one method per internal tool, named like it
     def steam_launch(self, game):
@@ -858,6 +898,7 @@ class SimWorld:
         from voicepilot.agent import conversation
 
         conversation.reset()
+        self._prepare()
         self.start = self._state()
         return self
 

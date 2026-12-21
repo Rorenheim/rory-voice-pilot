@@ -5,9 +5,13 @@ import unittest
 from unittest import mock
 
 from voicepilot import capabilities
-from voicepilot.bench.sim_light import HOW, LIGHT
+from voicepilot.agent import scenes
+from voicepilot.bench import sim_light, sim_new
 from voicepilot.bench.sim_tasks import DEV, TEST
 from voicepilot.bench.simworld import SimWorld
+
+
+LIGHT, HOW = sim_light.LIGHT + sim_new.NEW, {**sim_light.HOW, **sim_new.HOW}
 
 
 class LightBenchmark(unittest.TestCase):
@@ -20,10 +24,11 @@ class LightBenchmark(unittest.TestCase):
             name, args = HOW[task["ability"]]
             with self.subTest(task["ability"]), SimWorld(**task["world"]) as w:
                 self.assertFalse(task["goal"](w, ""), "already done before anything happened")
-                result = capabilities.CAPS[name].run(**args)
-                self.assertTrue(result.get("ok"), result)
+                for tool, given in scenes.expand([(name, args)])[0]:
+                    result = capabilities.CAPS[tool].run(**given)
+                    self.assertTrue(result.get("ok"), result)
+                self.assertEqual(set(w.changed()) - task["may"], set())  # first: it also reads what Rory saved
                 self.assertTrue(task["goal"](w, json.dumps(result, default=str)), result)
-                self.assertEqual(set(w.changed()) - task["may"], set())
 
     def test_what_must_not_happen_starts_out_fine(self):
         for task in LIGHT:
