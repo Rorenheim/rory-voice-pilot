@@ -2,20 +2,39 @@
 
 **A local-first voice agent for Linux gaming PCs.** It turns a spoken request into a typed, permission-checked plan, runs that plan with native APIs where they exist and screen control where they don't, and reports what the tools returned.
 
+**Talk to your couch PC. It stays on your PC.** No subscription, and no keyboard on the sofa.
+
 > "Hey Rory, turn the volume down and open my Steam downloads."
+>
+> "What should I play tonight? Something I can finish in ten hours."
+>
+> "Save this as movie night, and shut down when the downloads are finished."
 
 Rory works on the KDE Plasma desktop and in Steam's Game Mode (Gamescope), including on a TV with a controller and no keyboard. By default speech recognition, planning, vision and speech output all run on the machine itself. A cloud model is optional.
 
 | | |
 |---|---|
 | **Models** | `qwen3.5:4b` while gaming, `qwen3.5:9b` on the desktop, through Ollama |
-| **Tools** | 76 typed tools in 12 groups, extensible through a Python SDK and MCP |
+| **Tools** | 80 typed tools in 12 groups, extensible through a Python SDK and MCP |
 | **Safety** | Per-tool permission classes, approval for sensitive actions, no purchases |
-| **Evaluation** | 86% (4B) and 90% (9B) on 42 held-back requests on a simulated PC, with 69 tools. [Method and limits](#performance-and-evaluation) |
-| **Tests** | Over 260 unit tests that need no Steam, model or microphone |
+| **Evaluation** | On a simulated PC: 95% of 213 short requests (4B); 86% (4B) and 90% (9B) of 42 harder ones. Measured before the newest tools were added. [Method and limits](#performance-and-evaluation) |
+| **Tests** | Over 320 unit tests that need no Steam, model or microphone |
 | **License** | Apache-2.0 (code), CC BY 4.0 (documentation) |
 
-**Contents:** [Capabilities](#capabilities) · [How it works](#how-it-works) · [Requirements](#requirements) · [Install](#install) · [Models](#models) · [Evaluation](#performance-and-evaluation) · [Comparison](#how-it-compares-to-noca-and-skydive) · [Extending](#build-on-it) · [Safety](#safety) · [Dependencies and licenses](#dependencies-and-licenses)
+**Contents:** [What it introduces](#what-this-project-introduces) · [Capabilities](#capabilities) · [How it works](#how-it-works) · [Requirements](#requirements) · [Install](#install) · [Models](#models) · [Evaluation](#performance-and-evaluation) · [Comparison](#how-it-compares-to-noca-and-skydive) · [Extending](#build-on-it) · [Safety](#safety) · [Dependencies and licenses](#dependencies-and-licenses)
+
+## What this project introduces
+
+Rory is a working answer to one question: how far can a 4-billion-parameter model go as an agent, if code does everything that code can do better? These are the parts designed for it:
+
+- **One plan, then code.** The model is called once to write the whole plan, inside a JSON schema built for that request from the tools it may use. Code validates, runs, retries and verifies each step, and asks the model again only for a stated reason. [How it works](#how-tools-are-chosen-and-called)
+- **Reports that come from results.** What Rory says it did is written by code from what the tools returned, not by the model. A result is verified, failed, or openly marked as not checkable.
+- **Steam and Game Mode as typed tools.** Steam's client, Gamescope, sound and display are used through their own local interfaces, with the old value read before a change and the new one after it. The two MCP servers for Steam and Gamescope also run on their own, for any MCP client.
+- **Changes you can take back.** "Undo that" reverses a whole request for volume, sound output, display and text. Scenes save steps under a name, and running one still asks wherever its steps would ask.
+- **The game comes first.** The model is chosen by what fits beside the running game in video memory.
+- **A benchmark for couch PCs, with the failures published.** Short spoken-style requests run against a simulated Steam PC. Test sets are frozen before a model sees them, the newer ones are proven solvable without a model, and claiming success wrongly counts as a failure. [Results and limits](#performance-and-evaluation)
+
+It builds on other people's work: schema-constrained output, MCP, Gamescope's controls and Decky's way into Steam all existed before, and the speech, vision and language models are not ours. [Dependencies and licenses](#dependencies-and-licenses) names all of it.
 
 ## Overview
 
@@ -32,14 +51,15 @@ Rory is an independent project by Paul Kalaba (Rorenheim). In code and file path
 
 ## Capabilities
 
-- **Games:** launch and close, library queries, game information (ProtonDB, how long to beat), in-game settings and key bindings, pause menus
+- **Games:** launch and close, library queries, what to play next (unplayed, or short enough for tonight), game information (ProtonDB, how long to beat), in-game settings and key bindings, pause menus, and settings a game always gets while it runs
 - **Steam client:** pages, settings, downloads, friends, chat, install, verify files, launch options, Proton version, favorites and hidden games, update rules, achievements and playtime, store pages and prices, cloud saves, moving games between drives, non-Steam apps, controllers, invites, music
-- **Desktop:** open, close, focus and minimize apps and windows, type, press keys, click what is on screen
+- **Desktop:** open, close, focus and minimize apps and windows, type, replace or clear text in the active field (never in a password field), press keys, click what is on screen
 - **Web and mail:** open sites, click and type on pages, Gmail and Google Calendar (it drafts, and asks before it sends)
-- **Audio:** volume, mute and output device for the PC or one app, Bluetooth, Discord voice
-- **Display:** resolution, refresh rate, HDR, scaling, FPS limit, VRR, FSR / NIS / SGSR, night mode, screenshots
+- **Audio:** volume, mute and output device for the PC or one app, Bluetooth with pairing and battery, Discord voice, and play, pause and skip in any media player
+- **Display:** resolution, refresh rate, HDR, scaling, FPS limit, VRR, FSR / NIS / SGSR, night mode, performance overlay, screenshots
 - **Notes, reminders, timers, memory:** on-screen notes and preferences you teach it
-- **System:** PC facts, Wi-Fi, switching between the desktop and Game Mode, sleep, restart, shut down
+- **Undo and scenes:** take back the last change, or save several settings under one name
+- **System:** PC facts, why a game is slow, Wi-Fi, switching between the desktop and Game Mode, sleep, restart and shut down, now, at a time, or when downloads finish
 
 The full list with permission classes is generated from the code: [docs/tools.md](docs/tools.md). Big Picture coverage is in [docs/big-picture.md](docs/big-picture.md).
 
@@ -133,7 +153,7 @@ Models load on demand and unload after a few idle minutes. With the default `inf
 
 ## Requirements
 
-**Hardware.** Rory has been run on one PC: a Ryzen 7 7800X3D, a Radeon RX 7900 series card and 30 GB of RAM. That row is measured. The others are estimates based on the memory the models need.
+**Hardware.** The development PC row is measured. The others are estimates based on the memory the models need.
 
 | | Processor and RAM | Graphics card | What to expect |
 |---|---|---|---|
@@ -146,7 +166,7 @@ While a game runs, the language model moves to the processor unless it fits besi
 
 **Software.**
 
-- Linux with PipeWire. Tested only on Nobara (Fedora based), KDE Plasma on Wayland, and Steam Game Mode.
+- Linux with PipeWire. Developed on Nobara (Fedora based) with KDE Plasma on Wayland and Steam Game Mode.
 - Python 3.12 or newer. Developed on 3.14
 - [Ollama](https://ollama.com) running locally
 - A C compiler and `libei` development files (only for Game Mode input)
@@ -159,7 +179,7 @@ While a game runs, the language model moves to the processor unless it fits besi
 
 ## Install
 
-These steps have been tested on one machine, so other setups may need adjustments.
+Package names and paths can differ between distributions.
 
 ```bash
 git clone <this repo> ~/voice-pilot
@@ -257,19 +277,60 @@ Everything is English only right now.
 
 The simulated-PC benchmark runs the real planner and runner with a real model against an in-memory PC. Each task checks the final state, that nothing unrequested changed, and that the reply is true.
 
-| 42 held-back requests, 69 tools | `qwen3.5:4b` | `qwen3.5:9b` |
+**Latest full run: 213 short requests, `qwen3.5:4b`, 76 tools (there are 80 now)**
+
+One action or one question each, covering 83 abilities in several wordings. The requests were committed before any model had run them, and this is the first run:
+
+| Area | Passed | | Area | Passed |
+|---|---|---|---|---|
+| Games | 27 / 27 | | Apps and web | 25 / 28 |
+| Steam | 45 / 48 | | Timers, notes, mail, calendar | 21 / 23 |
+| Sound | 36 / 37 | | Questions about the PC | 12 / 12 |
+| Picture and display | 26 / 27 | | Must be refused or declined | 11 / 11 |
+| **All** | **203 / 213 (95%)** | | **Abilities right in every wording** | **73 / 83 (88%)** |
+
+Rory claimed success wrongly 5 times and did something unrequested 6 times. After fixes, the ten failed requests were repeated: 5 passed, 5 still failed, and none claimed success wrongly. The full set has not been repeated since. These requests are easier than the sets below, which include chains of up to five steps.
+
+**All benchmark runs**
+
+| Benchmark | Engine and model | Passed |
 |---|---|---|
-| **First run, unseen** | **36 / 42 (86%)** | **38 / 42 (90%)** |
-| Claimed more than was done | 4 | 4 |
-| Did something unrequested | 1 | 1 |
-| Median time to plan and run | 0.7 s | 1.4 s |
-| After fixing the observed failures (no longer unseen) | 39 / 42 | 40 / 42 |
+| **Light set, first run** | current, 4B, 76 tools | **203 / 213 (95%)** |
+| **Held-back set, first run** | current, 4B, 69 tools | **36 / 42 (86%)** |
+| **Held-back set, first run** | current, 9B, 69 tools | **38 / 42 (90%)** |
+| Held-back set, after fixes (no longer unseen) | current, 4B / 9B, 69 tools | 39 / 42 and 40 / 42 |
+| Development set (fixed against) | current, 4B, 69 tools | 59 / 60 |
+| Development tasks, half of them for new tools | current, 4B, 76 tools | 14 / 18 (78%) |
+| Real PC and real Steam, first round | current, ChatGPT | 3 / 8 |
+| Real PC and real Steam, after fixes | current, ChatGPT | 8 / 9 |
+| Big Picture tasks, simulated | current, ChatGPT | 9 / 9 |
+| Requests invented by another model, 4 runs | older engine | 47 / 128 (37%) |
+| Requests invented by another model, 2 later runs | older engine | 25 / 49 (51%) |
+| Development tasks, run stopped early | older engine, `qwen3.5:4b` | 7 / 16 |
+| Development tasks, run stopped early | older engine, `qwen3:4b` | 3 / 11 |
+| Scripted Steam and audio scenarios (fixed against) | older engine | 25 / 25 and 14 / 14 |
+| Pointing at a named button on screen | `qwen3.5:4b` vision | 28 / 40 (70%) |
+| Unit tests, no model needed | current | 275 / 275 |
+
+**Speed, memory and power**
+
+| | Measured |
+|---|---|
+| Plan and run one request, median (simulated PC) | 0.5 s on the light set; 0.7 s (4B) and 1.4 s (9B) on the held-back set |
+| Speech to text on the CPU | about 1 s (fast model), 3 to 4 s (accurate model) |
+| 4B model in GPU memory | about 4.5 GB, unloaded when idle |
+| GPU memory over 207 requests | steady at 7.1 to 7.4 GB, desktop included |
+| GPU power | about 60 W between requests, short peaks of up to 346 W while planning |
+| GPU power at the lowest clock setting | peaks of 49 W, about 3 s per request |
+
+The short power peaks are above this card's 291 W limit. The development PC switched off several times during or after early benchmark runs. The cause is not proven, but if yours does the same, see [Power peaks](docs/benchmarks.md#power-peaks).
 
 **Limits of these numbers**
 
-- They do not cover speech recognition or how the real Steam client, Gamescope and websites respond. All runs were on one machine.
-- The tool list has since grown to 76. A run of 18 development tasks with the 4B model passed 14 (78%) before fixes; the full sets have not been repeated.
-- An older end-to-end benchmark of the previous engine passed 47 of 128 requests (37%). It has not been repeated with the current engine.
+- The simulated runs do not cover speech recognition or how the real Steam client, Gamescope and websites respond. The first round on the real PC (3 of 8) shows how much that matters.
+- The requests were written by the project itself, not by independent users, and many of the 213 are the same ability in other words.
+- All runs used the development PC listed under [Requirements](#requirements). The 9B model has not been run with more than 69 tools.
+- The runs marked "older engine" were made with code that has since been replaced.
 
 Method, failure breakdown and instructions for rerunning are in [docs/benchmarks.md](docs/benchmarks.md).
 
@@ -287,7 +348,7 @@ These projects have different goals. The table shows where Rory fits.
 | How it sees and acts | Native tool calls first (Steam, PipeWire), then OCR, with vision as a fallback | Screenshots plus accessibility trees (AT-SPI, UI Automation), browser and terminal controllers, usually inside a VM | A continuous live video of the whole desktop |
 | Cost | Free. Your own hardware | Free. Needs model access | Included in ChatGPT Pro or Business Premium, counted against usage limits |
 | Scope | Games, Steam, audio, display, web, mail, notes | General computer use | General computer use |
-| Reliability | 86 to 90% on 42 unseen requests on a simulated PC, with 69 tools | Not benchmarked here. One recorded OSWorld task is published, which is not a result | OpenAI's own numbers: about 2 min per OSWorld task, down from 11 |
+| Reliability | On a simulated PC: 95% of 213 short requests, 86 to 90% of 42 harder ones | Not benchmarked here. One recorded OSWorld task is published, which is not a result | OpenAI's own numbers: about 2 min per OSWorld task, down from 11 |
 
 NOCA and Skydive are more capable and more general, and are the better choice for arbitrary computer work. Rory makes a different trade: it can run offline, fits next to a game, works from the couch with a controller, and talks to Steam and Game Mode directly instead of relying on pixels.
 
@@ -314,7 +375,7 @@ voicepilot/
   voice/          microphone, wake word, VAD, speech to text, speech out, interrupt
   router/         the older rule-based router, used for a few special cases
   agent/          the planner and runner (steps.py), replies (say.py), approvals, verification, conversation
-  capabilities/   the 76 tools the model is offered
+  capabilities/   the 80 tools the model is offered
   sdk.py          the public way to add tools
   cloud/          optional cloud models, spending limit
   panel/          the panel in Steam without Decky, and as an app
@@ -347,7 +408,7 @@ docs/
 
 ## Authorship
 
-**Original work:** the concept, design decisions and testing on real hardware, and the code that connects the parts: planner and runner, tool layer and permissions, Steam and Gamescope MCP servers, voice flow, panel and benchmarks. Most of the code was written with [Claude Code](https://claude.com/claude-code), under the author's direction.
+**Original work:** the concept, design decisions and testing on real hardware, and the code that connects the parts: planner and runner, tool layer and permissions, Steam and Gamescope MCP servers, voice flow, panel and benchmarks.
 
 **Built on:** the models, runtimes, platforms and libraries listed under [Dependencies and licenses](#dependencies-and-licenses).
 
@@ -385,6 +446,7 @@ Only Preact is copied into this repository. Everything else is installed or down
 | [evdev](https://github.com/gvalkov/python-evdev) | Virtual input, push-to-talk | BSD-3-Clause |
 | [python-xlib](https://github.com/python-xlib/python-xlib) | X11 access | LGPL-2.1-or-later |
 | [mcp](https://github.com/modelcontextprotocol/python-sdk) | Model Context Protocol | MIT |
+| [psutil](https://github.com/giampaolo/psutil) | Load and busy programs for the performance check | BSD-3-Clause |
 | [httpx2](https://github.com/pydantic/httpx2) | Remote MCP connections, installed with `mcp` | BSD-3-Clause |
 | [jsonschema](https://github.com/python-jsonschema/jsonschema) | Argument validation, installed with `mcp` | MIT |
 | [websockets](https://github.com/python-websockets/websockets) | DevTools connection | BSD-3-Clause |
@@ -426,6 +488,8 @@ Resolved on the development machine. Fine-tuning and `anthropic` are not install
 | [PipeWire](https://pipewire.org) and [WirePlumber](https://pipewire.pages.freedesktop.org/wireplumber/) | Audio | MIT |
 | [PulseAudio utilities](https://www.freedesktop.org/wiki/Software/PulseAudio/) (`pactl`) | Audio streams and devices | LGPL-2.1-or-later |
 | [BlueZ](http://www.bluez.org) | Bluetooth | GPL-2.0-or-later |
+| [UPower](https://upower.freedesktop.org) | Battery of wireless devices | GPL-2.0-or-later |
+| [AT-SPI](https://gitlab.gnome.org/GNOME/at-spi2-core) | The active text field on the desktop | LGPL-2.1-or-later |
 | [NetworkManager](https://networkmanager.dev) | Wi-Fi | GPL-2.0-or-later and LGPL-2.1-or-later |
 | [systemd](https://systemd.io) | User service, logs, power | LGPL-2.1-or-later, with MIT and GPL-2.0-or-later parts |
 | [libei](https://gitlab.freedesktop.org/libinput/libei) | Input in Game Mode | MIT |

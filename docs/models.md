@@ -1,6 +1,6 @@
 # Recommended models
 
-All of these are what I actually use or have tried on one PC (Ryzen 7 7800X3D, Radeon RX 7900 series, 30 GB RAM). I haven't tested smaller hardware.
+These are the models I use or have tried, on a Ryzen 7 7800X3D with a Radeon RX 7900 series card and 30 GB RAM. Speed and memory headroom will differ on other hardware.
 
 Check each model's license yourself before you use it. The Qwen, Qwen3-VL and Gemma 4 builds I pulled show Apache-2.0 in `ollama show --license`. The Holo build showed no license at all. That can change, so look again.
 

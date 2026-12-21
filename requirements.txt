@@ -12,6 +12,7 @@ evdev                      # virtual keyboard and mouse (uinput), push-to-talk d
 python-xlib                # X11 helpers
 PyGObject                  # GLib / Gio (system package recommended)
 pycairo                    # progress pill drawing (system package recommended)
+psutil                     # load and busy programs for "why is it slow"
 dbus-python                # Bluetooth, desktop services (system package recommended)
 
 # Screen

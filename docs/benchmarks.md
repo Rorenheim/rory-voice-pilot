@@ -2,7 +2,7 @@
 
 I'd rather you see the bad numbers here than find them yourself.
 
-All runs are on one machine: AMD Ryzen 7 7800X3D, 30 GB RAM, a Radeon RX 7900 series GPU, Nobara Linux, KDE Plasma on Wayland, Ollama for the language models. Nothing here has been run on any other hardware. Numbers from other people's machines will differ.
+Test setup: AMD Ryzen 7 7800X3D, 30 GB RAM, a Radeon RX 7900 series GPU, Nobara Linux, KDE Plasma on Wayland, Ollama for the language models. Results on other hardware will differ.
 
 ## Read this first
 
@@ -14,6 +14,27 @@ There are three kinds of benchmark in this repo, and they say different things.
 - **Held-out** (`bench.heldout`). Another, bigger local model invents new requests from a random seed every run. I never edit the cases and I don't tune against them. Outcome rules plus a judge model score the result. It is the broadest one, and the slowest.
 
 The last two are **dry runs**: read-only tools run for real, anything that changes your machine is faked and recorded.
+
+## Light set
+
+213 short requests over 83 abilities, one action or question each (`bench/sim_light.py`). A unit test proves without a model that every ability can be done on the simulated PC, and that no task counts as done before anything happened. The set was committed (`19820fa`) before any model had run it. First run on 2026-12-21, `qwen3.5:4b`, 76 tools: **203 of 213 (95%)**, 73 of 83 abilities right in every wording, 5 false claims of success, 6 unrequested changes, 1.2 model calls per request.
+
+| Request | What went wrong in the first run | After fixes |
+|---|---|---|
+| open steam settings | Tried to change a setting, and said it had | passes |
+| mark Cuphead as a favorite | Also opened the game's page | passes |
+| run Hades with GE-Proton | Also started the game | fails the same way |
+| connect my earbuds | Didn't see that the Pixel Buds are earbuds | fails the same way |
+| limit the game to 40 frames per second | Set a limit of 1, and said it was done | passes |
+| start the browser | Looked for Firefox, which wasn't installed | passes |
+| look up good Hades builds online | Opened the store page | fails, and says so |
+| write good game where my cursor is | Saved a note | fails, and says so |
+| forget the reminder about the laundry | Saved a preference instead | passes |
+| what do I have today | Looked up game progress, not the calendar | fails, and says so |
+
+Only these ten were repeated after the fixes, not the whole set. From here on the set is no longer unseen.
+
+The GPU was switched to its lowest clock setting about a third of the way through. That doesn't change the answers but makes them slower, so the speed (median 0.5 s) is from the first 64 requests only.
 
 ## Simulated PC
 
@@ -35,13 +56,15 @@ The dev set has since grown to 60 tasks. The last complete run was the 4B with 5
 
 **With 76 tools.** Later that day seven tools were added, and I ran 18 dev tasks with `qwen3.5:4b`, nine of them new ones for the new tools: **14 of 18 (78%)**, with 1 "said done, wasn't", 2 unasked changes, median 0.8 s. After fixes, I repeated only the four failures: three passed, and the fourth (a chain of four) did three parts and said it couldn't work out the last. A further fix for that one is covered by unit tests only. These 18 are too few, and too much about the new tools, to compare with the table above. The 9B has not been run with 76 tools.
 
-For comparison, the engine before this one passed 5 of the first 14 dev tasks with `qwen3.5:4b`. I stopped that run there because it was slow and heavy on the GPU.
+For comparison, the engine before this one passed 5 of the first 14 dev tasks with `qwen3.5:4b`. The saved run holds two more tasks, both passed: 7 of 16. With `qwen3:4b` it passed 3 of 11. I stopped both early because they were slow and heavy on the GPU.
 
 What a simulated PC can't tell you: whether Steam, Gamescope or a web page really reacts, whether speech was understood, and how a request I didn't think of goes.
 
 ## Held-out results
 
-These are from the engine before this one, which is no longer in the code. I haven't repeated them since.
+These are from older engines, which are no longer in the code. I haven't repeated them since.
+
+Two more runs later that evening, seeds 5151 and 5152, passed 9 of 24 and 16 of 25 (together 25 of 49, 51%). They are not in the breakdown below, which covers the first four.
 
 Four runs, seeds 11, 77, 4242 and 9137, 128 requests in total. Cases were written by `qwen3.8:27b` (the default `VP_HELDOUT_MODEL`).
 
@@ -118,6 +141,26 @@ From the comments in `core/config.py` and the commit messages. These are my own 
 
 I have **not** measured what Rory costs your frame rate in any particular game. The design aims at not hurting it (see [architecture](architecture.md#memory-policy)), but I haven't put numbers on it.
 
+## Power peaks
+
+My PC has switched off several times during or right after model runs. I haven't proven why. What I measured on the Radeon RX 7900 series card, whose limit is 291 W:
+
+| Setting | Highest reading | Speed |
+|---|---|---|
+| Default | 326 to 346 W, for less than a second per request | about 0.5 s per request |
+| Power limit lowered to 261 W | 346 W, no better | the same |
+| Prompt fed in smaller pieces (`num_batch` 16) | 312 W | three times slower to plan |
+| Lowest clock setting | 49 W | about 3 s per request |
+
+These are the driver's own readings, sampled 20 times a second, so even shorter spikes don't show. The lowest clock setting slows down everything on the GPU, so it is for benchmarks, not for playing. On an AMD card (`card1` may be another number on your PC):
+
+```bash
+echo low  | sudo tee /sys/class/drm/card1/device/power_dpm_force_performance_level   # before
+echo auto | sudo tee /sys/class/drm/card1/device/power_dpm_force_performance_level   # after
+```
+
+The simulated benchmark watches power, heat and memory (`bench/guard.py`), stops with its results saved if memory keeps growing or the GPU gets too hot, and unloads the model at the end.
+
 ## How to run them
 
 The benchmarks wait for an idle PC before starting, because they load the GPU for minutes. The held-out one saves its cases and results to `~/.local/share/voice-pilot/bench/`. Early on, running two at once powered my PC off. `VP_BENCH_FORCE=1` skips the wait. I'd not use it. My PC has lost power several times during or right after model runs; I suspect sudden GPU load, but haven't proven it. The benchmarks therefore pause between calls and use one model at a time. They never use a cloud model, whatever your settings say.
@@ -126,6 +169,7 @@ The benchmarks wait for an idle PC before starting, because they load the GPU fo
 tests/run.sh                                               # unit tests, a few seconds
 
 python3 -m voicepilot.bench.sim --split dev --model qwen3.5:4b   # a few minutes
+python3 -m voicepilot.bench.sim --split light --model qwen3.5:4b --out light.json --resume   # goes on where it stopped
 
 python3 -m voicepilot.bench.steam   [-k NAME] [-v] [--model NAME]
 python3 -m voicepilot.bench.audio   [-k NAME] [-v] [--model NAME]

@@ -9,7 +9,7 @@ license-files = ["LICENSE", "NOTICE", "LICENSES/*"]
 authors = [{ name = "Paul Kalaba (Rorenheim)" }]
 dependencies = [
   "vosk", "onnxruntime", "numpy",
-  "evdev", "python-xlib",
+  "evdev", "python-xlib", "psutil",
   "pillow", "rapidocr-onnxruntime",
   "mcp", "websockets",
 ]

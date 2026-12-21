@@ -11,8 +11,6 @@ Everything in `voicepilot/` (except the two Preact files), `decky-plugin/`, `sys
 - Code: Apache License 2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
 - Documentation (README.md and `docs/`): CC BY 4.0. See [LICENSES/CC-BY-4.0.txt](LICENSES/CC-BY-4.0.txt).
 
-Most of the code was written with Claude Code. Whether and how copyright applies to AI-assisted code differs between countries. I'm releasing it under these licenses either way.
-
 `tests/fixtures/steam_settings.json` holds names of Steam's settings pages, so that the tests can check they are found. Those names are Valve's.
 
 The logo, `decky-plugin/assets/logo.png`, was made for this project with Claude (Anthropic), an AI assistant. As far as I hold rights in it, it is under the same Apache License 2.0 as the code. In some countries nobody can hold copyright in a picture made by AI.
@@ -47,6 +45,7 @@ About espeak-ng: Piper's release bundles it under GPL-3.0. Rory doesn't link to 
 |---|---|
 | numpy | BSD-3-Clause, with some 0BSD, MIT, Zlib, CC0 parts |
 | evdev | BSD-3-Clause |
+| psutil | BSD-3-Clause |
 | websockets | BSD-3-Clause |
 | Pillow | MIT-CMU (HPND) |
 | dbus-python | MIT |
@@ -67,7 +66,7 @@ The LGPL packages are used as installed libraries and are not copied into this r
 
 - **Steam, Steam Big Picture and Game Mode, Gamescope** (Valve). Rory talks to Steam through its local web interface and to Gamescope through its X11 atoms. It is not made or endorsed by Valve. Gamescope is BSD-2-Clause.
 - **Decky Loader** (SteamDeckHomebrew). The plugin is built for it. <https://github.com/SteamDeckHomebrew/decky-loader>, GPL-2.0 for the loader itself.
-- **PipeWire**, **BlueZ**, **KDE Plasma and KWin**, **Chrome / Chromium DevTools Protocol**, **ProtonDB**, **HowLongToBeat** and the **Steam store search** (read through their public web pages; these are not official interfaces and may change or be closed), **Google Gmail and Calendar** (through the browser). Not affiliated with any of them.
+- **PipeWire**, **BlueZ**, **UPower**, **AT-SPI**, media players through **MPRIS**, **KDE Plasma and KWin**, **Chrome / Chromium DevTools Protocol**, **ProtonDB**, **HowLongToBeat** and the **Steam store search** (read through their public web pages; these are not official interfaces and may change or be closed), **Google Gmail and Calendar** (through the browser). Not affiliated with any of them.
 
 "Steam", "Steam Deck" and "Valve" belong to Valve Corporation. "Qwen" belongs to Alibaba Cloud. "Gemma" and "Google" belong to Google. "Claude" belongs to Anthropic. "ChatGPT", "Codex" and "Skydive" belong to OpenAI. "NVIDIA" belongs to NVIDIA. "Discord", "KDE" and other names belong to their owners. Names are used only to say what Rory works with.
 

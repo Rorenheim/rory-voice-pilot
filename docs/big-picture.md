@@ -10,7 +10,7 @@ A checklist of common things people do in Steam Big Picture and Game Mode, and w
 | Downloads | "Pause my downloads" | yes |
 | Friends | "Who's online?", "Tell Alex I'm running late" | yes, messages and invites ask first |
 | Achievements and hours | "How many achievements do I have in Cuphead?" | yes |
-| Controller | "Which button opens the menu?", "Turn off the controller" | yes; changing a layout opens Steam's editor |
+| Controller | "Which button opens the menu?", "Turn off the controller", "How much battery does it have?" | yes; changing a layout opens Steam's editor |
 | Quick access and Steam menu | "Open the quick access menu" | yes |
 | Frame limit, VRR, HDR, FSR, night mode | "Limit the FPS to 60" | yes, in Game Mode |
 | TV cuts off the edges | "Set underscan to 10" | yes, in Game Mode |
@@ -21,13 +21,16 @@ A checklist of common things people do in Steam Big Picture and Game Mode, and w
 | Disk space, moving games | "Move Hades to the games drive" | yes, asks first |
 | Cloud saves | "Is Hades synced?" | yes, replacing a save asks first |
 | Start in Big Picture, startup movie | "Start Steam in Big Picture" | through Steam's settings |
-| Sleep, restart, shut down | "Put the PC to sleep" | asks first |
+| Sleep, restart, shut down | "Put the PC to sleep", "Shut down when the downloads are finished" | asks first, and warns a minute before a timer runs out |
+| Performance overlay level | "Show the performance overlay" | yes, in Game Mode; not yet tried on a real TV session |
+| Pairing a new Bluetooth device | "Pair the JBL Flip 6" | asks first; devices that need a code are not supported |
+| Settings per game | "Always run Hades at 60 fps" | FPS limit, HDR and sound output |
+| What to play | "What should I play tonight?" | up to three installed games, with the reason |
 | Desktop or Game Mode | "Switch to the desktop" | asks first |
 | **Not covered** | | |
-| Steam's performance overlay level | | no tool yet |
 | Remote Play: pairing and streaming | | no tool yet |
-| Pairing a new Bluetooth device | | connects known ones only |
 | Switching Steam accounts, family settings | | on purpose |
 | Buying | | on purpose |
+| The current FPS as a number | | Gamescope hands it to one program only, once per session, so Rory leaves it alone |
 
 The simulated benchmark has nine of these as tasks (`bp_...` in `voicepilot/bench/sim_tasks.py`).
