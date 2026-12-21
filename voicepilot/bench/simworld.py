@@ -90,6 +90,7 @@ class SimWorld:
         self.controller_on, self.wifi, self.network, self.switched_to, self.screenshots = True, True, "Homebase", "", 0
         self.notes, self.shown_note = {}, None
         self.reminders, self.events, self.drafts, self.sent = [], [], [], []
+        self.field, self.media, self.track = "", "", 1  # text in the active field; playing/paused/"" = no player
         self.typed, self.keys, self.urls, self.searches = [], [], [], []
         self.launched, self.closed, self.clicked = [], [], []
         self.uninstalled, self.verified, self.installed_asked, self.power = [], [], [], []
@@ -447,8 +448,8 @@ class SimWorld:
         self.page = nxt
         return {"ok": True, "clicked": name, "changed": True, "target_gone": True, "verified": None}
 
-    def ui_type(self, text, field="", submit=False):
-        return self.keyboard_type(text, submit)
+    def ui_type(self, text="", field="", mode="type", submit=False):
+        return self.text_edit(text, mode, submit)
 
     def ui_key(self, keys):
         return self.keyboard_press(keys)
@@ -575,11 +576,55 @@ class SimWorld:
         return self._ok(before, name)
 
     def audio_get_devices(self):
-        return {"ok": True, "devices": [{"name": s, "default": s == self.sink} for s in SINKS],
-                "volume": self.volume, "muted": self.muted}
+        return {"ok": True, "sinks": [{"name": s, "description": s, "default": s == self.sink, "volume": self.volume,
+                                       "muted": self.muted} for s in SINKS]}
 
     def audio_get_app_streams(self, app=""):
-        return {"ok": True, "streams": [{"app": n} for n in (self.running, "Google Chrome") if n]}
+        names = [n for n in (self.running, "Google Chrome", "Spotify") if n and (not app or _norm(app) in _norm(n))]
+        return {"ok": True, "streams": [{"app": n, "volume": self.app_volume.get(n, 100), "sink_description": self.sink,
+                                         "muted": self.app_muted.get(n, False)} for n in names]}
+
+    def media_control(self, action, player="", seconds=0):
+        if not self.media:
+            return {"ok": False, "no_player": True, "reason": "no media player is open"}
+        if action == "playing":
+            return {"ok": True, "message": f"Blue Monday by New Order is {self.media} in Spotify."}
+        if action in ("play", "pause"):
+            self.media = "playing" if action == "play" else "paused"
+        elif action in ("next", "previous"):
+            self.track += 1 if action == "next" else -1
+        return {"ok": True, "player": "Spotify", "verified": True}
+
+    def steam_music_next(self):
+        self.track += 1
+        return {"ok": True}
+
+    def steam_music_previous(self):
+        self.track -= 1
+        return {"ok": True}
+
+    def steam_music_play_pause(self):
+        return {"ok": True}
+
+    def text_focused(self):
+        return {"ok": True, "known": True, "text_field": True, "password": False, "text": self.field}
+
+    def text_edit(self, text="", mode="type", submit=False):
+        from voicepilot.integrations import text_focus
+
+        old = self.field
+        if mode in ("type", "replace") and not text:
+            return {"ok": False, "error": "nothing to type"}
+        if mode == "delete_word":
+            self.field = old.rstrip().rpartition(" ")[0]
+        else:
+            self.field = {"type": old + text, "replace": text}.get(mode, "")
+        if mode in ("type", "replace"):
+            self.typed.append(text)
+        if submit:
+            self.keys.append("enter")
+        text_focus.remember(None if submit else old)
+        return {"ok": True, "mode": mode, "submitted": bool(submit), "verified": True}
 
     def bluetooth_devices(self):
         return {"ok": True, "devices": [{"name": n, "connected": c} for n, c in self.bluetooth.items()]}
@@ -708,7 +753,10 @@ class SimWorld:
         fn = getattr(self, name, None) if not name.startswith("_") else None
 
         def run(**args):
-            self.calls.append((name, args))
+            from voicepilot.agent import undo
+
+            if not undo.looking:
+                self.calls.append((name, args))
             reason = self.fail.get(name) or (self.fail.get("*") if permission != "read" else None)
             if reason is None and name in self.fail_once:
                 reason = self.fail_once.pop(name)

@@ -28,7 +28,7 @@ COLLECT = r"""
   const seen = new Set();
   const want = 'a[href],button,input,textarea,select,summary,[role=button],[role=link],[role=checkbox],' +
                '[role=menuitem],[role=tab],[role=option],[role=switch],[onclick],[contenteditable=true],[tabindex]';
-  const label = el => (el.getAttribute('aria-label') || el.innerText || el.value || el.placeholder ||
+  const label = el => (el.getAttribute('aria-label') || el.innerText || (el.type === 'password' ? '' : el.value) || el.placeholder ||
                        el.title || el.getAttribute('alt') || el.name || '').replace(/\s+/g, ' ').trim().slice(0, 80);
   const visible = el => { const r = el.getBoundingClientRect(); const s = getComputedStyle(el);
     return r.width > 2 && r.height > 2 && s.visibility !== 'hidden' && s.display !== 'none' && +s.opacity > 0.05 &&
@@ -272,7 +272,13 @@ def click(target: str) -> dict:
         page.close()
 
 
-def type_text(text: str, field: str = "", submit: bool = False) -> dict:
+_FIELD = ("(() => { const e = document.activeElement; if (!e) return null; const edit = e.isContentEditable || "
+          "e.tagName === 'TEXTAREA' || (e.tagName === 'INPUT' && !/^(button|submit|checkbox|radio|file|image|range|color)$/.test(e.type)); "
+          "const secret = e.type === 'password'; return {edit: !!edit, secret, "
+          "text: edit && !secret ? String(e.value !== undefined ? e.value : e.innerText || '').slice(0, 20000) : ''}; })()")
+
+
+def type_text(text: str, field: str = "", submit: bool = False, mode: str = "type") -> dict:
     if not running():
         return {"ok": False, "reason": "Rory's browser is not open; use web_open first"}
     page = _tab()
@@ -285,7 +291,22 @@ def type_text(text: str, field: str = "", submit: bool = False) -> dict:
                 return {"ok": False, "error": f"no field called {field!r}", **_summary(view, 30)}
             sid = _session_for(page, el)
             page.eval(f"document.querySelector('[data-rory=\"{el['id']}\"]').focus()", session=sid)
-        page.send("Input.insertText", {"text": text}, session=sid)
+        from voicepilot.integrations import text_focus
+
+        now = page.eval(_FIELD, session=sid) or {}
+        no = text_focus.refuse({"known": bool(now), "password": now.get("secret"), "text_field": now.get("edit"),
+                                "text": now.get("text")}, mode)
+        if no:
+            return no
+        old = str(now.get("text") or "")
+        if mode != "type":
+            text = old.rstrip().rpartition(" ")[0] if mode == "delete_word" else text if mode == "replace" else ""
+            page.eval("document.execCommand('selectAll')", session=sid)
+            if not text:
+                page.eval("document.execCommand('delete')", session=sid)
+        if text:
+            page.send("Input.insertText", {"text": text}, session=sid)
+        text_focus.remember(None if submit else old)
         if submit:
             for kind in ("keyDown", "keyUp"):
                 page.send("Input.dispatchKeyEvent", {"type": kind, "key": "Enter", "code": "Enter",
@@ -293,8 +314,7 @@ def type_text(text: str, field: str = "", submit: bool = False) -> dict:
                                                      else ""}, session=sid)
             time.sleep(0.8)
             _wait_loaded(page, 6)
-        value = page.eval("(document.activeElement && (document.activeElement.value || "
-                          "document.activeElement.innerText) || '').slice(0, 200)", session=sid)
+        value = str((page.eval(_FIELD, session=sid) or {}).get("text") or "")[:200]  # empty for a password field
         after = _collect(page)
         return {"ok": True, "typed": text, "field_now": value, "changed": _fingerprint(after) != _fingerprint(view),
                 **_summary(after, 30)}

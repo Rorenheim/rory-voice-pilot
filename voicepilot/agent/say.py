@@ -45,7 +45,7 @@ TRY = {
     "web_open": "open {site}", "search_web": "search for {query}", "ui_click": "click {target}",
     "web_click": "click {target}", "type_text": "type that", "note": "{action} the note",
     "reminder": "{action} the reminder", "calendar_create": "add {title}", "mail_send": "send the email",
-    "mail_draft": "write the email", "power": "{action} the PC", "screen_task": "{goal}",
+    "mail_draft": "write the email", "power": "{action} the PC", "media": "{action} the music", "undo": "undo that", "screen_task": "{goal}",
 }
 
 
@@ -106,8 +106,18 @@ def _special(name: str, a: dict, result: dict) -> str:
                 "connect": f"Connected to {a.get('network') or 'it'}."}.get(str(a.get("action")), "")
     if name == "session_mode":
         return result.get("message") or f"Switching to {'Game Mode' if a.get('to') == 'game_mode' else 'the desktop'}."
-    if name == "steam_music":
-        return {"next": "Next track.", "previous": "Previous track."}.get(str(a.get("action")), "Done.")
+    if name in ("type_text", "ui_type", "web_type") and a.get("mode") in ("replace", "clear", "delete_word"):
+        return {"replace": f"The text is now \"{a.get('text')}\".", "clear": "The text field is empty.",
+                "delete_word": "Deleted the last word."}[a["mode"]]
+    if name == "media":
+        if a.get("action") == "playing":
+            return result.get("message") or ""
+        where = f" in {result['player']}" if result.get("player") else ""
+        ahead = int(a.get("seconds") or 0)
+        return {"next": f"Next track{where}.", "previous": f"Previous track{where}.", "play": f"Playing{where}.",
+                "pause": f"Paused{where}.", "seek": f"Skipped {'ahead' if ahead >= 0 else 'back'} {abs(ahead)} seconds.",
+                "shuffle_on": "Shuffle is on.", "shuffle_off": "Shuffle is off.",
+                "louder": f"Turned it up{where}.", "quieter": f"Turned it down{where}."}.get(str(a.get("action")), "Done.")
     if name == "note":
         title = str(a.get("title") or "").strip()
         return {"create": "Saved the note" + (f" {title}." if title else "."), "append": f"Added it to {title or 'the note'}.",
@@ -154,6 +164,8 @@ def done(name: str, args: dict, result: dict) -> str:
     if not text:
         message = result.get("message") or result.get("summary")
         text = message if isinstance(message, str) and 3 < len(message) < 240 else "Done."
+    if name in ("type_text", "ui_type", "web_type") and result.get("note"):
+        text += f" {result['note']}"
     if result.get("note") and result.get("verified") is None and "accepted" in str(result.get("check") or ""):
         text += f" {result['note']}"
     return text

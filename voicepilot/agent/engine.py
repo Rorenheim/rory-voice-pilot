@@ -41,6 +41,16 @@ def _set_step(step_id: int, **fields) -> None:
                                                             for v in fields.values()], step_id)
 
 
+HIDDEN = "(not kept: it was meant for a password field)"
+
+
+def forget_words(task_id: int) -> None:
+    """The user dictated into a password field: nothing of what they said stays in the database."""
+    _set_task(task_id, request=HIDDEN, plan=None)
+    store.execute("UPDATE steps SET goal=?, args=NULL, note=NULL, result=NULL WHERE task_id=?", HIDDEN, task_id)
+    store.execute("DELETE FROM events WHERE task_id=?", task_id)
+
+
 def _steps(task_id: int) -> list[dict]:
     return store.rows("SELECT * FROM steps WHERE task_id=? ORDER BY idx", task_id)
 
@@ -404,6 +414,9 @@ def _run_tool(task_id: int, step: dict, t, args: dict, token, progress, tried: d
         if app and hasattr(progress, "set_app"):
             progress.set_app(app)
         progress.stage("acting", _doing(t, args))
+    from voicepilot.agent import undo
+
+    back = undo.before(t, args)
     started = time.monotonic()
     try:
         result = t.run(**args)
@@ -430,6 +443,8 @@ def _run_tool(task_id: int, step: dict, t, args: dict, token, progress, tried: d
     ok = bool(result.get("ok")) and verified is not False
     if ok and t.permission != "read":
         tried.clear()  # the world changed: a call that failed before may work now, and reads are stale
+    if ok:
+        undo.keep(task_id, t, args, back, result)
     tried[key] = "ok" if ok else "failed"
     _event(task_id, "tool", {"step": step["idx"], "tool": t.name, "args": args, "result": result,
                              "seconds": round(time.monotonic() - started, 2)})

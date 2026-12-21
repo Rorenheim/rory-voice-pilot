@@ -2,7 +2,7 @@
 
 Written from the code by `rory tools > docs/tools.md`. Don't edit it by hand.
 
-These are the 76 tools the model is offered, in 12 groups. For each request, code narrows them to the ones that can matter and
+These are the 77 tools the model is offered, in 12 groups. For each request, code narrows them to the ones that can matter and
 that work in the current session, and the model plans with those.
 
 - **looks**: changes nothing.
@@ -55,7 +55,6 @@ Your own tools appear under "plugins" on your PC ([write-a-tool.md](write-a-tool
 | `steam_invite` | asks | Invite a Steam friend to the running game. |
 | `steam_launch_options` | changes | Set a game's launch options ('' clears them). |
 | `steam_message` | asks | Send a Steam chat message to a friend. |
-| `steam_music` | changes | Steam music: play or pause, next or previous track, louder, quieter, shuffle on or off. |
 | `steam_page` | looks | Open a Steam client page: library, store, downloads, friends (the friends list), profile, news, screenshots, settings (tab = a settings tab), or a game's page (game, section = page, properties, controller, achievements, ...). |
 | `steam_proton` | changes | Choose the Proton version (compatibility tool) a game runs with, e.g. 'Proton Experimental' or 'GE-Proton'. version 'default' = Steam's choice. (Which one it uses now: game_details.) |
 | `steam_setting` | changes | Change one of Steam's own settings, in words: startup movie, overlay, Reduce Motion, download limits, notifications, language... |
@@ -74,7 +73,7 @@ Your own tools appear under "plugins" on your PC ([write-a-tool.md](write-a-tool
 | `ui_key` | looks | Press keys on whatever has focus: 'enter', 'esc', 'tab', 'ctrl+l', 'down x3'. Looks again afterwards and reports whether the screen changed. |
 | `ui_look` | looks | Look at the screen now: the focused window and the visible text elements, each with a number and its position (x, y from 0 to 1000). Use before ui_click when you need to see the screen. |
 | `ui_scroll` | looks | Scroll the focused window. direction = up or down; amount = notches (default 5). |
-| `ui_type` | looks | Type text into a field on screen. field = the field's visible label or placeholder to click first (empty = whatever has focus). submit=true presses Enter afterwards. |
+| `ui_type` | looks | Type text into a field on screen. field = the field's visible label or placeholder to click first (empty = whatever has focus). mode = type, or replace, clear or delete_word (the last word) in that field. submit=true presses Enter afterwards. |
 
 ## typing
 
@@ -82,7 +81,7 @@ Your own tools appear under "plugins" on your PC ([write-a-tool.md](write-a-tool
 |---|---|---|
 | `game_chat` | changes | Say something in the running game's text chat: opens chat with the game's chat key, types the text and presses Enter. key = the key that opens chat (Enter, Y, T, ...) only when the user just told you; Rory remembers it per game. team=true for team chat when the game has a separate key. |
 | `press_keys` | changes | Press keys in order: 'enter', 'esc', 'tab', 'ctrl+l', ... |
-| `type_text` | changes | Type text where the focus is now; submit = press Enter after. |
+| `type_text` | changes | The text field that is active now: type text into it, replace all its text, clear it, or delete_word (the last word). submit = press Enter after. |
 
 ## web
 
@@ -93,7 +92,7 @@ Your own tools appear under "plugins" on your PC ([write-a-tool.md](write-a-tool
 | `web_look` | looks | What the browser page shows now: its buttons, links, fields and text, each with a #id (popups and cookie banners included). |
 | `web_open` | changes | Open a website by name or address in the browser. |
 | `web_read` | looks | Read the text of the web page open in the browser (articles, results, mail lists). |
-| `web_type` | changes | Type into a field on the web page: field = its label or #id (empty = the focused one); submit = press Enter after. |
+| `web_type` | changes | Type into a field on the web page: field = its label or #id (empty = the focused one); mode = replace or clear what is in it; submit = press Enter after. |
 
 ## mail
 
@@ -121,6 +120,7 @@ Your own tools appear under "plugins" on your PC ([write-a-tool.md](write-a-tool
 | `audio_state` | looks | Sound devices, the default output, volumes and which apps are playing. |
 | `audio_volume` | changes | Set or change the volume: percent (0-100) when a number is said, or change = up / down; app = one app only (empty = the whole PC). |
 | `bluetooth` | changes; only looks for: list | Bluetooth: list devices, connect or disconnect one. |
+| `media` | changes; only looks for: playing | Music or video that is playing in any player (Spotify, browser, VLC, Steam music): play, pause, next, previous, seek (seconds, negative = back), louder, quieter, or playing = what is on now. player = only that one. |
 
 ## display
 
@@ -148,3 +148,4 @@ Your own tools appear under "plugins" on your PC ([write-a-tool.md](write-a-tool
 | `assistant_what_happened` | looks | What Rory itself did recently in this conversation: each request, the actions it took (tools and arguments) and what it replied. Use it to answer questions about Rory's own behaviour ("why did you…", "what did you just do"); explain from these facts only. |
 | `memory_save_preference` | asks | Remember a preference the user just stated, in their own words: scope = the game or area it applies to, key = what it is about, value = what they want. Use only what the user said in this request. |
 | `memory_search` | looks | Look up what the assistant remembers about a topic. |
+| `undo` | changes | Undo what the last request changed: put the old volume, sound output, display setting or text back. Only when the user says undo, revert or put it back. |

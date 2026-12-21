@@ -145,6 +145,10 @@ def run(text: str, task, progress, trace: dict) -> tuple[bool, str]:
     recent = engine.recent(1)
     if recent:
         trace["task_id"] = recent[0].get("id")
+        if recent[0].get("request") == engine.HIDDEN:  # dictated into a password field: the request log forgets it too
+            for key in ("text", "stt_raw", "resolved", "audio"):
+                if trace.get(key):
+                    trace[key] = engine.HIDDEN
     if not ok:
         from voicepilot.agent import unknown
 

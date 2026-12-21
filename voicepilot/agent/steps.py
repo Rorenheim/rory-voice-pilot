@@ -193,6 +193,8 @@ _ONLY_IF_ASKED = {
     "steam_proton": re.compile(r"\b(proton|compat\w*|wine|ge|version|native|linux)\b", re.I),
     "session_mode": re.compile(r"\b(mode|desktop|session|big picture)\b", re.I),
     "steam_uninstall": re.compile(r"\b(uninstall|remove|delete|get rid|free up)\b", re.I),
+    "undo": re.compile(r"\b(undo|un-do|revert|reverse|restore|put (it|that|them|everything|things) back|(change|turn|switch|set|take) "
+                       r"(it|that|them) back|go back|back to (how|what|the way)|as it was|like before)\b", re.I),
     "mail_send": re.compile(r"\b(send|sent|shoot|fire off|reply|respond)\b", re.I),  # "write an email" is a draft
 }
 # Tools that act on the game they name.
@@ -573,6 +575,10 @@ def run(request: str, source: str, token, progress=None, task_id: int | None = N
     except Cancelled:
         E._set_task(task_id, status="cancelled", finished=store.now())
         raise
+    if any(o["result"].get("secret") for o in job.outcomes):
+        E.forget_words(task_id)
+        E._set_task(task_id, status="failed", result=reply, finished=store.now())
+        return False, reply
     groups = list(dict.fromkeys(by_name[o["tool"]].domain for o in job.outcomes if o["tool"] in by_name))
     E._set_task(task_id, status="done" if ok else "failed", result=reply, finished=store.now(),
                 domain=",".join(groups))

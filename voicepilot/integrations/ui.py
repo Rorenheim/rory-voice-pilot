@@ -180,24 +180,28 @@ def ui_click(target: str, expect: str = "", button: str = "left") -> dict:
 
 
 @tool("ui_type", "input", "Type text into a field on screen. field = the field's visible label or placeholder "
-      "to click first (empty = whatever has focus). submit=true presses Enter afterwards.",
-      {"text": {"type": "string"}, "field": {"type": "string"}, "submit": {"type": "boolean"}}, ["text"])
-def ui_type(text: str, field: str = "", submit: bool = False) -> dict:
-    from voicepilot.control.uinput import devices
+      "to click first (empty = whatever has focus). mode = type, or replace, clear or delete_word (the last word) "
+      "in that field. submit=true presses Enter afterwards.",
+      {"text": {"type": "string"}, "field": {"type": "string"},
+       "mode": {"type": "string", "enum": ["type", "replace", "clear", "delete_word"]}, "submit": {"type": "boolean"}}, ["mode"])
+def ui_type(text: str = "", field: str = "", mode: str = "type", submit: bool = False) -> dict:
+    from voicepilot.integrations import text_focus
     from voicepilot.perceive import ocr
 
     if field:
         clicked = ui_click(field)
         if not clicked.get("ok") and not _candidates(_observe(), field):
             return {"ok": False, "reason": f"I can't find the field '{field}'"}
-    devices.type_text(text)
-    if submit:
-        devices.key("enter")
+        time.sleep(0.2)
+    done = text_focus.text_edit(text, mode, submit)
+    if not done.get("ok") or done.get("verified"):
+        return done
     time.sleep(0.5)
     after = _observe()
     shown = ocr.find(after.words, text[:30]) is not None if text.strip() else None
-    return {"ok": True, "typed": text, "submitted": bool(submit), "text_visible": shown, "focused": _focused(),
-            "verified": shown if not submit else None}
+    if shown:
+        done.pop("note", None)
+    return {**done, "text_visible": shown, "focused": _focused(), "verified": True if shown else None}
 
 
 @tool("ui_key", "input", "Press keys on whatever has focus: 'enter', 'esc', 'tab', 'ctrl+l', 'down x3'. "

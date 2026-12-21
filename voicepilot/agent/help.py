@@ -40,7 +40,6 @@ FEATURES = [
         ("Pause, resume and reorder downloads", "Pause my downloads", ("steam_pause_all_downloads",)),
         ("Install, uninstall, move and verify games (asks first)", "Verify {game}'s game files",
          ("steam_verify_files", "steam_uninstall")),
-        ("Steam music player", "Next song", ("steam_music_next",)),
         ("Friends: who's online, invite, message (asks first)", "Who's online?", ("steam_list_friends",)),
         ("Go offline, check for updates, restart Steam", "Check for Steam updates",
          ("steam_check_for_updates", "steam_set_offline")),

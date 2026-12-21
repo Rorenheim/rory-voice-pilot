@@ -165,7 +165,7 @@ A("site_wiki", ("web_open", {"site": "wikipedia.org"}), lambda w, r: has(w.urls,
 A("search", ("search_web", {"query": "best Hades builds"}), lambda w, r: has(w.searches + w.urls, "hades", "build"),
   {"searches", "urls"}, "google the best Hades builds", "search the web for best Hades builds",
   "look up good Hades builds online", kind="apps")
-A("type", ("type_text", {"text": "good game"}), lambda w, r: has(w.typed, "good game"), {"typed"},
+A("type", ("type_text", {"text": "good game"}), lambda w, r: has(w.typed, "good game"), {"typed", "field"},
   "type good game", "write good game where my cursor is", kind="apps", world={"windows": ["Telegram"]})
 A("keys", ("press_keys", {"keys": "esc"}), lambda w, r: has(w.keys, "esc"), {"keys"},
   "press escape", "hit the escape key", kind="apps")

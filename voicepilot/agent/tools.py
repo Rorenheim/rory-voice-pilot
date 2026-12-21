@@ -143,7 +143,7 @@ def load() -> None:
                    "voicepilot.integrations.desktop", "voicepilot.memory.tools",
                    "voicepilot.notes.tools", "voicepilot.agent.help", "voicepilot.agent.conversation", "voicepilot.integrations.input_tools", "voicepilot.integrations.ui", "voicepilot.integrations.controller_layout", "voicepilot.reminders.tools",
                    "voicepilot.integrations.google_web", "voicepilot.integrations.bluetooth",
-                   "voicepilot.integrations.display", "voicepilot.integrations.network",
+                   "voicepilot.integrations.display", "voicepilot.integrations.media", "voicepilot.integrations.text_focus", "voicepilot.integrations.network",
                    "voicepilot.integrations.session_switch",
                    "voicepilot.integrations.mcp_tools", "voicepilot.integrations.skills_tools",
                    "voicepilot.capabilities"):

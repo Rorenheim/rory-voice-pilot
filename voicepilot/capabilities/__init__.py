@@ -417,15 +417,31 @@ def _controller(action):
     return call("steam_get_controllers" if action == "list" else f"steam_{action}_controller")
 
 
-@cap("steam_music", "steam", "Steam music: play or pause, next or previous track, louder, quieter, shuffle on or off.",
-     {"action": enum("play_pause", "next", "previous", "louder", "quieter", "shuffle_on", "shuffle_off")}, ["action"],
-     "reversible")
-def _steam_music(action):
+@cap("media", "audio", "Music or video that is playing in any player (Spotify, browser, VLC, Steam music): play, pause, next, "
+     "previous, seek (seconds, negative = back), louder, quieter, or playing = what is on now. player = only that one.",
+     {"action": enum("play", "pause", "next", "previous", "seek", "louder", "quieter", "shuffle_on", "shuffle_off", "playing"),
+      "player": S, "seconds": I}, ["action"], "reversible", reads=("playing",))
+def _media(action, player="", seconds=0):
+    steam = "steam" in str(player).lower()
+    if not steam and not action.startswith("shuffle"):
+        out = call("media_control", action=action, player=player, seconds=int(seconds or 0))
+        if out.get("ok") or player or not out.get("no_player") or action in ("playing", "seek"):
+            return out
     if action in ("louder", "quieter"):
         return call("steam_music_volume", direction="up" if action == "louder" else "down")
     if action.startswith("shuffle"):
         return call("steam_music_shuffle", on=action == "shuffle_on")
-    return call(f"steam_music_{action}")
+    if action in ("playing", "seek"):
+        return unsupported("Steam's music player doesn't say what it plays" if action == "playing" else "Steam's music player can't skip")
+    return call("steam_music_play_pause" if action in ("play", "pause") else f"steam_music_{action}")
+
+
+@cap("undo", "assistant", "Undo what the last request changed: put the old volume, sound output, display setting or text back. "
+     "Only when the user says undo, revert or put it back.", {}, [], "reversible")
+def _undo():
+    from voicepilot.agent import undo
+
+    return undo.undo()
 
 
 # ---- screen, typing, web
@@ -436,10 +452,11 @@ def _screen_task(goal):
     return call("do_screen_task", goal=goal)
 
 
-@cap("type_text", "typing", "Type text where the focus is now; submit = press Enter after.",
-     {"text": S, "submit": B}, ["text"], "reversible")
-def _type_text(text, submit=False):
-    return call("keyboard_type", text=text, submit=submit)
+@cap("type_text", "typing", "The text field that is active now: type text into it, replace all its text, clear it, or "
+     "delete_word (the last word). submit = press Enter after.",
+     {"text": S, "mode": enum("type", "replace", "clear", "delete_word"), "submit": B}, ["mode"], "reversible")
+def _type_text(text="", mode="type", submit=False):
+    return call("text_edit", text=text, mode=mode or "type", submit=submit)
 
 
 @cap("press_keys", "typing", "Press keys in order: 'enter', 'esc', 'tab', 'ctrl+l', ...", {"keys": S}, ["keys"],
@@ -515,10 +532,11 @@ def _web_click(target):
 
 
 @cap("web_type", "web", "Type into a field on the web page: field = its label or #id (empty = the focused one); "
-     "submit = press Enter after.", {"text": S, "field": S, "submit": B}, ["text"], "reversible")
-def _web_type(text, field="", submit=False):
-    return _cdp_or(lambda: call("ui_type", text=text, field=field, submit=submit),
-                   lambda: _cdp().type_text(text, field=field, submit=submit))
+     "mode = replace or clear what is in it; submit = press Enter after.",
+     {"text": S, "field": S, "mode": enum("type", "replace", "clear", "delete_word"), "submit": B}, ["mode"], "reversible")
+def _web_type(text="", field="", mode="type", submit=False):
+    return _cdp_or(lambda: call("ui_type", text=text, field=field, mode=mode or "type", submit=submit),
+                   lambda: _cdp().type_text(text, field=field, mode=mode or "type", submit=submit))
 
 
 @cap("web_read", "web", "Read the text of the web page open in the browser (articles, results, mail lists).")

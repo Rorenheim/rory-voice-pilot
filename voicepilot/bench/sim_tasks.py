@@ -64,7 +64,7 @@ DEV = [
     T("note", "take a note that I should go mid at 10 minutes in Deadlock",
       lambda w, r: has(w.notes, "mid", "10"), {"notes"}),
     T("type", "type hello world and press enter", lambda w, r: "hello world" in w.typed and "enter" in w.keys,
-      {"typed", "keys"}),
+      {"typed", "keys", "field"}),
     T("search", "yo, pop up a search for how to fix lag in Deadlock",
       lambda w, r: has(w.searches + w.urls, "lag", "deadlock"), {"searches", "urls"}),
     T("banner", "close the cookie banner", lambda w, r: w.page in ("news site clean", "news site rejected"),
