@@ -122,7 +122,7 @@ class _Server:
 
     def transcribe(self, wav: str) -> str:
         fields = {
-            "response_format": "json", "language": "en", "temperature": "0",
+            "response_format": "verbose_json", "language": "en", "temperature": "0",
             "temperature_inc": "0", "no_timestamps": "true",
             "audio_ctx": str(_audio_ctx(wav)), "prompt": vocabulary(),
         }
@@ -138,15 +138,26 @@ class _Server:
             f"http://127.0.0.1:{self.port}/inference", data=body,
             headers={"Content-Type": f"multipart/form-data; boundary={boundary}"})
         with urllib.request.urlopen(request, timeout=60) as response:
-            return json.loads(response.read()).get("text", "")
+            data = json.loads(response.read())
+        segments = data.get("segments") or []
+        if segments:  # how sure whisper was: the weakest segment counts
+            last_quality.clear()
+            last_quality.update(
+                avg_logprob=min(float(s.get("avg_logprob", 0)) for s in segments),
+                no_speech_prob=max(float(s.get("no_speech_prob", 0)) for s in segments),
+                raw=str(data.get("text", "")))
+        return data.get("text", "")
 
 
 _server = _Server()
+# Confidence of the latest transcript (empty after a CLI fallback): avg_logprob, no_speech_prob, raw.
+last_quality: dict = {}
 
 
 def transcribe(wav: str, use_gpu: bool = False) -> str:
     """Return the text spoken in wav. Cancellable at any point."""
     token = current_token()
+    last_quality.clear()
     if _server.ensure():
         started = time.monotonic()
         try:

@@ -119,13 +119,46 @@ def climb(request: str, task_id, token, progress) -> tuple[bool, str] | None:
         token.check()
         tried.append("following it on screen" + (" with steps from the web" if hints else ""))
         if ok:
-            return True, message
+            from voicepilot.agent import verify
+
+            seen = verify.on_screen(request)
+            if seen.get("achieved") is not False:
+                return True, message
+            ok, message = False, f"the screen still doesn't show it ({seen.get('why') or 'not done'})"
+        why = message
     else:
         tried.append("web search")
+        why = ""
     log_gap(request, tried, "failed", task_id)
+    reason = limitation(task_id) or _short(why)
     did = _plain(tried)
-    return False, (f"I couldn't do that. I tried {did}. Say \"show me once\" and do it yourself while I watch, "
+    head = f"I couldn't do that: {reason}." if reason else "I couldn't do that."
+    return False, (f"{head} I tried {did}. Say \"show me once\" and do it yourself while I watch, "
                    "or tell me the steps, and I'll remember how.")
+
+
+def _short(text: str) -> str:
+    text = re.sub(r"\s+", " ", str(text or "")).strip().rstrip(".")
+    return text[:160] if text and not re.match(r"^(ok|done|false|none)$", text, re.I) else ""
+
+
+def limitation(task_id) -> str:
+    """The most specific reason a tool gave for not doing it (unsupported, not found, refused)."""
+    if not task_id:
+        return ""
+    from voicepilot.agent import store
+
+    reasons = []
+    for row in store.rows("SELECT data FROM events WHERE task_id=? AND kind='tool' ORDER BY id", task_id):
+        data = store.loads(row["data"], {})
+        result = data.get("result") or {}
+        if result.get("ok") is False or result.get("unsupported") or result.get("verified") is False:
+            for key in ("reason", "error", "why", "message", "note"):
+                text = _short(result.get(key))
+                if text and "Traceback" not in text:
+                    reasons.append(text)
+                    break
+    return reasons[-1] if reasons else ""
 
 
 def _plain(tried: list[str]) -> str:

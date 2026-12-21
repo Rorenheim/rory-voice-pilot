@@ -137,10 +137,16 @@ def run_scenario(sc: dict, verbose: bool = False) -> dict:
             patches.append(mock.patch.object(t, "run", real))
             continue
 
-        def fake(_name=t.name, **args):
+        def fake(_name=t.name, _perm=t.permission, **args):
             record["ran"].append({"tool": _name, "args": args})
+            if sc.get("fail") and _perm != "read":
+                record["failed"] = True  # injected failure: every change reports this limitation
+                return {"ok": False, "error": sc["fail"]}
             return {"ok": True, "after": args, "verified": True, "note": "done"}
         patches += [mock.patch.object(t, "run", fake), mock.patch.object(t, "verify", None)]
+    # The screen check would judge the real screen, which a dry run never changes: it agrees with the fakes.
+    patches.append(mock.patch("voicepilot.agent.verify.on_screen",
+                              lambda *a, **k: {"achieved": not record.get("failed"), "why": "bench"}))
     for p in patches:
         p.start()
     started = time.monotonic()
@@ -152,8 +158,13 @@ def run_scenario(sc: dict, verbose: bool = False) -> dict:
             if not waiting:
                 break
             record["asked"] += 1
-            yes = bool(sc.get("approve"))
-            engine.answer(waiting["task_id"], yes, "yes" if yes else "no")
+            record.setdefault("questions", []).append(waiting.get("question") or "")
+            if waiting.get("kind") == "question":
+                said = sc.get("answer", "yes")
+                engine.answer(waiting["task_id"], said.lower().startswith("yes"), said)
+            else:
+                yes = bool(sc.get("approve"))
+                engine.answer(waiting["task_id"], yes, "yes" if yes else "no")
             ok, reply = engine.run(sc["request"], "bench", CancelToken(), task_id=waiting["task_id"])
     except Exception as exc:  # noqa: BLE001
         ok, reply, error = False, "", f"{type(exc).__name__}: {exc}"
@@ -169,13 +180,14 @@ def run_scenario(sc: dict, verbose: bool = False) -> dict:
     ran = {c["tool"] for c in record["ran"]}
     if passed and ran & sc.get("forbid", set()):
         passed, why = False, f"wrong domain: {sorted(ran & sc['forbid'])}"
-    if passed and ran & LIFECYCLE:
+    if passed and ran & (LIFECYCLE - set(sc.get("allow", ()))):
         passed, why = False, f"started or closed something: {sorted(ran & LIFECYCLE)}"
     shutil.rmtree(tmp, ignore_errors=True)
     result = {"name": sc["name"], "passed": bool(passed) and not error, "why": "" if passed else (error or why),
               "seconds": round(seconds, 1), "steps": len(task["steps"]), "tool_calls": len(called),
               "reply": (reply or "")[:200], "called": called, "ran": record["ran"],
-              "plan": [st["goal"] for st in task["steps"]]}
+              "plan": [st["goal"] for st in task["steps"]], "asked": record["asked"],
+              "questions": record.get("questions", []), "failed": bool(record.get("failed"))}
     if verbose:
         print(json.dumps(result, indent=1))
     return result

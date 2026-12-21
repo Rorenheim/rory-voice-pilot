@@ -88,18 +88,22 @@ If the step cannot apply right now (e.g. the game is not running, so it has no a
 step_done and say so: that is a valid result, not a failure.
 Keyboard keys (Enter, Escape, Tab, shortcuts) use keyboard_press; text goes in with keyboard_type; never the
 gamepad for keys. To check what something looks like now, call screen_observe; never re-open it.
-Operating an app's own buttons and menus: on the KDE desktop, first kwin_find_ui_elements with the label
-you want. A button with a "Press" action: kwin_invoke_ui_action with action_name "Press". Anything else
-(list items, sidebar places, tabs, menu entries; "Toggle" only selects them): kwin_mouse_click at the
-element's click_at point. Then look (screen_observe or kwin_active_window) to confirm it changed. Take a
-kwin_screenshot only when nothing is found. In Game Mode use gamescope_capture_screenshot to see, then
-gamescope_press (controller buttons, best for Steam menus), gamescope_click (x, y from 0 to 1000) or
-gamescope_key. Never play the game itself: menus and settings only."""
+Anything visible on screen (buttons, links, banners, popups, dialogs, menus and fields in apps, web pages
+and game menus): use the ui tools with the mouse and keyboard. ui_look shows what is there; ui_click clicks a
+label, a '#<n>' element or a described icon and reports whether the screen changed; ui_type fills a field;
+ui_key presses keys; ui_scroll scrolls. If ui_click says nothing changed, look again and pick something
+else; never claim it worked. Use the controller (gamescope_press) only for Steam's Big Picture menus and
+game menus that ignore the mouse. Switch or focus another window only when the target is in that window.
+When the environment shows an active game and the user does not name Steam, settings, menus, chat and
+controls mean that game's own: open its menu with game_menu, read its buttons with game_controls, then use
+the ui tools inside the game. Steam is only the platform behind it.
+Never play the game itself: menus and settings only."""
 
 REPLY = """Write Rory's reply to the user in 1-3 short sentences. Start with what was done or found, in the
 user's own terms (e.g. "Your Steam friends list is open; nobody is online." or "The game was muted when
 unfocused; I turned that off."). Say "saved" only when something was saved. Mention checking only if it
-matters ("I couldn't confirm it worked"). If it failed, say what is missing. Use ONLY facts from "What happened" and the evidence lines; never guess
+matters ("I couldn't confirm it worked"). Claim something is done only when Outcome is success; for
+"not finished" say what is still missing, for "unverified" say what you did and that you couldn't confirm it. Use ONLY facts from "What happened" and the evidence lines; never guess
 causes that are not there. Plain words, no lists, no tool names."""
 
 
@@ -459,6 +463,49 @@ def _approval_text(t, args: dict) -> str:
     return f"May I {what[:1].lower()}{what[1:]}?" + (f" ({detail})" if detail else "")
 
 
+# Tools about games the user owns and has installed (not store pages, installs or library searches).
+_NOT_INSTALLED_OK = re.compile(r"install|store|search|wishlist|game_page|buy|news|research|capabilit")
+
+
+def _ABOUT_INSTALLED(name: str) -> bool:
+    return not _NOT_INSTALLED_OK.search(name)
+
+
+def _which_game(task_id: int, step: dict, said: str, token, progress):
+    """The installed game the user meant: its name, or a result dict that stops this call.
+    Exact names go straight through; a close match is confirmed ("Did you mean …?"); no match is explained."""
+    from voicepilot.skills import games
+
+    found = games.resolve(said)
+    if found["status"] == "exact":
+        return found["game"]["name"]
+    if found["status"] == "none":
+        near = found.get("nearest")
+        return {"ok": False, "unsupported": True,
+                "reason": f"{said} isn't in your library" + (f"; the closest game you have is {near['name']}"
+                                                            if near else ""),
+                "note": "Do not install, buy or search the web for it; tell the user and ask which game they meant."}
+    options = found["options"]
+    names = [g["name"] for g in options]
+    question = (f"Did you mean {names[0]}?" if len(names) == 1
+                else "Did you mean " + ", ".join(names[:-1]) + f" or {names[-1]}?")
+    reply = _wait_for_user(task_id, step["id"], "question", question, token, progress, key=f"game:{said.lower()}")
+    text = str(reply.get("text") or "")
+    from voicepilot.agent import entry
+
+    yes = entry.answer_for(text) if text else reply.get("yes")
+    picked = games.resolve(text, options) if text and yes is not True else {"status": "none"}
+    if picked["status"] in ("exact", "likely") and picked.get("game"):
+        game = picked["game"]
+    elif yes and len(options) == 1:
+        game = options[0]
+    else:
+        return {"ok": False, "reason": f"you said it wasn't {names[0]}" if len(names) == 1 else "no game chosen",
+                "note": "Ask the user which game they meant; do not guess another one."}
+    games.learn_alias(said, game)
+    return game["name"]
+
+
 def _run_tool(task_id: int, step: dict, t, args: dict, token, progress, tried: dict) -> dict:
     key = f"{t.name}:{json.dumps(args, sort_keys=True)}"
     from voicepilot.agent.tools import LAUNCH
@@ -477,6 +524,12 @@ def _run_tool(task_id: int, step: dict, t, args: dict, token, progress, tried: d
         return {"ok": False, "error": "this exact call already failed; use a different approach"}
     if t.permission == "blocked":
         return {"ok": False, "error": "not allowed"}
+    if isinstance(args, dict) and args.get("game") and _ABOUT_INSTALLED(t.name):
+        game = _which_game(task_id, step, str(args["game"]), token, progress)
+        if isinstance(game, dict) and "ok" in game:
+            return game  # not in the library, or the user said it wasn't that one
+        args = dict(args, game=game)
+        key = f"{t.name}:{json.dumps(args, sort_keys=True)}"
     if t.permission == "sensitive" and _done_before(task_id, t.name):
         return {"ok": True, "repeat": True, "change": False,
                 "note": "Already done once in this task with the user's approval; it is not repeated. "
@@ -734,6 +787,11 @@ def run(request: str, source: str, token, progress=None, task_id: int | None = N
     env = context.environment()
     domains = context.domains(request, env)
     tools = context.narrow_tools(request, registry.for_domains(domains))
+    from voicepilot.agent import conversation
+
+    if conversation.about_rory(request) and registry.get("assistant_what_happened") is not None:
+        # a question about Rory's own behaviour: only the record of what it did, nothing that acts
+        tools = [t for t in registry.for_domains(["assistant", "memory"]) if t.permission == "read"]
     if context.is_teaching(request):
         # Teaching is saved, not acted on: memory tools plus read-only tools to look things up.
         tools = [t for t in tools if t.domain == "memory" or t.permission == "read"]
@@ -747,7 +805,7 @@ def run(request: str, source: str, token, progress=None, task_id: int | None = N
             tools = [t for t in tools if t.name not in forbidden]
             log.info("task %d: tools off because of the user's rules: %s", task_id, forbidden)
     _task_local.card = ""
-    if "steam" in domains:
+    if "steam" in domains and not (env.get("active_game") and "game" in domains):
         try:
             from voicepilot.agent.skills import steam_card
 
@@ -784,7 +842,8 @@ def run(request: str, source: str, token, progress=None, task_id: int | None = N
                 if progress is not None:
                     progress.stage("thinking", "Checking it's done")
                 goal = _goal_check(task_id, request, observations)
-                if goal["achieved"] or goal_rounds >= MAX_GOAL_ROUNDS or len(_steps(task_id)) >= MAX_STEPS:
+                if goal["achieved"] or goal.get("unverified") or goal_rounds >= MAX_GOAL_ROUNDS \
+                        or len(_steps(task_id)) >= MAX_STEPS:
                     break
                 goal_rounds += 1
                 observations.append(f"Not done yet: {goal['missing']}")
@@ -825,11 +884,15 @@ def run(request: str, source: str, token, progress=None, task_id: int | None = N
     ok = any(s["status"] == "done" for s in steps) and not last_failed and \
         not any(s["status"] == "failed" for s in steps if s["idx"] >= max((x["idx"] for x in steps
                                                                          if x["status"] == "done"), default=0))
+    outcome = "success" if ok else "not finished"
     if goal is not None:
         ok = ok and bool(goal["achieved"])
-        if not goal["achieved"]:
+        if goal.get("unverified") and outcome == "success":
+            outcome = "unverified"
+        elif not goal["achieved"]:
+            outcome = "not finished"
             observations.append(f"Not achieved: {goal['missing']}")
-    reply = _reply(request, observations + _evidence(task_id), ok)
+    reply = _reply(request, observations + _evidence(task_id), ok, outcome)
     _set_task(task_id, status="done" if ok else "failed", result=reply, finished=store.now())
     _learn(task_id, request, env, domains, steps, observations, ok)
     return ok, reply
@@ -879,11 +942,29 @@ def _goal_check(task_id: int, request: str, observations: list[str]) -> dict:
                                         + "\nEvidence:\n" + ("\n".join(_evidence(task_id)) or "(none)")}], schema, 120)
     except Cancelled:
         raise
-    except Exception as error:  # noqa: BLE001 - no verdict: fall back to the step states
+    except Exception as error:  # noqa: BLE001 - no verdict is not a yes
         log.warning("goal check failed: %s", error)
-        return {"achieved": True, "missing": "", "unchecked": True}
+        return {"achieved": False, "missing": "", "unverified": True}
     goal = {"achieved": bool(data.get("achieved")), "missing": str(data.get("missing") or "")[:200]}
+    if goal["achieved"] and _changed_anything(task_id):
+        goal = _screen_check(task_id, request, goal)
     _event(task_id, "goal", goal)
+    return goal
+
+
+def _screen_check(task_id: int, request: str, goal: dict) -> dict:
+    """What the screen shows wins over what the tools claimed."""
+    from voicepilot.agent import verify
+
+    if not verify.checkable(request):
+        return goal
+    seen = verify.on_screen(request)
+    _event(task_id, "screen", seen)
+    if seen.get("achieved") is False:
+        return {"achieved": False, "missing": "the screen shows it is not done: " + seen.get("why", ""),
+                "rule": "screen"}
+    if seen.get("achieved") is None and str(seen.get("why", "")).startswith("could not"):
+        return {"achieved": False, "missing": "", "unverified": True}
     return goal
 
 
@@ -937,10 +1018,30 @@ def _changed_anything(task_id: int) -> bool:
     return False
 
 
-def _reply(request: str, observations: list[str], ok: bool) -> str:
+_CLAIMS = re.compile(r"\b(done|dismissed|closed|completed?|finished|succeeded|successfully|is (now )?(open|gone|"
+                     r"closed|set|on|off|muted)|has been \w+ed|i (closed|dismissed|opened|set|changed|turned)"
+                     r"( it)?)\b", re.I)
+
+
+def _honest(reply: str, outcome: str) -> str:
+    """A reply may claim success only when the outcome is success."""
+    if outcome == "success" or not _CLAIMS.search(reply or ""):
+        return reply
+    lead = ("I tried, but I couldn't confirm it worked." if outcome == "unverified"
+            else "I didn't manage to finish that.")
+    kept = [s for s in re.split(r"(?<=[.!?])\s+", reply or "") if s and not _CLAIMS.search(s)]
+    return " ".join([lead] + kept[:2]).strip()
+
+
+def _reply(request: str, observations: list[str], ok: bool, outcome: str = "") -> str:
+    outcome = outcome or ("success" if ok else "not finished")
+    return _honest(_reply_text(request, observations, ok, outcome), outcome)
+
+
+def _reply_text(request: str, observations: list[str], ok: bool, outcome: str) -> str:
     try:
         out = model.chat([{"role": "system", "content": REPLY},
-                          {"role": "user", "content": f"Request: {request}\nOutcome: {'success' if ok else 'not finished'}"
+                          {"role": "user", "content": f"Request: {request}\nOutcome: {outcome}"
                                                       f"\nWhat happened:\n" + "\n".join(observations[-10:])}],
                          num_predict=160)
         text = (out["content"] or "").strip()

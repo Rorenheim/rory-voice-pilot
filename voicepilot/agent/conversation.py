@@ -212,8 +212,46 @@ def resolve(text: str) -> tuple[str, str]:
     kind = str((data or {}).get("kind") or "new")
     if not request or len(request) > 400:
         return text, "new"
+    problem = rewrite_problem(text, request, block())
+    if problem:
+        log.info("conversation: rewrite %r -> %r rejected (%s)", text, request, problem)
+        return text, "new"
     log.info("conversation: %r -> %r (%s)", text, request, kind)
     return request, kind
+
+
+_GLUE = {"a", "an", "the", "it", "its", "that", "this", "these", "those", "there", "here", "them", "him", "her",
+         "his", "their", "they", "he", "she", "one", "ones", "other", "same", "again", "too", "also", "and", "or",
+         "but", "not", "no", "nope", "yes", "do", "did", "does", "done", "don't", "didn't", "you", "your", "i", "me",
+         "my", "we", "us", "our", "to", "in", "on", "at", "of", "for", "with", "from", "by", "up", "out", "is", "are",
+         "was", "were", "be", "been", "so", "then", "now", "just", "please", "ok", "okay", "what", "who", "which",
+         "why", "how", "about", "instead", "actually", "said", "meant", "asked", "want", "wanted", "can", "could",
+         "should", "would", "will", "go", "get", "make", "made", "let", "let's", "hey", "rory", "thing", "something"}
+
+
+def _content(text: str) -> list[str]:
+    return [w for w in re.findall(r"[a-z0-9']+", (text or "").lower()) if w not in _GLUE and len(w) > 1]
+
+
+def _kept(word: str, words: set[str]) -> bool:
+    return any(w == word or (min(len(w), len(word)) >= 4 and (w.startswith(word[:4]) and word.startswith(w[:4])))
+               for w in words)
+
+
+def rewrite_problem(said: str, rewritten: str, thread: str) -> str:
+    """Why a rewrite must not replace the user's words ("" = it is fine):
+    - it dropped something the user named (their own words always win over the conversation), or
+    - it added a name that is neither in the user's words nor anywhere in the conversation."""
+    out_words = set(_content(rewritten))
+    dropped = [w for w in _content(said) if not _kept(w, out_words)]
+    if dropped:
+        return "dropped " + ", ".join(dropped[:3])
+    seen = set(_content(said)) | set(_content(thread))
+    names = re.findall(r"(?<![.!?]\s)(?<!^)\b[A-Z][\w'&-]+", rewritten)
+    invented = [n for n in names if not _kept(n.lower(), seen)]
+    if invented:
+        return "added " + ", ".join(invented[:3])
+    return ""
 
 
 def not_english(text: str) -> bool:
@@ -223,3 +261,42 @@ def not_english(text: str) -> bool:
         return False
     latin = sum(1 for c in letters if "a" <= c.lower() <= "z")
     return latin / len(letters) < 0.6
+
+
+# Questions about Rory's own behaviour are answered from what it actually did, never from general knowledge.
+_ABOUT_ME = re.compile(r"\b(why|what|how|when|did|were|was)\b[^.?!]{0,40}\b(you|rory|u)\b|"
+                       r"\b(you|rory)\b[^.?!]{0,20}\b(just|did|do|doing|done|said|opened|closed)\b", re.I)
+
+
+def about_rory(text: str) -> bool:
+    return bool(_ABOUT_ME.search(text or "")) and bool(re.search(r"\?|^\W*(why|what|how|did|were)\b", text or "",
+                                                                   re.I))
+
+
+def _register() -> None:
+    from voicepilot.agent import tools as registry
+
+    @registry.tool("assistant_what_happened", "assistant",
+                   "What Rory itself did recently in this conversation: each request, the actions it took "
+                   "(tools and arguments) and what it replied. Use it to answer questions about Rory's own "
+                   "behaviour (\"why did you…\", \"what did you just do\"); explain from these facts only.", {}, [])
+    def assistant_what_happened() -> dict:
+        thread = current()
+        turns = [{"user": t["user"], "rory": t["rory"], "ok": t["ok"], "did": t.get("did") or []}
+                 for t in thread.turns]
+        if not turns:
+            try:
+                from voicepilot.agent import engine
+
+                for task in reversed(engine.recent(3)):
+                    turns.append({"user": task.get("request"), "rory": task.get("result"),
+                                  "did": _task_tools(task.get("id"))})
+            except Exception:  # noqa: BLE001
+                pass
+        return {"ok": True, "turns": turns[-6:], "focus": thread.focus}
+
+
+try:
+    _register()
+except Exception:  # noqa: BLE001 - the registry may load later
+    pass

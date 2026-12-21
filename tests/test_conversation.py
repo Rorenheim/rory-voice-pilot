@@ -66,9 +66,10 @@ class ThreadTest(unittest.TestCase):
     def test_followup_is_rewritten_with_the_thread(self):
         self._say("Go to my friends list in Steam", "Opened Steam Friends & Chat settings.")
         with mock.patch("voicepilot.agent.model.json_call",
-                        return_value={"request": "Open my Steam friends list itself", "kind": "correction"}) as call:
+                        return_value={"request": "Open my Steam friends list itself, not the settings tab",
+                                      "kind": "correction"}) as call:
             self.assertEqual(conversation.resolve("Not in settings, but in Steam"),
-                             ("Open my Steam friends list itself", "correction"))
+                             ("Open my Steam friends list itself, not the settings tab", "correction"))
         prompt = call.call_args[0][0][1]["content"]
         self.assertIn("Go to my friends list in Steam", prompt)
 

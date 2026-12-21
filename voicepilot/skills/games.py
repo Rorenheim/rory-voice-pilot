@@ -62,6 +62,95 @@ def candidates(query: str, limit: int = 8) -> list[dict]:
     return [dict(game, score=round(score, 3)) for score, game in scored[:limit]]
 
 
+# ---- resolving a spoken game name ------------------------------------------------------------
+_SOUND = str.maketrans({"d": "t", "b": "p", "g": "k", "c": "k", "q": "k", "z": "s", "v": "f", "w": "u"})
+_ARTICLES = {"the", "a", "an", "game", "my"}
+
+
+def sound_key(text: str) -> str:
+    """A rough sound-alike key: voiced/unvoiced pairs merge, vowels after the first letter drop, word gaps
+    vanish ("that lock" and "deadlock" both become "tlk"). Language-agnostic enough for mishearings."""
+    words = [w for w in _norm(text).split() if w not in _ARTICLES]
+    s = "".join(words).replace("ph", "f").replace("th", "t").replace("ck", "k").replace("x", "ks")
+    s = s.translate(_SOUND)
+    if not s:
+        return ""
+    out = s[0] + re.sub(r"[aeiouy]", "", s[1:])
+    return re.sub(r"(.)\1+", r"\1", out)
+
+
+def _short_name(name: str) -> str:
+    return re.split(r"\s*[:\u2013\u2014-]\s+", name)[0].strip()
+
+
+def _aliases() -> dict[str, str]:
+    """Mishearings the user confirmed: normalized words -> appid."""
+    try:
+        from voicepilot.agent import store
+
+        rows = store.rows("SELECT key, value FROM environment_facts WHERE key LIKE 'speech_alias:%'")
+    except Exception:  # noqa: BLE001 - no memory store yet
+        return {}
+    return {r["key"].split(":", 1)[1]: str(r["value"]) for r in rows}
+
+
+def learn_alias(said: str, game: dict) -> None:
+    """Remember that these words meant this game (after the user confirmed or corrected it)."""
+    key = _norm(said)
+    if not key or key == _norm(game["name"]) or key == _norm(_short_name(game["name"])):
+        return
+    try:
+        from voicepilot.agent import store
+
+        store.execute("INSERT OR REPLACE INTO environment_facts (key, value, source, updated) VALUES (?,?,?,?)",
+                      f"speech_alias:{key}", str(game["appid"]), "confirmed", time.time())
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _similarity(said: str, name: str) -> float:
+    q, n = _norm(said), _norm(name)
+    text = difflib.SequenceMatcher(None, q, n).ratio()
+    words = set(q.split()) - _ARTICLES
+    if words:
+        text = max(text, 0.6 * text + 0.4 * len(words & set(n.split())) / len(words))
+    ks, kn = sound_key(said), sound_key(name)
+    sound = difflib.SequenceMatcher(None, ks, kn).ratio() if ks and kn else 0.0
+    return max(text, 0.9 * sound)
+
+
+def resolve(said: str, library: list[dict] | None = None) -> dict:
+    """What game did the user mean? {"status": exact|likely|ambiguous|none, "game", "options", "nearest"}.
+    Only installed games count; callers decide to launch (exact), ask (likely/ambiguous) or explain (none)."""
+    library = installed() if library is None else library
+    key = _norm(said)
+    if not key:
+        return {"status": "none", "game": None, "options": [], "nearest": None}
+    joined = key.replace(" ", "")
+    for game in library:
+        names = (_norm(game["name"]), _norm(_short_name(game["name"])))
+        if key in names or joined in (n.replace(" ", "") for n in names) or key == str(game.get("appid")):
+            return {"status": "exact", "game": game, "options": [game], "nearest": game}
+    alias = _aliases().get(key) if library is not None else None
+    if alias:
+        hit = next((g for g in library if str(g["appid"]) == alias), None)
+        if hit:
+            return {"status": "exact", "game": hit, "options": [hit], "nearest": hit, "alias": True}
+    scored = sorted(((max(_similarity(said, g["name"]), _similarity(said, _short_name(g["name"]))), g)
+                     for g in library), key=lambda p: p[0], reverse=True)
+    if not scored:
+        return {"status": "none", "game": None, "options": [], "nearest": None}
+    best, game = scored[0]
+    second = scored[1][0] if len(scored) > 1 else 0.0
+    close = [g for score, g in scored[:3] if score >= 0.62 and best - score < 0.08]
+    if best >= 0.62 and len(close) > 1:
+        return {"status": "ambiguous", "game": None, "options": close, "nearest": game, "score": round(best, 2)}
+    if best >= 0.62 and best - second >= 0.08:
+        return {"status": "likely", "game": game, "options": [game], "nearest": game, "score": round(best, 2)}
+    return {"status": "none", "game": None, "options": [], "nearest": game if best >= 0.45 else None,
+            "score": round(best, 2)}
+
+
 def _procs() -> dict[int, tuple[int, str]]:
     """pid -> (ppid, cmdline)"""
     out = {}

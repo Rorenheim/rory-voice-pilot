@@ -126,9 +126,22 @@ def use_engine(text: str) -> bool:
         return True  # Steam goes through the model with the Steam card, never the old regex rules
     if _SEQUENCE.search(text) or len(planner.split(text)) >= 2:
         return True
+    from voicepilot.agent import conversation
+
+    if conversation.about_rory(text):
+        return True  # "why did you close the browser?": answered from what Rory did, by the engine
     if _OWN_STATE.search(text):
         return True  # about this machine or the user's accounts: tools answer it, not general knowledge
-    if rules.match(text) or watch.match(text):
+    rule = rules.match(text)
+    if rule and rule.get("action") in ("open_game", "close_game") and rule.get("game"):
+        from voicepilot.skills import games
+
+        if games.resolve(rule["game"])["status"] != "exact":
+            return True  # not an exact library name: the engine confirms which game first
+    if rule and str(rule.get("action", "")).startswith("steam_setting") and \
+            not re.search(r"\b(settings?|options?|preferences?)\b", text, re.I):
+        return True  # a settings rule fired on words that never asked for settings
+    if rule or watch.match(text):
         return False
     if answers.looks_like_game_fact(text) or answers.looks_like_question(text):
         return False

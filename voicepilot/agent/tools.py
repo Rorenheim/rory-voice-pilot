@@ -124,7 +124,7 @@ def load() -> None:
     for module in ("voicepilot.integrations.audio", "voicepilot.integrations.system",
                    "voicepilot.integrations.steam", "voicepilot.adapters.deadlock",
                    "voicepilot.integrations.desktop", "voicepilot.memory.tools",
-                   "voicepilot.notes.tools", "voicepilot.agent.help", "voicepilot.integrations.input_tools", "voicepilot.reminders.tools",
+                   "voicepilot.notes.tools", "voicepilot.agent.help", "voicepilot.agent.conversation", "voicepilot.integrations.input_tools", "voicepilot.integrations.ui", "voicepilot.integrations.controller_layout", "voicepilot.reminders.tools",
                    "voicepilot.integrations.google_web", "voicepilot.integrations.bluetooth",
                    "voicepilot.integrations.display",
                    "voicepilot.integrations.mcp_tools", "voicepilot.integrations.skills_tools"):

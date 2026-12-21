@@ -53,7 +53,19 @@ def environment() -> dict:
         running = games.running()
         env["running_games"] = [g["name"] for g in running]
     except Exception:  # noqa: BLE001
-        env["running_games"] = []
+        running, env["running_games"] = [], []
+    if running:  # the game is what the user is doing: it comes first, with its controls
+        game = running[0]
+        env["active_game"] = {"name": game["name"], "appid": str(game["appid"]),
+                              "note": "Settings, menus, chat and controls mean this game's own unless Steam is named."}
+        try:
+            from voicepilot.integrations import controller_layout
+
+            controls = controller_layout.summary_text(str(game["appid"]), max_lines=8)
+            if controls:
+                env["active_game"]["controls"] = controls
+        except Exception:  # noqa: BLE001 - no Steam Input layout for this game
+            pass
     try:
         from voicepilot.integrations import audio
 
@@ -101,7 +113,11 @@ def domains(text: str, env: dict) -> list[str]:
         picked.append("game")
     if re.search(r"\b(in[- ]game|game'?s? (settings|options|config)|graphics)\b", text, re.I):
         picked.append("game")
-    # "settings" alone: Steam's unless a game is named or it says in-game
+    playing = bool(env.get("active_game")) and not re.search(r"\bsteam\b", text, re.I)
+    if playing and re.search(r"\b(settings?|options?|menu|pause|controls?|map|chat|graphics|resolution|"
+                             r"audio|volume|sound|keybind\w*|button)\b", text, re.I):
+        picked.append("game")  # while a game runs, its own menus and settings come first
+    # "settings" alone: Steam's unless a game is named, a game is running, or it says in-game
     if re.search(r"\bsettings?\b", text, re.I) and "game" not in picked and "gamescope" not in picked:
         picked.append("steam")
     if "game" in picked or games:
@@ -258,4 +274,16 @@ def gate_lifecycle(request: str, tools: list) -> list:
         allowed |= _LIFECYCLE - _REPAIR_TOOLS
     if _REPAIR_ASKED.search(request or ""):
         allowed |= _REPAIR_TOOLS
-    return [t for t in tools if t.name not in _LIFECYCLE or t.name in allowed]
+    tools = [t for t in tools if t.name not in _LIFECYCLE or t.name in allowed]
+    # Installing and going to the web are offered only when the request asks for them, so a failed
+    # launch or a misheard name never turns into an install dialog or a web search.
+    if not _INSTALL_ASKED.search(request or ""):
+        tools = [t for t in tools if t.name not in ("steam_install", "steam_move_install")]
+    if _LIFECYCLE_ASKED.search(request or "") and not _WEB_ASKED.search(request or ""):
+        tools = [t for t in tools if t.name not in ("web_search", "browser_go")]
+    return tools
+
+
+_INSTALL_ASKED = re.compile(r"\b(install|download|reinstall|move)\b", re.I)
+_WEB_ASKED = re.compile(r"\b(web|internet|online|google|search|look (it )?up|browser|website|site|url|link)\b|"
+                        r"\.[a-z]{2,4}\b", re.I)

@@ -1,0 +1,224 @@
+"""Seeing and using what is on screen with the mouse and keyboard: buttons, banners, dialogs, menus, fields.
+
+One tool does look -> act -> look again, so a small model never has to remember to check:
+  ui_look()                  what is visible now: focused window, numbered text elements
+  ui_click(target, expect)   find target (text, an element number from ui_look, or a description of an
+                             icon), click it, look again, report what changed; retries the next match
+  ui_type(text, field)       click the field first if given, then type
+  ui_key(keys) / ui_scroll   keys and scrolling on whatever has focus
+Finding a target: on screen text (OCR), the accessibility tree on the KDE desktop (kwin-mcp), then the
+vision model for icons and unlabeled controls. Clicks go through Rory's own virtual devices (libei in
+Game Mode, the virtual pointer on the desktop), so they land on the real screen in both sessions.
+No screen-specific recipes live here: the model decides what to click; these tools make it reliable.
+"""
+
+from __future__ import annotations
+
+import logging
+import time
+
+from voicepilot.agent.tools import tool
+
+log = logging.getLogger("voicepilot")
+
+_last: dict = {}  # the latest look: words and observation, so "#3" refers to what the model saw
+
+
+def _observe():
+    from voicepilot.skills.agent import Observation
+
+    obs = Observation()
+    _last.update(obs=obs, words=list(obs.words), at=time.monotonic())
+    return obs
+
+
+def _focused() -> dict:
+    from voicepilot.integrations import input_tools
+
+    win = input_tools.focused_window() or {}
+    return {"app": win.get("cls"), "title": win.get("caption")} if win else {}
+
+
+def _elements(obs, limit: int = 60) -> list[dict]:
+    out = []
+    for i, w in enumerate(obs.words[:limit]):
+        out.append({"n": i, "text": w.text, "x": round(w.cx * 1000), "y": round(w.cy * 1000)})
+    return out
+
+
+@tool("ui_look", "input", "Look at the screen now: the focused window and the visible text elements, each with a "
+      "number and its position (x, y from 0 to 1000). Use before ui_click when you need to see the screen.")
+def ui_look() -> dict:
+    obs = _observe()
+    return {"ok": True, "focused": _focused(), "elements": _elements(obs),
+            "note": "Click with ui_click(target='#<n>') or by its text; icons without text by describing them."}
+
+
+def _logical_size() -> tuple[float, float]:
+    try:
+        from voicepilot.integrations import display
+
+        out = next(o for o in display.display_get().get("outputs", []) if o.get("enabled"))
+        w, h = (int(v) for v in str(out["mode"]).split("@")[0].split("x"))
+        scale = float(out.get("scale") or 1.0)
+        return w / scale, h / scale
+    except Exception:  # noqa: BLE001
+        return 0.0, 0.0
+
+
+def _accessible(target: str) -> list[tuple[float, float, str]]:
+    """Named controls from the accessibility tree (KDE desktop only): (fx, fy, name)."""
+    from voicepilot.agent import tools as registry
+    from voicepilot.integrations import input_tools
+
+    find = registry.get("kwin_find_ui_elements")
+    if find is None or input_tools._session() == "gamescope":
+        return []
+    try:
+        result = find.run(query=target)
+    except Exception:  # noqa: BLE001
+        return []
+    width, height = _logical_size()
+    if not width:
+        return []
+    out = []
+    for el in (result or {}).get("elements") or (result or {}).get("matches") or []:
+        point = el.get("click") or el.get("center")
+        if isinstance(point, dict):
+            x, y = point.get("x"), point.get("y")
+        elif isinstance(point, (list, tuple)) and len(point) == 2:
+            x, y = point
+        else:
+            continue
+        if x is not None and y is not None:
+            out.append((float(x) / width, float(y) / height, str(el.get("name") or target)))
+    return out[:3]
+
+
+def _grounded(obs, target: str) -> list[tuple[float, float, str]]:
+    """Ask the vision model where an icon or unlabeled control is."""
+    from voicepilot.agent import model
+
+    schema = {"type": "object", "properties": {"found": {"type": "boolean"}, "x": {"type": "integer"},
+                                               "y": {"type": "integer"}}, "required": ["found", "x", "y"]}
+    try:
+        data = model.json_call([
+            {"role": "system", "content": "Find one control on the screenshot. Answer its centre as x, y from 0 "
+                                          "(left/top) to 1000 (right/bottom), or found=false if it is not visible."},
+            {"role": "user", "content": f"Control: {target}", "images": [obs.png_b64()]}], schema, 60)
+    except Exception as error:  # noqa: BLE001
+        if type(error).__name__ == "Cancelled":
+            raise
+        return []
+    if not data or not data.get("found"):
+        return []
+    return [(max(0, min(1000, int(data["x"]))) / 1000, max(0, min(1000, int(data["y"]))) / 1000, target)]
+
+
+def _candidates(obs, target: str) -> list[tuple[float, float, str]]:
+    from voicepilot.perceive import ocr
+
+    target = (target or "").strip()
+    if target.startswith("#") and target[1:].isdigit():
+        words = _last.get("words") or obs.words
+        i = int(target[1:])
+        return [(words[i].cx, words[i].cy, words[i].text)] if 0 <= i < len(words) else []
+    out: list[tuple[float, float, str]] = []
+    pool = list(obs.words)
+    for _ in range(3):  # the best text matches, best first
+        hit = ocr.find(pool, target)
+        if hit is None:
+            break
+        out.append((hit.cx, hit.cy, hit.text))
+        pool = [w for w in pool if w is not hit]
+    for item in _accessible(target):
+        if all(abs(item[0] - o[0]) + abs(item[1] - o[1]) > 0.02 for o in out):
+            out.append(item)
+    if not out:
+        out = _grounded(obs, target)
+    return out
+
+
+def _still_there(obs, label: str, at: tuple[float, float]) -> bool:
+    from voicepilot.perceive import ocr
+
+    hit = ocr.find(obs.words, label, near=at)
+    return hit is not None and abs(hit.cx - at[0]) < 0.03 and abs(hit.cy - at[1]) < 0.03
+
+
+@tool("ui_click", "input", "Click something on screen with the mouse: a button, link, banner option, close "
+      "button, menu item or field. target = its visible text (e.g. a button's label), '#<n>' from ui_look, or a "
+      "short description for an icon ('the X in the top right of the popup'). expect = text that should appear "
+      "after the click, if you know it. It looks again afterwards and reports whether the screen changed; "
+      "if nothing changed it tries the next match.",
+      {"target": {"type": "string"}, "expect": {"type": "string"}, "button": {"type": "string"}}, ["target"])
+def ui_click(target: str, expect: str = "", button: str = "left") -> dict:
+    from voicepilot.control.uinput import devices
+    from voicepilot.perceive import ocr
+
+    before = _observe()
+    options = _candidates(before, target)
+    if not options:
+        return {"ok": False, "reason": f"I can't see '{target}' on screen", "focused": _focused(),
+                "elements": _elements(before, 40)}
+    tried = []
+    for fx, fy, label in options[:3]:
+        devices.click(fx, fy, button if button in ("left", "right", "middle") else "left")
+        time.sleep(0.9)
+        after = _observe()
+        changed = after.digest != before.digest
+        gone = not _still_there(after, label, (fx, fy)) if label else None
+        seen = ocr.find(after.words, expect) is not None if expect else None
+        tried.append({"clicked": label, "at": [round(fx * 1000), round(fy * 1000)], "changed": changed})
+        if changed and seen is not False:
+            return {"ok": True, "clicked": label, "changed": True, "target_gone": gone, "expect_seen": seen,
+                    "focused": _focused(), "verified": True if seen else None}
+        before = after
+    return {"ok": False, "reason": f"clicking '{target}' did not change the screen", "tried": tried,
+            "focused": _focused(), "verified": False,
+            "note": "Look again (ui_look) and try a different element, or describe the control differently."}
+
+
+@tool("ui_type", "input", "Type text into a field on screen. field = the field's visible label or placeholder "
+      "to click first (empty = whatever has focus). submit=true presses Enter afterwards.",
+      {"text": {"type": "string"}, "field": {"type": "string"}, "submit": {"type": "boolean"}}, ["text"])
+def ui_type(text: str, field: str = "", submit: bool = False) -> dict:
+    from voicepilot.control.uinput import devices
+    from voicepilot.perceive import ocr
+
+    if field:
+        clicked = ui_click(field)
+        if not clicked.get("ok") and not _candidates(_observe(), field):
+            return {"ok": False, "reason": f"I can't find the field '{field}'"}
+    devices.type_text(text)
+    if submit:
+        devices.key("enter")
+    time.sleep(0.5)
+    after = _observe()
+    shown = ocr.find(after.words, text[:30]) is not None if text.strip() else None
+    return {"ok": True, "typed": text, "submitted": bool(submit), "text_visible": shown, "focused": _focused(),
+            "verified": shown if not submit else None}
+
+
+@tool("ui_key", "input", "Press keys on whatever has focus: 'enter', 'esc', 'tab', 'ctrl+l', 'down x3'. "
+      "Looks again afterwards and reports whether the screen changed.", {"keys": {"type": "string"}}, ["keys"])
+def ui_key(keys: str) -> dict:
+    from voicepilot.integrations import input_tools
+
+    before = _observe()
+    result = input_tools.keyboard_press(keys)
+    time.sleep(0.5)
+    after = _observe()
+    return dict(result or {}, changed=after.digest != before.digest, focused=_focused())
+
+
+@tool("ui_scroll", "input", "Scroll the focused window. direction = up or down; amount = notches (default 5).",
+      {"direction": {"type": "string"}, "amount": {"type": "integer"}}, ["direction"])
+def ui_scroll(direction: str, amount: int = 5) -> dict:
+    from voicepilot.control.uinput import devices
+
+    before = _observe()
+    devices.scroll(0.5, 0.5, -abs(int(amount or 5)) if str(direction).lower().startswith("d") else abs(int(amount or 5)))
+    time.sleep(0.5)
+    after = _observe()
+    return {"ok": True, "changed": after.digest != before.digest, "elements": _elements(after, 40)}
