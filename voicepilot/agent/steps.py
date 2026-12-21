@@ -232,9 +232,21 @@ _STEAM_PAGE = re.compile(r"\b(library|store|downloads?|friends?|news|achievement
                          r"profile|screenshots|settings|page)\b", re.I)
 
 
+_JUST_OPEN = re.compile(r"^\W*(please |can you |could you )*(open|show|go to|bring up)\b[\w' ]*\bsettings( page)?( (of|in) steam)?"
+                        r"( please| for me)?\W*$", re.I)
+_ONLINE = re.compile(r"\b(online|on the (web|internet)|google)\b", re.I)
+_AT_CURSOR = re.compile(r"\bcursor\b", re.I)
+
+
 def _unasked_choice(name: str, args: dict, request: str) -> bool:
     if name in ("window_focus", "app_open") and str(args.get("name") or "").strip().lower() == "steam":
         return bool(_STEAM_PAGE.search(request))  # a page was asked for, not just the window
+    if name == "steam_setting":  # "open steam settings" is a page
+        return bool(_JUST_OPEN.search(request))
+    if name == "steam_store":
+        return bool(_ONLINE.search(request)) and not re.search(r"\b(store|price|cost|steam|buy)\b", request, re.I)
+    if name == "note" and args.get("action") == "create" and _AT_CURSOR.search(request):
+        return True
     asked = _CHOICE_ASKED.get((name, str(args.get("action") or "")))
     return asked is not None and not asked.search(request)
 
@@ -317,6 +329,19 @@ def _clean(args) -> dict:
     return {k: v for k, v in (args or {}).items() if v is not None} if isinstance(args, dict) else {}
 
 
+def _as_said(name: str, args: dict, request: str) -> dict:
+    """What the user said wins over what a small model made of it: "40 frames per second" must not become a limit
+    of 1, and "the browser" is whichever one is installed, not Firefox."""
+    if name == "display_tune" and args.get("setting") != "hdr":
+        said, planned = re.findall(r"\d+", request), re.findall(r"\d+", str(args.get("value") or ""))
+        if len(said) == 1 and planned and planned != said:
+            return {**args, "value": said[0]}
+    if name == "app_open" and re.search(r"\b(the|my|a) (web )?browser\b", request, re.I) \
+            and str(args.get("name") or "").lower() not in request.lower():
+        return {**args, "name": "browser"}
+    return args
+
+
 def plan(request: str, tools: list, background: str, results: list[str], problem: str = "",
          controls=tuple(CONTROL)) -> dict:
     """One planning call. Returns {"parts": [...], "steps": [(tool, args), ...]}."""
@@ -346,6 +371,7 @@ def plan(request: str, tools: list, background: str, results: list[str], problem
             level = _LEVEL.search(request)  # "turn it down to 30" is a level, not a nudge
             if level:
                 step = (step[0], {**{k: v for k, v in step[1].items() if k != "change"}, "percent": int(level.group(1))})
+        step = (step[0], _as_said(*step, request))
         if not steps or steps[-1] != step:  # the same step twice in a row is a stutter
             steps.append(step)
     return {"parts": [str(p).strip() for p in data.get("parts") or [] if str(p).strip()], "steps": steps[:MAX_STEPS]}

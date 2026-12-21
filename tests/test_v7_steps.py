@@ -312,6 +312,35 @@ class AfterTheFirstTestRun(unittest.TestCase):
                              ("switch to big picture", "open_big_picture"), ("take steam back online", "go_online")):
             self.assertIn(action, offered(said)["steam_client"].params["action"]["enum"], said)
 
+    def test_the_number_the_user_said_wins(self):
+        def value(request, setting, planned):
+            return steps._as_said("display_tune", {"setting": setting, "value": planned}, request)["value"]
+        self.assertEqual(value("limit the game to 40 frames per second", "fps_limit", ":-1"), "40")
+        self.assertEqual(value("limit it to 40 fps", "fps_limit", "40 fps"), "40 fps")
+        self.assertEqual(value("remove the fps limit", "fps_limit", "0"), "0")
+        self.assertEqual(value("turn vrr off", "vrr", "off"), "off")
+        self.assertEqual(value("40 fps and brightness 70", "brightness", "70"), "70")
+
+    def test_forgetting_a_reminder_is_not_teaching(self):
+        from voicepilot.agent import context
+        self.assertFalse(context.is_teaching("forget the reminder about the laundry"))
+        for said in ("forget that I like jazz", "forget about my volume preference", "remember that I play inverted"):
+            self.assertTrue(context.is_teaching(said), said)
+
+    def test_the_browser_is_the_installed_one(self):
+        self.assertEqual(steps._as_said("app_open", {"name": "Firefox"}, "start the browser"), {"name": "browser"})
+        self.assertEqual(steps._as_said("app_open", {"name": "Firefox"}, "use firefox as the browser"), {"name": "Firefox"})
+        self.assertEqual(steps._as_said("app_open", {"name": "Discord"}, "open Discord"), {"name": "Discord"})
+
+    def test_look_alike_tools_are_turned_down(self):
+        odd = steps._unasked_choice
+        self.assertTrue(odd("steam_setting", {"change": "x"}, "open steam settings"))
+        self.assertFalse(odd("steam_setting", {"change": "x"}, "turn off the overlay in the steam settings"))
+        self.assertTrue(odd("steam_store", {"game": "Hades"}, "look up good Hades builds online"))
+        self.assertFalse(odd("steam_store", {"game": "Hades"}, "how much is Hades on steam"))
+        self.assertTrue(odd("note", {"action": "create"}, "write good game where my cursor is"))
+        self.assertFalse(odd("note", {"action": "create"}, "write down that I parked on level 2"))
+
     def test_moving_an_apps_sound_does_not_open_the_app(self):
         plan = [("app_open", {"name": "Discord"}), ("audio_output", {"device": "headset", "app": "discord"})]
         self.assertEqual(steps._opened_for_sound(plan, "play Discord on my headset"), plan[:1])

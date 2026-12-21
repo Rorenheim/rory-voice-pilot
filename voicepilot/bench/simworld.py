@@ -773,6 +773,7 @@ class SimWorld:
 
         for p in reversed(self._patches):
             p.stop()
+        store.close(store.DB_PATH)
         store.use(self._old_db)
         shutil.rmtree(self._tmp, ignore_errors=True)
 

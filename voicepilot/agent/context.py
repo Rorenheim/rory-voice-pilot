@@ -136,7 +136,8 @@ def best_match(request: str, tools: list, n: int = 3) -> list:
 
 
 # Tools that start or stop things, offered only when the request asks for that.
-_TEACH = re.compile(r"^\W*(please )?(remember( that)?|from now on|always|never|don'?t ever|forget( that| about)?|"
+_TEACH = re.compile(r"^\W*(please )?(remember( that)?|from now on|always|never|don'?t ever|"
+                    r"forget(?!.*\b(reminder|timer|alarm|note)s?\b)|"
                     r"i prefer|next time|in (the )?future)\b", re.I)
 
 

@@ -92,6 +92,14 @@ def use(path: str) -> None:
     DB_PATH = path
 
 
+def close(path: str) -> None:
+    """Let go of this thread's connection to a file that is about to be deleted (tests, benchmarks)."""
+    conn = getattr(_local, "conns", {}).pop(path, None)
+    if conn is not None:
+        conn.close()
+    _initialized.discard(path)
+
+
 def dumps(value) -> str:
     return json.dumps(value, ensure_ascii=False, default=str)
 
