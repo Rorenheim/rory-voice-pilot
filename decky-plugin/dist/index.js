@@ -458,7 +458,18 @@ function SettingsPage(props) {
     h(PanelSection, { title: "Progress" },
       h(Toggle, { label: "Progress pill", checked: st.hud,
         description: "One live line over the game while Rory works. Off: a toast at the start and the end instead.",
-        onChange: (v) => set({ hud: v }) })),
+        onChange: (v) => set({ hud: v }) }),
+      h(PanelSectionRow, null, h(DropdownItem, {
+        label: "Pill size",
+        rgOptions: [
+          { data: 0.8, label: "Small" },
+          { data: 1.0, label: "TV (default)" },
+          { data: 1.3, label: "Large" },
+          { data: 1.6, label: "Extra large" },
+        ],
+        selectedOption: st.hud_scale || 1.0,
+        onChange: (opt) => set({ hud_scale: opt.data }),
+      }))),
     h(PanelSection, { title: "Performance" },
       h(PanelSectionRow, null, h(DropdownItem, {
         label: "Language model runs on", rgOptions: MODES, selectedOption: st.inference,

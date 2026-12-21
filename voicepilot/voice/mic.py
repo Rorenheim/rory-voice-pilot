@@ -15,7 +15,7 @@ log = logging.getLogger("voicepilot")
 RATE = 16000
 CHUNK_BYTES = 1600  # 50 ms
 CHUNK_S = CHUNK_BYTES / 2 / RATE
-_RING_S = 1.5
+_RING_S = 3.0  # covers the wake phrase for the Whisper check
 
 
 class MicStream:

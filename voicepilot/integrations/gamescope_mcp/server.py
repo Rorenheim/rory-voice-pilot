@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import os
 import re
+import struct
 import subprocess
 import time
 
@@ -28,6 +29,13 @@ WATCH = ("GAMESCOPE_FPS_LIMIT", "GAMESCOPE_NEW_SCALING_FILTER", "GAMESCOPE_NEW_S
          "GAMESCOPE_ALLOW_TEARING", "GAMESCOPE_COMPOSITE_FORCE", "GAMESCOPE_HDR_OUTPUT_FEEDBACK",
          "GAMESCOPE_DISPLAY_REFRESH_RATE_FEEDBACK", "GAMESCOPE_FOCUSED_APP", "GAMESCOPE_FOCUSED_APP_GFX",
          "GAMESCOPE_FOCUSED_WINDOW", "GAMESCOPE_DISPLAY_IS_EXTERNAL", "GAMESCOPE_COLOR_NIGHT_MODE")
+
+# Atoms gamescope reads as IEEE floats packed into 32-bit cardinals.
+FLOAT_ATOMS = {"GAMESCOPE_COLOR_NIGHT_MODE", "GAMESCOPE_COLOR_SDR_GAMUT_WIDENESS",
+               "GAMESCOPE_SDR_ON_HDR_CONTENT_BRIGHTNESS", "GAMESCOPE_HDR_INPUT_GAIN", "GAMESCOPE_SDR_INPUT_GAIN"}
+STRING_ATOMS = {"GAMESCOPE_RESHADE_EFFECT", "GAMESCOPE_DISPLAY_MODE_LIST_EXTERNAL"}
+RESHADE_DIR = os.path.expanduser("~/.local/share/gamescope/reshade/Shaders")
+BLUR_MODES = {"off": 0, "conditional": 1, "always": 2}
 
 
 def _unsupported(reason: str = "") -> dict:
@@ -47,39 +55,62 @@ def _control_display() -> dict:
     return env
 
 
-def _atoms() -> dict:
-    out = subprocess.run(["xprop", "-root", *WATCH], env=_control_display(), capture_output=True, text=True, timeout=4)
+def _f2u(value: float) -> int:
+    return struct.unpack("<I", struct.pack("<f", float(value)))[0]
+
+
+def _u2f(value: int) -> float:
+    return round(struct.unpack("<f", struct.pack("<I", int(value) & 0xFFFFFFFF))[0], 4)
+
+
+def _atoms(names=WATCH) -> dict:
+    out = subprocess.run(["xprop", "-root", *names], env=_control_display(), capture_output=True, text=True, timeout=4)
     found = {}
     for line in out.stdout.splitlines():
-        m = re.match(r"(GAMESCOPE_\w+)\(\w+\) = (.*)", line)
-        if m:
-            values = [v.strip() for v in m.group(2).split(",")]
-            nums = []
-            for v in values:
-                try:
-                    nums.append(float(v) if "." in v else int(v))
-                except ValueError:
-                    nums.append(v)
-            found[m.group(1)] = nums[0] if len(nums) == 1 else nums
+        m = re.match(r"(GAMESCOPE\w+)\(\w+\) = (.*)", line)
+        if not m:
+            continue
+        name, raw = m.group(1), m.group(2)
+        if name in STRING_ATOMS:
+            found[name] = raw.strip().strip('"')
+            continue
+        nums = []
+        for v in (v.strip() for v in raw.split(",")):
+            try:
+                nums.append(float(v) if "." in v else int(v))
+            except ValueError:
+                nums.append(v)
+        if name in FLOAT_ATOMS:
+            nums = [_u2f(n) if isinstance(n, int) else n for n in nums]
+        found[name] = nums[0] if len(nums) == 1 else nums
     return found
 
 
 def _set_atom(atom: str, values: list) -> str:
-    fmt = "32c" if all(isinstance(v, int) for v in values) else "32f"
-    proc = subprocess.run(["xprop", "-root", "-f", atom, fmt, "-set", atom, ",".join(str(v) for v in values)],
-                          env=_control_display(), capture_output=True, text=True, timeout=4)
+    if atom in STRING_ATOMS:
+        args = ["-f", atom, "8s", "-set", atom, str(values[0] if values else "")]
+    else:
+        packed = [_f2u(v) if atom in FLOAT_ATOMS else int(v) for v in values]
+        args = ["-f", atom, "32c", "-set", atom, ",".join(str(v) for v in packed)]
+    proc = subprocess.run(["xprop", "-root", *args], env=_control_display(), capture_output=True, text=True, timeout=4)
+    return "" if proc.returncode == 0 else (proc.stderr or proc.stdout).strip()[:200]
+
+
+def _remove_atom(atom: str) -> str:
+    proc = subprocess.run(["xprop", "-root", "-remove", atom], env=_control_display(),
+                          capture_output=True, text=True, timeout=4)
     return "" if proc.returncode == 0 else (proc.stderr or proc.stdout).strip()[:200]
 
 
 def _change(atom: str, values: list, check) -> dict:
     if not _active():
         return _unsupported()
-    before = _atoms().get(atom)
+    before = _atoms((atom,)).get(atom)
     error = _set_atom(atom, values)
     if error:
         return {"ok": False, "error": error, "before": before}
     time.sleep(0.25)
-    after = _atoms().get(atom)
+    after = _atoms((atom,)).get(atom)
     return {"ok": True, "before": before, "after": after, "verified": bool(check(after)),
             "check": f"{atom} reads {after}"}
 
@@ -163,11 +194,14 @@ def capture_screenshot() -> dict:
     """Save a gamescope screenshot of what is on screen now; returns the file path."""
     if not _active():
         return _unsupported()
-    before = set(os.listdir("/tmp")) if os.path.isdir("/tmp") else set()
-    code, out = _gamescopectl("screenshot")
-    time.sleep(0.5)
-    new = sorted(f for f in (set(os.listdir("/tmp")) - before) if f.startswith("gamescope"))
-    return {"ok": code == 0, "path": f"/tmp/{new[-1]}" if new else None, "output": out[:200]}
+    path = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/tmp", f"rory-gamescope-{int(time.time() * 1000)}.png")
+    code, out = _gamescopectl("screenshot", path)
+    for _ in range(30):  # gamescope writes the file on its next frame
+        if os.path.exists(path) and os.path.getsize(path) > 0:
+            break
+        time.sleep(0.1)
+    ok = os.path.exists(path)
+    return {"ok": ok, "path": path if ok else None, "output": out[:200]}
 
 
 @server.tool(meta={"permission": "reversible"})
@@ -222,14 +256,17 @@ def set_hdr(enabled: bool) -> dict:
     """Turn HDR output on or off (needs an HDR display)."""
     if not _active():
         return _unsupported()
-    _c, before = _gamescopectl("hdr_enabled")
+    a = _atoms(("GAMESCOPE_DISPLAY_SUPPORTS_HDR", "GAMESCOPE_HDR_OUTPUT_FEEDBACK"))
+    if enabled and not a.get("GAMESCOPE_DISPLAY_SUPPORTS_HDR"):
+        return _unsupported("This screen doesn't report HDR support to gamescope.")
+    before = a.get("GAMESCOPE_HDR_OUTPUT_FEEDBACK")
     code, out = _gamescopectl("hdr_enabled", "1" if enabled else "0")
     if code != 0:
         return {"ok": False, "error": out[:200], "before": before}
-    time.sleep(0.3)
-    _c, after = _gamescopectl("hdr_enabled")
-    return {"ok": True, "before": before, "after": after,
-            "verified": ("1" in after or "true" in after.lower()) == bool(enabled), "check": f"hdr_enabled: {after}"}
+    time.sleep(0.5)
+    after = _atoms(("GAMESCOPE_HDR_OUTPUT_FEEDBACK",)).get("GAMESCOPE_HDR_OUTPUT_FEEDBACK")
+    return {"ok": True, "before": before, "after": after, "verified": bool(after) == bool(enabled),
+            "check": f"HDR output reads {after}"}
 
 
 @server.tool(meta={"permission": "read"})
@@ -251,6 +288,380 @@ def verify_configuration(fps_limit: int = -1, filter: str = "", scaler: str = ""
     if tearing >= 0:
         checks["tearing"] = a.get("GAMESCOPE_ALLOW_TEARING") == tearing
     return {"ok": True, "verified": all(checks.values()) if checks else None, "checks": checks}
+
+
+# ---- apps and focus ---------------------------------------------------------------------
+
+def _game_names() -> dict[int, str]:
+    try:
+        from voicepilot.skills import games
+
+        return {int(g["appid"]): g["name"] for g in games.installed() if str(g.get("appid", "")).isdigit()}
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def _as_list(value) -> list:
+    if value is None:
+        return []
+    return value if isinstance(value, list) else [value]
+
+
+@server.tool(meta={"permission": "read"})
+def list_apps() -> dict:
+    """Apps gamescope can show right now (games and Steam), with the focused one marked."""
+    if not _active():
+        return _unsupported()
+    a = _atoms(("GAMESCOPE_FOCUSABLE_APPS", "GAMESCOPE_FOCUSED_APP", "GAMESCOPE_FOCUSABLE_WINDOWS"))
+    names = _game_names()
+    focused = a.get("GAMESCOPE_FOCUSED_APP")
+    apps = [{"appid": appid, "name": names.get(appid, "Steam" if appid == 769 else f"app {appid}"),
+             "focused": appid == focused} for appid in _as_list(a.get("GAMESCOPE_FOCUSABLE_APPS")) if appid]
+    return {"ok": True, "apps": apps, "focused": focused}
+
+
+@server.tool(meta={"permission": "read"})
+def get_focus() -> dict:
+    """Which app and window gamescope shows and sends input to."""
+    if not _active():
+        return _unsupported()
+    a = _atoms(("GAMESCOPE_FOCUSED_APP", "GAMESCOPE_FOCUSED_APP_GFX", "GAMESCOPE_FOCUSED_WINDOW"))
+    appid = a.get("GAMESCOPE_FOCUSED_APP")
+    return {"ok": True, "appid": appid, "name": _game_names().get(appid, "Steam" if appid == 769 else ""),
+            "window": a.get("GAMESCOPE_FOCUSED_WINDOW"), "gfx_appid": a.get("GAMESCOPE_FOCUSED_APP_GFX")}
+
+
+@server.tool(meta={"permission": "reversible"})
+def focus_app(app: str) -> dict:
+    """Bring an app to the front by Steam app id or game name (it must already be running).
+    Steam may take focus back when its own UI opens."""
+    if not _active():
+        return _unsupported()
+    listed = list_apps().get("apps") or []
+    target = None
+    if str(app).strip().isdigit():
+        target = int(app)
+    else:
+        words = set(re.findall(r"\w+", str(app).lower()))
+        best = max(listed, key=lambda x: len(words & set(re.findall(r"\w+", x["name"].lower()))), default=None)
+        if best and words & set(re.findall(r"\w+", best["name"].lower())):
+            target = best["appid"]
+    if target is None or target not in [x["appid"] for x in listed]:
+        return {"ok": False, "error": f"{app!r} is not running in gamescope", "apps": listed}
+    result = _change("GAMESCOPECTRL_BASELAYER_APPID", [target], lambda _a: True)
+    time.sleep(0.2)
+    now = _atoms(("GAMESCOPE_FOCUSED_APP",)).get("GAMESCOPE_FOCUSED_APP")
+    return {**result, "verified": now == target, "check": f"focused app is {now}"}
+
+
+# ---- display ----------------------------------------------------------------------------
+
+@server.tool(meta={"permission": "read"})
+def get_modes() -> dict:
+    """Display modes and refresh rates the connected screen offers, and the current refresh rate."""
+    if not _active():
+        return _unsupported()
+    a = _atoms(("GAMESCOPE_DISPLAY_MODE_LIST_EXTERNAL", "GAMESCOPE_DISPLAY_REFRESH_RATE_FEEDBACK",
+                "GAMESCOPE_DISPLAY_IS_EXTERNAL", "GAMESCOPE_VRR_CAPABLE", "GAMESCOPE_DISPLAY_SUPPORTS_HDR"))
+    modes = sorted(set(re.findall(r"\d+x\d+@\d+", str(a.get("GAMESCOPE_DISPLAY_MODE_LIST_EXTERNAL") or ""))))
+    return {"ok": True, "modes": modes, "refresh_hz": a.get("GAMESCOPE_DISPLAY_REFRESH_RATE_FEEDBACK"),
+            "external": a.get("GAMESCOPE_DISPLAY_IS_EXTERNAL"), "vrr_capable": a.get("GAMESCOPE_VRR_CAPABLE"),
+            "hdr_capable": a.get("GAMESCOPE_DISPLAY_SUPPORTS_HDR")}
+
+
+@server.tool(meta={"permission": "reversible"})
+def set_refresh_rate(hz: int) -> dict:
+    """Run the screen at this refresh rate (e.g. 60, 120). 0 = back to the screen's default."""
+    if not _active():
+        return _unsupported()
+    hz = max(0, int(hz))
+    external = _atoms(("GAMESCOPE_DISPLAY_IS_EXTERNAL",)).get("GAMESCOPE_DISPLAY_IS_EXTERNAL") == 1
+    atom = "GAMESCOPE_DYNAMIC_REFRESH_EXTERNAL" if external else "GAMESCOPE_DYNAMIC_REFRESH"
+    result = _change(atom, [hz], lambda a: a == hz)
+    time.sleep(0.5)
+    now = _atoms(("GAMESCOPE_DISPLAY_REFRESH_RATE_FEEDBACK",)).get("GAMESCOPE_DISPLAY_REFRESH_RATE_FEEDBACK")
+    if hz and now is not None:
+        result.update(verified=abs(int(now) - hz) <= 1, check=f"screen runs at {now} Hz")
+    return result
+
+
+async def _steam_js(body: str):
+    from voicepilot.integrations.steam_mcp import server as steam
+
+    return await steam.js(body)
+
+
+def _run_js(body: str):
+    import asyncio
+
+    try:
+        return asyncio.run(_steam_js(body))
+    except Exception as exc:  # noqa: BLE001
+        return {"error": str(exc)[:200]}
+
+
+@server.tool(meta={"permission": "reversible"})
+def set_game_resolution(app: str, resolution: str) -> dict:
+    """The resolution a game renders at in Game Mode, e.g. '1920x1080', or 'default'.
+    app = Steam app id or game name. Applies the next time the game starts."""
+    if not str(app).strip().isdigit():
+        words = set(re.findall(r"\w+", str(app).lower()))
+        hits = sorted(((len(words & set(re.findall(r"\w+", n.lower()))), appid)
+                       for appid, n in _game_names().items()), reverse=True)
+        if not hits or hits[0][0] == 0:
+            return {"ok": False, "error": f"no installed game matches {app!r}"}
+        app = str(hits[0][1])
+    res = "Default" if str(resolution).lower() in ("", "default", "native", "auto") else str(resolution)
+    if not re.fullmatch(r"Default|\d{3,5}x\d{3,5}", res):
+        return {"ok": False, "error": "resolution must look like 1920x1080, or 'default'"}
+    body = (f"if (!SteamClient.Apps.SetAppResolutionOverride) return {{missing: true}};"
+            f"const before = await SteamClient.Apps.GetResolutionOverrideForApp({int(app)});"
+            f"await SteamClient.Apps.SetAppResolutionOverride({int(app)}, {res!r});"
+            f"const after = await SteamClient.Apps.GetResolutionOverrideForApp({int(app)});"
+            f"return {{before, after}};")
+    out = _run_js(body)
+    if not isinstance(out, dict) or out.get("missing") or out.get("error"):
+        return _unsupported(f"Steam can't set a per-game resolution here ({out})")
+    after = str(out.get("after") or "")
+    return {"ok": True, "appid": int(app), "before": out.get("before"), "after": after,
+            "verified": after.lower() == res.lower(), "check": f"Steam reports {after or 'nothing'}"}
+
+
+@server.tool(meta={"permission": "reversible"})
+def set_brightness(percent: int) -> dict:
+    """Screen brightness in Game Mode, 0-100 (built-in screens; most TVs ignore it)."""
+    if not _active():
+        return _unsupported()
+    value = max(0, min(100, int(percent))) / 100
+    out = _run_js(f"if (!SteamClient.System.Display.SetBrightness) return {{missing: true}};"
+                  f"await SteamClient.System.Display.SetBrightness({value}); return {{ok: true}};")
+    if not isinstance(out, dict) or not out.get("ok"):
+        return _unsupported(f"Steam can't set brightness here ({out})")
+    return {"ok": True, "after": value, "verified": None, "check": "Steam has no brightness read-back"}
+
+
+@server.tool(meta={"permission": "reversible"})
+def set_underscan(level: int) -> dict:
+    """Shrink the picture so a TV doesn't cut off the edges: 0 = off, 1-50 = how much."""
+    if not _active():
+        return _unsupported()
+    level = max(0, min(50, int(level)))
+    out = _run_js(f"const d = SteamClient.System.Display; if (!d.SetUnderscanLevel) return {{missing: true}};"
+                  f"await d.EnableUnderscan({'true' if level else 'false'}); await d.SetUnderscanLevel({level});"
+                  f"return {{ok: true}};")
+    if not isinstance(out, dict) or not out.get("ok"):
+        return _unsupported(f"Steam can't set underscan here ({out})")
+    return {"ok": True, "after": level, "verified": None, "check": "Steam has no underscan read-back"}
+
+
+# ---- performance and picture ------------------------------------------------------------
+
+@server.tool(meta={"permission": "reversible"})
+def set_composite_force(enabled: bool) -> dict:
+    """Force gamescope to composite every frame (fixes some overlays and tearing, costs a little latency)."""
+    want = 1 if enabled else 0
+    return _change("GAMESCOPE_COMPOSITE_FORCE", [want], lambda a: a == want)
+
+
+@server.tool(meta={"permission": "reversible"})
+def set_low_latency(enabled: bool) -> dict:
+    """Gamescope's low-latency frame pacing."""
+    want = 1 if enabled else 0
+    return _change("GAMESCOPE_LOW_LATENCY", [want], lambda a: a == want)
+
+
+@server.tool(meta={"permission": "reversible"})
+def set_night_mode(strength: int) -> dict:
+    """Warm the colours for the evening: strength 0 (off) to 100."""
+    if not _active():
+        return _unsupported()
+    amount = max(0, min(100, int(strength))) / 100
+    before = _as_list(_atoms(("GAMESCOPE_COLOR_NIGHT_MODE",)).get("GAMESCOPE_COLOR_NIGHT_MODE"))
+    hue, saturation = (before[1], before[2]) if len(before) >= 3 and before[2] else (0.08, 1.0)
+    return _change("GAMESCOPE_COLOR_NIGHT_MODE", [amount, hue, saturation],
+                   lambda a: bool(_as_list(a)) and abs(_as_list(a)[0] - amount) < 0.01)
+
+
+@server.tool(meta={"permission": "reversible"})
+def set_color_vibrance(percent: int) -> dict:
+    """How vivid ordinary (SDR) colours look: 0 = accurate, 100 = most vivid."""
+    value = max(0, min(100, int(percent))) / 100
+    return _change("GAMESCOPE_COLOR_SDR_GAMUT_WIDENESS", [value], lambda a: a is not None and abs(a - value) < 0.01)
+
+
+@server.tool(meta={"permission": "read"})
+def list_reshade_effects() -> dict:
+    """ReShade effect files gamescope can apply (from ~/.local/share/gamescope/reshade/Shaders)."""
+    try:
+        effects = sorted(f for f in os.listdir(RESHADE_DIR) if f.endswith(".fx"))
+    except OSError:
+        effects = []
+    return {"ok": True, "effects": effects, "folder": RESHADE_DIR}
+
+
+@server.tool(meta={"permission": "reversible"})
+def set_reshade(effect: str = "", technique: int = 0) -> dict:
+    """Apply a ReShade effect file over the game (a name from list_reshade_effects), or '' to remove it."""
+    if not _active():
+        return _unsupported()
+    if not effect:
+        error = _remove_atom("GAMESCOPE_RESHADE_EFFECT")
+        after = _atoms(("GAMESCOPE_RESHADE_EFFECT",)).get("GAMESCOPE_RESHADE_EFFECT")
+        return {"ok": not error, "error": error or None, "after": after, "verified": not after}
+    effects = list_reshade_effects()["effects"]
+    match = next((e for e in effects if e.lower() in (effect.lower(), effect.lower() + ".fx")), None)
+    if match is None:
+        return {"ok": False, "error": f"no effect {effect!r}", "effects": effects}
+    _set_atom("GAMESCOPE_RESHADE_TECHNIQUE_IDX", [max(0, int(technique))])
+    return _change("GAMESCOPE_RESHADE_EFFECT", [match], lambda a: a == match)
+
+
+@server.tool(meta={"permission": "reversible"})
+def set_blur(mode: str = "off", radius: int = 0) -> dict:
+    """Blur behind overlays: mode off, conditional or always; radius in pixels."""
+    key = (mode or "off").lower().strip()
+    if key not in BLUR_MODES:
+        return {"ok": False, "error": f"mode must be one of {list(BLUR_MODES)}"}
+    result = _change("GAMESCOPE_BLUR_MODE", [BLUR_MODES[key]], lambda a: a == BLUR_MODES[key])
+    if radius > 0 and result.get("ok"):
+        result["radius"] = _change("GAMESCOPE_BLUR_RADIUS", [int(radius)], lambda a: a == int(radius))
+    return result
+
+
+# ---- HDR --------------------------------------------------------------------------------
+
+@server.tool(meta={"permission": "read"})
+def get_hdr_state() -> dict:
+    """Whether the screen supports HDR, whether HDR output is on, and the SDR-in-HDR settings."""
+    if not _active():
+        return _unsupported()
+    a = _atoms(("GAMESCOPE_DISPLAY_SUPPORTS_HDR", "GAMESCOPE_HDR_OUTPUT_FEEDBACK", "GAMESCOPE_DISPLAY_HDR_ENABLED",
+                "GAMESCOPE_HDR_ITM_ENABLE", "GAMESCOPE_HDR_ITM_SDR_NITS", "GAMESCOPE_HDR_ITM_TARGET_NITS",
+                "GAMESCOPE_SDR_ON_HDR_CONTENT_BRIGHTNESS"))
+    return {"ok": True, "supported": a.get("GAMESCOPE_DISPLAY_SUPPORTS_HDR"),
+            "output_on": a.get("GAMESCOPE_HDR_OUTPUT_FEEDBACK"), "enabled": a.get("GAMESCOPE_DISPLAY_HDR_ENABLED"),
+            "inverse_tone_mapping": a.get("GAMESCOPE_HDR_ITM_ENABLE"),
+            "itm_sdr_nits": a.get("GAMESCOPE_HDR_ITM_SDR_NITS"), "itm_target_nits": a.get("GAMESCOPE_HDR_ITM_TARGET_NITS"),
+            "sdr_content_nits": a.get("GAMESCOPE_SDR_ON_HDR_CONTENT_BRIGHTNESS")}
+
+
+@server.tool(meta={"permission": "reversible"})
+def set_hdr_itm(enabled: bool, sdr_nits: int = 0, target_nits: int = 0) -> dict:
+    """Fake HDR for SDR games (inverse tone mapping). Optional nits: sdr_nits ~100-400, target_nits ~400-1600."""
+    want = 1 if enabled else 0
+    result = _change("GAMESCOPE_HDR_ITM_ENABLE", [want], lambda a: a == want)
+    if result.get("ok") and sdr_nits > 0:
+        result["sdr_nits"] = _change("GAMESCOPE_HDR_ITM_SDR_NITS", [int(sdr_nits)], lambda a: a == int(sdr_nits))
+    if result.get("ok") and target_nits > 0:
+        result["target_nits"] = _change("GAMESCOPE_HDR_ITM_TARGET_NITS", [int(target_nits)],
+                                        lambda a: a == int(target_nits))
+    return result
+
+
+@server.tool(meta={"permission": "reversible"})
+def set_sdr_brightness_in_hdr(nits: int) -> dict:
+    """How bright SDR games and menus look while HDR output is on (nits, ~100-500)."""
+    value = float(max(50, min(1000, int(nits))))
+    return _change("GAMESCOPE_SDR_ON_HDR_CONTENT_BRIGHTNESS", [value], lambda a: a is not None and abs(a - value) < 1)
+
+
+# ---- console variables ------------------------------------------------------------------
+
+# Debug knobs, backend internals and VR plumbing are never offered to the agent.
+_BLOCKED_CONVARS = re.compile(r"^(debug_|drm_debug_|log_|composite_debug|hdr_heatmap|backend|vr_|disable|"
+                              r"screenshot|set_|.*_debug|shutdown|help$|version$|focus_info|paint_|script_|surface_update)", re.I)
+
+
+@server.tool(meta={"permission": "read"})
+def list_convars() -> dict:
+    """Gamescope's runtime settings (console variables) with their descriptions."""
+    if not _active():
+        return _unsupported()
+    code, out = _gamescopectl("help")
+    found = {}
+    for line in out.splitlines():
+        m = re.match(r"^([a-z][a-z0-9_]+):\s*(.*)$", line.strip())
+        if m and not _BLOCKED_CONVARS.match(m.group(1)):
+            found[m.group(1)] = m.group(2).strip()[:140]
+    return {"ok": code == 0 and bool(found), "convars": found, "raw": "" if found else out[:400]}
+
+
+@server.tool(meta={"permission": "reversible"})
+def set_convar(name: str, value: str) -> dict:
+    """Set one gamescope console variable from list_convars (debug and log variables are not allowed)."""
+    if not _active():
+        return _unsupported()
+    name = (name or "").strip()
+    known = list_convars().get("convars") or {}
+    if name not in known:
+        return {"ok": False, "error": f"unknown or blocked convar {name!r}", "known": sorted(known)[:40]}
+    code, out = _gamescopectl(name, str(value))
+    ok = code == 0 and "not found" not in out.lower()
+    return {"ok": ok, "after": str(value), "output": out[:160], "verified": None if ok else False,
+            "check": "gamescope accepted the value (it doesn't report convar values back)" if ok else out[:160]}
+
+
+# ---- input: lets the agent operate any menu (never gameplay) -----------------------------
+
+_devices = None
+
+
+def _input():
+    """Virtual input for clients that run this server on their own. Rory itself overrides these
+    tools with its daemon's devices, so there is one virtual keyboard and pad, not two."""
+    global _devices
+    if _devices is None:
+        from voicepilot.control.uinput import Devices
+
+        _devices = Devices()
+        _devices.start()
+    return _devices
+
+
+@server.tool(meta={"permission": "reversible"})
+def click(x: int, y: int, button: str = "left") -> dict:
+    """Click a point on screen; x and y from 0 (left/top) to 1000 (right/bottom), as read off a screenshot."""
+    if not _active():
+        return _unsupported()
+    _input().click(max(0, min(1000, int(x))) / 1000, max(0, min(1000, int(y))) / 1000, button)
+    return {"ok": True, "verified": None, "check": "take a screenshot to see the result"}
+
+
+@server.tool(meta={"permission": "reversible"})
+def press(buttons: str, repeat: int = 1) -> dict:
+    """Press controller buttons in order, e.g. 'down down a', 'b', 'lb', 'start'. repeat = 1-10 times."""
+    if not _active():
+        return _unsupported()
+    names = [b for b in re.split(r"[\s,]+", buttons or "") if b]
+    if not names:
+        return {"ok": False, "error": "give buttons"}
+    dev = _input()
+    pressed = []
+    for _ in range(max(1, min(10, int(repeat)))):
+        for name in names:
+            pressed.append(name if dev.pad_button(name) else f"{name}?")
+            time.sleep(0.12)
+    bad = [n for n in pressed if n.endswith("?")]
+    return {"ok": not bad, "pressed": pressed, "error": f"unknown buttons {sorted(set(bad))}" if bad else None}
+
+
+@server.tool(meta={"permission": "reversible"})
+def key(keys: str) -> dict:
+    """Press keyboard keys in order: 'enter', 'esc', 'tab', 'up', 'f1', 'ctrl+a'."""
+    if not _active():
+        return _unsupported()
+    dev = _input()
+    done = [k for k in re.split(r"[\s,]+", keys or "") if k and dev.key(k)]
+    return {"ok": bool(done), "pressed": done}
+
+
+@server.tool(meta={"permission": "reversible"})
+def type_text(text: str) -> dict:
+    """Type text into whatever has focus (a chat or search box)."""
+    if not _active():
+        return _unsupported()
+    _input().type_text(str(text)[:500])
+    return {"ok": True, "typed": len(str(text)[:500])}
 
 
 if __name__ == "__main__":

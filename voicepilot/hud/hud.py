@@ -30,8 +30,12 @@ gi.require_version("Gdk", "3.0")
 from gi.repository import Gdk, GLib, Gtk  # noqa: E402
 import cairo  # noqa: E402
 
+from voicepilot.hud.text import short  # noqa: E402
+
 IDLE_EXIT_S = 60
-HIDE_AFTER_DONE_S = 3.0
+HIDE_AFTER_DONE_S = 2.0
+HIDE_AFTER_FAIL_S = 4.0
+SLIDE_S = 0.18          # old line slides up and out, new one slides in
 def _set_gamescope_overlay(window: Gtk.Window) -> bool:
     """Mark the X11 window as a gamescope external overlay. False if not on X11 or no Xlib."""
     try:
@@ -137,6 +141,15 @@ def glyph(stage: str, t: float, since: float, step: int, steps: int) -> list[flo
     return out
 
 
+def _user_scale() -> float:
+    try:
+        from voicepilot.core import config
+
+        return max(0.5, min(2.0, float(config.load().get("hud_scale") or 1.0)))
+    except Exception:  # noqa: BLE001
+        return 1.0
+
+
 class Pill(Gtk.Window):
     def __init__(self, gamescope: bool):
         super().__init__(type=Gtk.WindowType.POPUP)  # override-redirect: above fullscreen windows
@@ -159,6 +172,10 @@ class Pill(Gtk.Window):
         self.note_per_page = 1
         self.note_appear = 0.0
         self.geo_h = 1080
+        self.text_now = ""         # the line on the pill, and the one sliding out
+        self.text_prev = ""
+        self.text_at = 0.0
+        self.pop_at = 0.0          # when the last step dot filled
         self.set_title("Rory")
         self.set_decorated(False)
         self.set_app_paintable(True)
@@ -179,7 +196,9 @@ class Pill(Gtk.Window):
         display = Gdk.Display.get_default()
         monitor = display.get_primary_monitor() or display.get_monitor(0)
         geo = monitor.get_geometry()
-        self.scale = min(2.0, max(1.0, geo.height / 1440))  # 1.5 on 4K, 1.0 up to 1440p
+        # HTPC: read from the couch. 1.25x at 1080p, 1.67x at 1440p, 2.5x on a 4K TV,
+        # times the user's hud_scale setting.
+        self.scale = max(1.0, min(3.5, geo.height / 1080 * 1.25 * _user_scale()))
         self.geo_h = geo.height
         card = self._card_height() if self.note else 0
         base_w = max(WIDTH, CARD_W) if self.note else WIDTH
@@ -202,32 +221,13 @@ class Pill(Gtk.Window):
             _set_gamescope_overlay(self)
 
     # ---- text
-    def _label(self) -> str:
-        stage = self.state.get("stage", "")
-        label = LABELS.get(stage, "Working")
-        steps = int(self.state.get("steps") or 0)
-        app = (self.state.get("app") or "").strip()
-        if stage in ("done", "failed"):
-            return label
-        if steps:
-            label = f"{int(self.state.get('step') or 0)}/{steps}" + (f"  ·  {app}" if app else f"  ·  {label}")
-        elif app:
-            label += f"  ·  {app}"
-        return label
-
     def _line(self) -> str:
-        stage = self.state.get("stage", "")
-        title = (self.state.get("title") or "").strip()
-        detail = (self.state.get("detail") or "").strip()
-        if stage == "listening":
-            return "Go ahead, I'm listening"
-        if stage in ("done", "failed", "speaking") and detail:
-            return detail
-        if stage in ("done", "failed"):
-            return detail or title or ("Done" if stage == "done" else "Something went wrong")
-        if detail and title and title.lower() not in detail.lower():
-            return f"{detail} — {title}"
-        return detail or (f"“{title}”" if title else "One moment…")
+        st = self.state
+        return short(st.get("stage", ""), st.get("title") or "", st.get("detail") or "", st.get("step_text") or "")
+
+    def _steps(self) -> tuple[int, int]:
+        steps = int(self.state.get("steps") or 0)
+        return (int(self.state.get("step") or 0), steps) if steps >= 2 else (0, 0)
 
     def _font(self, cr) -> None:
         cr.select_font_face("Noto Sans", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_NORMAL)
@@ -240,15 +240,12 @@ class Pill(Gtk.Window):
     def _layout(self) -> tuple[float, float, str]:
         """Content x start, the wanted pill width, and the (possibly shortened) text line."""
         x0 = 18 + ORB_R * 2 + 16
-        self._label_font(self.measure)
-        label_w = self.measure.text_extents(self._label().upper()).x_advance
         self._font(self.measure)
         text = self._line()
-        room = MAX_W - x0 - 24
-        while text and self.measure.text_extents(text).x_advance > room:
-            text = text[:-2].rstrip() + "…" if len(text) > 2 else ""
         text_w = self.measure.text_extents(text).x_advance
-        return x0, min(MAX_W, max(MIN_W, x0 + max(label_w, text_w) + 24)), text
+        _step, steps = self._steps()
+        dots_w = steps * 11
+        return x0, min(MAX_W, max(MIN_W, x0 + max(text_w, dots_w) + 26)), text
 
     # ---- drawing
     def _dot(self, cr, x, y, radius, color, value, glow=False) -> None:
@@ -315,18 +312,48 @@ class Pill(Gtk.Window):
             cr.arc(ox + x * ORB_R, oy + y * ORB_R, radius, 0, 2 * math.pi)
             cr.fill()
         lx = left + x0
-        reveal = _ease(since / 0.3)
-        self._label_font(cr)
-        cr.set_source_rgba(*GREY, reveal)
-        cr.move_to(lx, top + h / 2 - 6)
-        cr.show_text(self._label().upper())
+        step, steps = self._steps()
+        base = top + h / 2 + (0.0 if steps else 5.0)
         self._font(cr)
-        cr.set_source_rgba(*WHITE, 0.95 * _ease(since / 0.25 + 0.3))
-        cr.move_to(lx, top + h / 2 + 14)
+        slide = min(1.0, (now - self.text_at) / SLIDE_S) if self.text_at else 1.0
+        e = _ease(slide)
+        if slide < 1.0 and self.text_prev:
+            cr.set_source_rgba(*WHITE, 0.95 * (1 - e) ** 2)
+            cr.move_to(lx, base - 16 * e)
+            cr.show_text(self.text_prev)
+        cr.set_source_rgba(*WHITE, 0.95 * e)
+        cr.move_to(lx, base + 16 * (1 - e))
         cr.show_text(text)
+        if steps:
+            self._draw_steps(cr, lx, base + 12, step, steps, now)
         cr.pop_group_to_source()
         cr.paint_with_alpha(content)
         return False
+
+    def _draw_steps(self, cr, x, y, step, steps, now) -> None:
+        """One dot per plan step: done ones filled, the current one pulsing, the newest
+        finished one popping as it fills."""
+        pop = (now - self.pop_at) / 0.30 if self.pop_at else 1.0
+        for i in range(steps):
+            cx = x + 3 + i * 11
+            if i < step - 1:  # finished
+                grow = 1 + 0.6 * math.sin(math.pi * pop) if (i == step - 2 and pop < 1) else 1.0
+                cr.set_source_rgba(*WHITE, 0.9)
+                cr.arc(cx, y, 3.0 * grow, 0, 2 * math.pi)
+                cr.fill()
+            elif i == step - 1:  # current
+                pulse = 0.5 + 0.5 * math.sin(now * 5.0)
+                cr.set_source_rgba(*WHITE, 0.18 * pulse)
+                cr.arc(cx, y, 5.0, 0, 2 * math.pi)
+                cr.fill()
+                cr.set_source_rgba(*WHITE, 0.55 + 0.4 * pulse)
+                cr.arc(cx, y, 3.0, 0, 2 * math.pi)
+                cr.fill()
+            else:  # still to do
+                cr.set_source_rgba(*WHITE, 0.35)
+                cr.set_line_width(1.0)
+                cr.arc(cx, y, 2.5, 0, 2 * math.pi)
+                cr.stroke()
 
     def _tick(self) -> bool:
         step = 1 / 30
@@ -488,7 +515,13 @@ class Pill(Gtk.Window):
             return
         if state.get("stage") != self.state.get("stage"):
             self.stage_at = time.monotonic()
+        if int(state.get("step") or 0) > int(self.state.get("step") or 0) > 0:
+            self.pop_at = time.monotonic()
         self.state = state
+        line = self._line()
+        if line != self.text_now:
+            self.text_prev, self.text_now = (self.text_now if self.pill_on else ""), line
+            self.text_at = time.monotonic()
         self.width_target = self._layout()[1]
         self.leaving = False
         if not self.pill_on:
@@ -503,7 +536,8 @@ class Pill(Gtk.Window):
             window.raise_()  # stay above windows that appeared since the last update
         self._kick()
         if state.get("finished") or state.get("stage") in ("done", "failed"):
-            self.hide_source = GLib.timeout_add(int(HIDE_AFTER_DONE_S * 1000), self._auto_hide)
+            wait = HIDE_AFTER_FAIL_S if state.get("stage") == "failed" else HIDE_AFTER_DONE_S
+            self.hide_source = GLib.timeout_add(int(wait * 1000), self._auto_hide)
 
     def _leave(self) -> None:
         if self.get_visible() and self.pill_on:

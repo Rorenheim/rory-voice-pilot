@@ -23,6 +23,101 @@ SERVERS = {
     "gamescope": ("voicepilot.integrations.gamescope_mcp.server", "gamescope"),
     "steam": ("voicepilot.integrations.steam_mcp.server", "steam"),
 }
+
+# Third-party MCP servers. kwin-mcp drives the live KDE Plasma 6 Wayland desktop: KWin's own
+# input interface (no portal prompt), KWin screenshots, and the AT-SPI accessibility tree.
+KWIN_READ = {"screenshot", "accessibility_tree", "find_ui_elements", "list_windows", "active_window",
+             "window_geometry", "virtual_desktops", "wait_for_element", "wayland_info"}
+KWIN_REVERSIBLE = {"invoke_ui_action", "mouse_click", "mouse_move", "mouse_scroll", "mouse_drag",
+                   "mouse_button_down", "mouse_button_up", "keyboard_type", "keyboard_type_unicode",
+                   "keyboard_key", "keyboard_key_down", "keyboard_key_up", "focus_window",
+                   "window_set_geometry", "window_set_desktop", "launch_app"}
+EXTERNAL = {
+    "kwin": {
+        "command": "kwin-mcp",
+        "args": ["--default-live-session", "--screenshot-max-edge", "1600"],
+        "domain": "desktop",
+        "init": ("session_connect", {"enable_accessibility": True}),
+        "permission": lambda name: ("read" if name in KWIN_READ else
+                                    "reversible" if name in KWIN_REVERSIBLE else None),
+    },
+}
+
+
+def _gs_click(x: int, y: int, button: str = "left") -> dict:
+    from voicepilot.control.uinput import devices
+
+    devices.click(max(0, min(1000, int(x))) / 1000, max(0, min(1000, int(y))) / 1000, button)
+    return {"ok": True, "verified": None, "check": "take a screenshot to see the result"}
+
+
+def _gs_press(buttons: str, repeat: int = 1) -> dict:
+    import re
+    import time
+
+    from voicepilot.control.uinput import devices
+
+    names = [b for b in re.split(r"[\s,]+", buttons or "") if b]
+    pressed = []
+    for _ in range(max(1, min(10, int(repeat)))):
+        for name in names:
+            pressed.append(name if devices.pad_button(name) else f"{name}?")
+            time.sleep(0.12)
+    bad = sorted({n for n in pressed if n.endswith("?")})
+    return {"ok": bool(names) and not bad, "pressed": pressed, "error": f"unknown buttons {bad}" if bad else None}
+
+
+def _gs_key(keys: str) -> dict:
+    import re
+
+    from voicepilot.control.uinput import devices
+
+    done = [k for k in re.split(r"[\s,]+", keys or "") if k and devices.key(k)]
+    return {"ok": bool(done), "pressed": done}
+
+
+def _gs_type(text: str) -> dict:
+    from voicepilot.control.uinput import devices
+
+    devices.type_text(str(text)[:500])
+    return {"ok": True, "typed": len(str(text)[:500])}
+
+
+# Input tools run on the daemon's own virtual devices (one keyboard and pad, already known to
+# Steam), not on new ones the MCP server process would have to create.
+LOCAL = {("gamescope", "click"): _gs_click, ("gamescope", "press"): _gs_press,
+         ("gamescope", "key"): _gs_key, ("gamescope", "type_text"): _gs_type}
+
+
+def _add_click_points(result: dict) -> dict:
+    """Give every element kwin-mcp finds the point to click (the centre of its rectangle), so the
+    model never has to do arithmetic on coordinates."""
+    for element in result.get("elements") or []:
+        rect = element.get("rect") or {}
+        if all(isinstance(rect.get(k), (int, float)) for k in ("x", "y", "width", "height")) and rect["width"] > 0:
+            element["click_at"] = [int(rect["x"] + rect["width"] / 2), int(rect["y"] + rect["height"] / 2)]
+    return result
+
+
+def _kde_wayland() -> bool:
+    if os.environ.get("XDG_SESSION_TYPE") != "wayland" or "KDE" not in os.environ.get("XDG_CURRENT_DESKTOP", ""):
+        return False
+    try:
+        from voicepilot.control import session
+
+        return session.session() == "desktop"
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _wanted_external() -> dict:
+    import shutil
+
+    from voicepilot.core import config
+
+    if str(config.load().get("kwin_mcp", "auto")) == "off" or not _kde_wayland():
+        return {}
+    return {name: spec for name, spec in EXTERNAL.items() if shutil.which(spec["command"])}
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 CALL_TIMEOUT_S = 30
 
@@ -71,6 +166,24 @@ class Bridge:
                     log.info("mcp: %s ready with %d tools", name, len(listed.tools))
                 except Exception:  # noqa: BLE001 - one broken server must not take the others down
                     log.exception("mcp: %s failed to start", name)
+            for name, spec in _wanted_external().items():
+                try:
+                    params = StdioServerParameters(command=spec["command"], args=list(spec["args"]), env=dict(os.environ))
+                    read, write = await stack.enter_async_context(stdio_client(params))
+                    client = await stack.enter_async_context(ClientSession(read, write))
+                    await client.initialize()
+                    if spec.get("init"):
+                        tool, args = spec["init"]
+                        result = await client.call_tool(tool, args)
+                        if getattr(result, "is_error", False):
+                            raise RuntimeError(_decode(result).get("text") or f"{tool} failed")
+                    listed = await client.list_tools()
+                    keep = [t for t in listed.tools if spec["permission"](t.name)]
+                    self.sessions[name] = client
+                    self.tools[name] = keep
+                    log.info("mcp: %s ready with %d tools", name, len(keep))
+                except Exception:  # noqa: BLE001
+                    log.exception("mcp: %s failed to start", name)
             self.ready.set()
             await asyncio.Event().wait()  # keep the sessions open
 
@@ -115,17 +228,22 @@ def register_all() -> None:
 
     _bridge.start()
     for server, listed in _bridge.tools.items():
-        domain = SERVERS[server][1]
+        spec = EXTERNAL.get(server)
+        domain = spec["domain"] if spec else SERVERS[server][1]
         for t in listed:
             meta = t.meta or {}
-            permission = str(meta.get("permission") or "read")
+            permission = spec["permission"](t.name) if spec else str(meta.get("permission") or "read")
             schema = t.input_schema or {}
             props = schema.get("properties") or {}
             for prop in props.values():  # keep the schema small for the model
                 prop.pop("title", None)
 
             def run(_server=server, _name=t.name, **args):
-                return _bridge.call(_server, _name, args)
+                local = LOCAL.get((_server, _name))
+                if local is not None:
+                    return local(**args)
+                result = _bridge.call(_server, _name, args)
+                return _add_click_points(result) if _server == "kwin" else result
 
             def verify(_args, result):
                 if "verified" in result:

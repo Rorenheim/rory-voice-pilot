@@ -46,6 +46,13 @@ FEATURES = [
     ("Game Mode display", ("gamescope", "game mode", "fps", "hdr", "vrr", "scaling", "display", "refresh"), [
         ("FPS limit, HDR, VRR, tearing and upscaling while in Game Mode", "Limit the FPS to 60",
          ("gamescope_set_fps_limit", "gamescope_set_hdr")),
+        ("Refresh rate, a game's resolution, brightness and TV underscan", "Run the screen at 120 hertz",
+         ("gamescope_set_refresh_rate", "gamescope_set_game_resolution")),
+        ("Night mode, colour vibrance, fake HDR for SDR games and ReShade effects", "Turn on night mode",
+         ("gamescope_set_night_mode", "gamescope_set_hdr_itm")),
+        ("Switch between running apps", "Switch to Steam", ("gamescope_focus_app",)),
+        ("Click and press through menus in Game Mode when there's no direct way", "Open the quick access menu",
+         ("gamescope_press", "gamescope_click")),
         ("Report what is running and the display state", "What's my refresh rate?", ("gamescope_get_display_state",)),
     ]),
     ("Sound", ("sound", "audio", "volume", "mute", "headset", "speakers", "output"), [
@@ -59,6 +66,8 @@ FEATURES = [
         ("Type text where the cursor is", "Type hello everyone", ("do_type_text",)),
         ("Minimize, close and switch windows", "Minimize all windows", ("do_window",)),
         ("Discord voice: join, leave, mute, deafen", "Join the {game} room", ("do_discord_join",)),
+        ("Press buttons and menus in desktop apps by name", "In Dolphin, open the Downloads folder",
+         ("kwin_find_ui_elements", "kwin_invoke_ui_action")),
         ("Look at the screen and click through menus when there's no direct way",
          "Turn on subtitles in the game menu", ("do_screen_task",)),
     ]),

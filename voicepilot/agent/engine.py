@@ -87,7 +87,14 @@ come later. Respect the user's remembered preferences and constraints.
 If the step cannot apply right now (e.g. the game is not running, so it has no audio stream), call
 step_done and say so: that is a valid result, not a failure.
 Keyboard keys (Enter, Escape, Tab, shortcuts) use keyboard_press; text goes in with keyboard_type; never the
-gamepad for keys. To check what something looks like now, call screen_observe; never re-open it."""
+gamepad for keys. To check what something looks like now, call screen_observe; never re-open it.
+Operating an app's own buttons and menus: on the KDE desktop, first kwin_find_ui_elements with the label
+you want. A button with a "Press" action: kwin_invoke_ui_action with action_name "Press". Anything else
+(list items, sidebar places, tabs, menu entries; "Toggle" only selects them): kwin_mouse_click at the
+element's click_at point. Then look (screen_observe or kwin_active_window) to confirm it changed. Take a
+kwin_screenshot only when nothing is found. In Game Mode use gamescope_capture_screenshot to see, then
+gamescope_press (controller buttons, best for Steam menus), gamescope_click (x, y from 0 to 1000) or
+gamescope_key. Never play the game itself: menus and settings only."""
 
 REPLY = """Write Rory's reply to the user in 1-3 short sentences. Start with what was done or found, in the
 user's own terms (e.g. "Your Steam friends list is open; nobody is online." or "The game was muted when
@@ -817,7 +824,10 @@ Judge only from the evidence (tool results). Reading or opening something does n
 to change it; a step that failed or was unsupported is not achieved. If the request had several parts,
 every part must be done. For a request to show, list, check, find or tell something, having read that
 information is enough: the reply will present it to the user. Answer achieved=false only when something
-the user asked for was not done, and say in a few words what is still missing."""
+the user asked for was not done, and say in a few words what is still missing.
+What the screen shows wins over what a step claims: if the latest window title, page or screen text
+contradicts the request (e.g. the request asked for Documents but the window title still says Downloads),
+it is not achieved."""
 
 
 def _unfixed_problems(task_id: int) -> list[str]:

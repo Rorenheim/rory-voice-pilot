@@ -29,6 +29,10 @@ DEFAULTS = {
     "vision_model": "qwen3.5:4b",
     # Plans multi-step requests, fixes misheard names and drives the screen (sees screenshots).
     "agent_model": "qwen3.5:4b",
+    # Pill and note card size on top of the automatic TV sizing (0.5 to 2.0).
+    "hud_scale": 1.0,
+    # Desktop computer use through kwin-mcp on KDE Plasma Wayland: "auto" or "off".
+    "kwin_mcp": "auto",
     "ollama_url": "http://127.0.0.1:11434",
     # Store installs put a static whisper-cli in ROOT/bin; source checkouts build it in vendor/.
     "whisper_bin": next((p for p in (os.path.join(ROOT, "bin", "whisper-cli"),
@@ -71,6 +75,8 @@ DEFAULTS = {
     # Keep audio + transcript + intent of every request in ~/.local/share/voice-pilot/debug.
     "debug": False,
     "vision_max_steps": 8,
+    # Seconds a command may keep trying before Rory asks the user to rephrase or help.
+    "stall_s": 150,
 }
 
 _lock = threading.Lock()

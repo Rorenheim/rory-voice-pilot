@@ -91,6 +91,11 @@ def named_games(text: str) -> list[dict]:
 def domains(text: str, env: dict) -> list[str]:
     """Tool domains for this request. Deterministic first; the model only breaks a tie."""
     picked = [d for d, pattern in _KEYWORDS.items() if re.search(pattern, text, re.I)]
+    # "the Downloads folder" is a place on disk, not Steam's download queue
+    if "steam" in picked and re.search(r"\bdownloads? (folder|directory|dir)\b", text, re.I) \
+            and not re.search(r"\bsteam\b", text, re.I):
+        picked.remove("steam")
+        picked.append("desktop")
     games = named_games(text)
     if games:
         picked.append("game")
@@ -151,7 +156,12 @@ _SYNONYMS = {
     "disk": "install", "drive": "install", "library": "list",
 }
 _ANCHORS = {"steam": ("steam_get_game", "steam_get_current_page", "steam_open_page", "steam_set_setting",
-                      "steam_list_settings")}
+                      "steam_list_settings"),
+            # Seeing and operating the screen is always on offer in these big domains.
+            "desktop": ("kwin_find_ui_elements", "kwin_invoke_ui_action", "kwin_mouse_click", "kwin_keyboard_type",
+                        "kwin_keyboard_key", "kwin_screenshot", "kwin_active_window", "kwin_launch_app"),
+            "gamescope": ("gamescope_get_focus", "gamescope_capture_screenshot", "gamescope_press",
+                          "gamescope_click", "gamescope_key", "gamescope_get_display_state")}
 BIG_DOMAIN = 15
 KEEP = 12
 
@@ -208,7 +218,16 @@ def narrow_tools(request: str, tools: list) -> list:
         names = {t.name for t in chosen}
         chosen += [t for t in group if t.name in _ANCHORS.get(domain, ()) and t.name not in names]
         kept.extend(chosen)
-    return gate_lifecycle(request, kept)
+    return gate_lifecycle(request, prefer_kwin(kept))
+
+
+def prefer_kwin(tools: list) -> list:
+    """With kwin-mcp on the KDE desktop, apps are operated through their real buttons and menus;
+    the older screenshot-guessing skill would only compete with it (and grab whatever window is
+    in front), so it is left out. It stays where kwin-mcp is missing and in Game Mode."""
+    if not any(t.name.startswith("kwin_") for t in tools):
+        return tools
+    return [t for t in tools if t.name != "do_screen_task"]
 
 
 # Tools that start or stop things, offered only when the request asks for that.

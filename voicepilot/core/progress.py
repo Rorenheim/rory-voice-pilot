@@ -30,6 +30,7 @@ class Progress:
         self.detail_text = ""
         self.step_i = 0
         self.step_n = 0
+        self.step_text = ""  # the plan step's own words, for the pill
         self.app_name = ""
         self.started = time.monotonic()
         self.history: list[dict] = []
@@ -45,6 +46,7 @@ class Progress:
             "detail": self.detail_text,
             "step": self.step_i,
             "steps": self.step_n,
+            "step_text": self.step_text,
             "app": self.app_name,
             "elapsed": round(time.monotonic() - self.started, 2),
             "finished": self.finished,
@@ -71,7 +73,8 @@ class Progress:
             changed = name != self.stage_name or detail != self.detail_text
             self.stage_name, self.detail_text = name, detail
             if name not in ("acting", "looking", "thinking", "waiting"):
-                self.step_i = self.step_n = 0  # a plan's step counter survives thinking between actions
+                self.step_i = self.step_n = 0
+                self.step_text = ""  # a plan's step counter survives thinking between actions
             self._publish(changed)
 
     def detail(self, text: str) -> None:
@@ -98,6 +101,7 @@ class Progress:
             self.step_i, self.step_n = i, n
             if detail:
                 self.detail_text = detail
+                self.step_text = detail
             self._publish(changed)
 
     def finish(self, ok: bool, message: str) -> None:

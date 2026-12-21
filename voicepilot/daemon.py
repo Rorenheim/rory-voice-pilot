@@ -8,6 +8,7 @@ One task at a time, and a new command replaces the running one:
 
 import logging
 import os
+import threading
 import time
 
 from voicepilot import api
@@ -37,6 +38,8 @@ class Pilot:
         self._explain = False
         self.listener = Listener(self.on_press, lambda: None)  # a press is the whole trigger
         self.wake = WakeWord(self.on_wake)
+        self._wake_cond = threading.Condition()
+        self._wake_verdict = None
         self.barge = BargeIn(self.on_barge, model_provider=lambda: self.wake.model)
 
     # ---- state -----------------------------------------------------------
@@ -95,34 +98,66 @@ class Pilot:
         self._listen(via_wake=False)
 
     def on_wake(self) -> None:
+        """Vosk heard the wake phrase. Record silently at once (so "hey rory, open X" in one
+        breath works) and only chime, show the pill or interrupt once Whisper confirms it."""
         if not self.enabled() or self.capture.active:
             return
+        self._wake_verdict = None
+        self._listen(via_wake=True, quiet=True)
+        if self.capture.active:
+            threading.Thread(target=self._confirm_wake, daemon=True, name="wake-check").start()
+
+    def _confirm_wake(self) -> None:
+        from voicepilot.voice import wake as _wake
+        from voicepilot.voice.mic import mic as _mic
+
+        time.sleep(0.6)  # let the wake phrase finish before checking it
+        ok, heard = _wake.confirm(_mic.recent(_wake.CONFIRM_S))
+        with self._wake_cond:
+            self._wake_verdict = ok
+            self._wake_cond.notify_all()
+        if not ok:
+            log.info("wake rejected (%s)", heard or "nothing")
+            self.capture.abort()
+            self.wake.pause(False)
+            return
+        log.info("wake confirmed (%s)", heard)
         if self.busy:
             self.tasks.cancel("interrupted")
             tts.stop()
-        self._listen(via_wake=True)
+        self._announce_listening(followup=False)
 
     def on_barge(self) -> None:
         """Stop / Enough: cancel work and speech. Not a new command."""
         if self.tasks.cancel("stopped"):
             tts.stop()
 
-    def _listen(self, via_wake: bool, hold: bool = False) -> None:
+    def _listen(self, via_wake: bool, hold: bool = False, quiet: bool = False) -> None:
         self._via_wake = via_wake
         self.wake.pause(True)
         try:
             # After the wake word, keep the last second so "hey rory open X" in one breath works.
-            self.capture.start(prebuffer_s=1.0 if via_wake else 0.0, hold=hold)
+            self.capture.start(prebuffer_s=1.5 if via_wake else 0.0, hold=hold)
         except OSError:
             self.wake.pause(False)
             events.emit("error", "Could not open the microphone.")
             return
+        if not quiet:
+            self._announce_listening(followup=False)
+
+    def _announce_listening(self, followup: bool) -> None:
         sounds.play("start")
         llm.prewarm(use_gpu())  # loads during speech; a no-op if it is already warm
         events.set_state("listening")
         events.emit("listening", "Listening…")
 
     def _captured(self, wav: str | None, reason: str) -> None:
+        if self._via_wake:
+            with self._wake_cond:  # the Whisper check may still be running
+                self._wake_cond.wait_for(lambda: self._wake_verdict is not None, timeout=5.0)
+                verdict = self._wake_verdict
+            if verdict is False:
+                return  # rejected wake: already dropped quietly
         sounds.play("stop")
         self.wake.pause(False)  # the wake word stays live while the task runs
         if wav is None:

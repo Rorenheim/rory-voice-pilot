@@ -1,4 +1,4 @@
-"""'Hey Rory' wake word with Vosk, restricted to a tiny grammar (a few % of one CPU core).
+"""Wake word: Rory, Hey Rory, or Hi Rory. Vosk uses a tiny grammar (a few % of one CPU core).
 The model is loaded only while the wake word is switched on, and freed when it is switched off."""
 
 import json
@@ -13,13 +13,16 @@ from voicepilot.voice.mic import RATE, mic
 
 log = logging.getLogger("voicepilot")
 
-# "rory" is in the small Vosk vocabulary. Nearby spellings cover mishears.
-WAKE_PHRASES = ["hey rory", "hey roar ee", "hey row ree", "hey lori", "a rory"]
+WAKE_PHRASES = [  # Vosk's small model knows "rory"; the two spellings cover how it splits a mishear
+    "rory", "hey rory", "hey roar ee", "hey row ree", "hi rory",
+]
 _COOLDOWN_S = 1.5
+# Accepted spellings. "rori" isn't in Vosk's vocabulary (so not in the grammar) but is harmless here.
+_WAKE_SET = {phrase.lower() for phrase in WAKE_PHRASES} | {"rori", "hey rori", "hi rori"}
 
 # Whisper's spelling of the wake phrase at the start of a transcript.
 STRIP = re.compile(
-    r"^\W*(hey|hi|hay|a|okay|ok)[\s,]+(rory|rori|rorie|lori|roary|row[\s-]?ree|roar[\s-]?ee)\b[\W]*",
+    r"^\W*(?:(?:hey|hi|hay)[\s,]+)?(rory|rori|rorie|lori|roary|row[\s-]?ree|roar[\s-]?ee)\b[\W]*",
     re.I,
 )
 
@@ -38,9 +41,59 @@ def _trim() -> None:
 # Whisper hears the wake phrase as "Hey, Nicky", "Hey Deke", ... : after a wake trigger,
 # drop a leading greeting plus the one word after it.
 _VERBS = r"open|close|quit|exit|start|launch|run|type|write|say|set|change|bind|turn|lower|raise|minimi[sz]e|maximi[sz]e|switch|go|join|send|find|play|stop|mute|unmute|increase|decrease|leave|cancel|confirm|answer|pause|resume|screenshot|search|look|apply|deafen"
-_LOOSE = re.compile(r"^\W*(hey|hi|hay|a|okay|ok)\b[\s,.!?-]+(?!(" + _VERBS + r")\b)[\w'-]+[\s,.!?-]*", re.I)
+_LOOSE = re.compile(r"^\W*(hey|hi|hay|okay|ok)\b[\s,.!?-]+(?!(" + _VERBS + r")\b)[\w'-]+[\s,.!?-]*", re.I)
 _GREETING = re.compile(r"^\W*(hey|hi|hay|okay|ok)\b[\s,.!?-]*(?=(" + _VERBS + r")\b)", re.I)
 _ONE_WORD = re.compile(r"^\W*(?!(" + _VERBS + r")\b)[\w'-]+[.!?,]\s+(?=\w)", re.I)
+
+
+def heard_wake(text: str) -> bool:
+    """Stage 1 (Vosk): the utterance so far starts with a wake phrase. Unknown words after it are
+    fine ("hey rory [unk]" = a command in the same breath). One unknown token before it is a breath
+    or noise; two or more mean the name came up mid-sentence. Whisper then confirms (confirm())."""
+    words = re.sub(r"\s+", " ", (text or "").lower()).strip()
+    words = re.sub(r"^\[unk\]\s+", "", words, count=1)
+    if not words or words.startswith("[unk]"):
+        return False
+    return re.sub(r"(\s*\[unk\])+$", "", words).strip() in _WAKE_SET
+
+
+CONFIRM_S = 2.5  # audio Whisper checks: the wake phrase plus a little after it
+
+# How Whisper spells "Hey Rory" on a 2.5 s clip: "Errori", "Erory", "Herory", "A Rory", "Rory".
+# The name must open the clip; "Error", "Heroes", "Sorry" and "Aurora" don't match.
+CONFIRM = re.compile(r"^\W*(?:(?:hey|hi|hay|a)[\s,.!]+)?(?:h?e?r+)or+(?:y|i|ie|ee|ey)\b", re.I)
+
+
+def confirm(audio: bytes) -> tuple[bool, str]:
+    """Stage 2 (Whisper): the wake phrase must be the start of what was said.
+    Returns (confirmed, what Whisper heard). If Whisper can't run, Vosk's hit stands."""
+    import tempfile
+    import wave
+
+    from voicepilot.voice import stt
+
+    if not audio:
+        return True, ""
+    path = ""
+    try:
+        with tempfile.NamedTemporaryFile(suffix=".wav", delete=False, dir=config.RUNTIME_DIR) as handle:
+            path = handle.name
+        with wave.open(path, "wb") as out:
+            out.setnchannels(1)
+            out.setsampwidth(2)
+            out.setframerate(RATE)
+            out.writeframes(audio)
+        text = stt.transcribe(path).strip()
+    except Exception as exc:  # noqa: BLE001 - never lose a real wake to a Whisper hiccup
+        log.warning("wake check failed (%s); trusting the wake word", exc)
+        return True, ""
+    finally:
+        if path:
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
+    return bool(CONFIRM.match(text) or STRIP.match(text)), text
 
 
 def strip_wake(text: str) -> str:
@@ -122,7 +175,7 @@ class WakeWord:
                 return
             final = rec.AcceptWaveform(chunk)
             text = json.loads(rec.Result() if final else rec.PartialResult()).get("text" if final else "partial", "")
-            hit = any(phrase in text for phrase in WAKE_PHRASES)
+            hit = heard_wake(text)
             if hit:
                 rec.Reset()
         if hit and time.monotonic() - self._last > _COOLDOWN_S:
