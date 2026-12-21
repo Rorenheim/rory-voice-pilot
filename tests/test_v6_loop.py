@@ -1,4 +1,5 @@
 """v6 mechanisms with synthetic tools and a scripted model: no real PC state, no model."""
+import isolate  # noqa: F401 - first: no personal settings, no cloud
 import os
 import tempfile
 import unittest

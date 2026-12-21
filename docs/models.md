@@ -15,9 +15,17 @@ Set in `~/.config/voice-pilot/config.json`.
 | `agent_model` | `qwen3.5:4b` | Plans and runs multi-step requests |
 | `agent_model_desktop` | `qwen3.5:9b` | Used instead of `agent_model` on the desktop when no game runs. Empty means always `agent_model`. |
 
-**Start with `qwen3.5:4b` for everything.** It's about 3.3 GB on disk and 4.3 GB of VRAM loaded. One model for all three jobs means one load, and that matters when a game wants your VRAM.
+**`qwen3.5:4b` is enough.** It's about 3.3 GB on disk and 4.3 GB of VRAM loaded. One model for all three jobs means one load, and that matters when a game wants your VRAM.
 
-If you have the memory and don't game while talking to Rory, the 9B on the desktop is better. I haven't benchmarked the two against each other on held-out requests, so I can't give you a number. Do it yourself with the held-out benchmark ([benchmarks](benchmarks.md)) and tell me.
+**`qwen3.5:9b` is the default on the desktop** when the card has 10 GB or more. On the simulated PC it gets a few more requests right and takes about twice as long ([numbers](benchmarks.md)). It is only used while no game runs and it fits in the free video memory; otherwise Rory falls back to the 4B by itself.
+
+You choose, Rory doesn't overwrite it:
+
+```sh
+python -m voicepilot.cli models                          # what each role uses
+python -m voicepilot.cli models set agent_model NAME     # any model you have in Ollama
+python -m voicepilot.cli models recommend                # what I'd use on this PC
+```
 
 Other models I have pulled and tried at some point: `qwen3:4b`, `qwen3-vl:8b`, `gemma4:e4b`, `qwen3.8:27b` (the held-out benchmark's case writer and judge), and a Holo 3.1 4B build for screen pointing. I don't have clean numbers for them and won't make any up.
 
@@ -28,25 +36,26 @@ Rules for choosing one:
 - Keep one model name across roles when you can. Ollama reloads a model whenever its context size or options change between calls, and Rory already keeps them equal for roles that share a name.
 - Thinking models can run on for ages. Rory limits the output length and turns thinking off where it can, but a model that hides its answer in the thinking will still be slow.
 
-## Cloud agent
+## Cloud models
 
-You don't have to run the agent locally. You can send the main agent, meaning multi-step requests, repairs and anything that looks at a screenshot, to a cloud model instead. Intent routing and the small text-only calls still run on the local `llm_model`, so you still need Ollama and the 4B model. A cloud agent uses no VRAM, so it doesn't compete with your game.
+You don't have to run models locally. By default a cloud model does the planning and reads the screenshots, and small text calls stay on the local model. With `scope` set to `all`, it does everything and you don't need Ollama. Cloud is off until you turn it on.
 
 | Provider | How you sign in | Default model | Notes |
 |---|---|---|---|
-| `anthropic` | Anthropic Console API key | `claude-opus-5-5` | Billed per token. Native tool calls and structured JSON. |
+| `anthropic` | Anthropic Console API key | `claude-sonnet-5-6` | Billed per token. Native tool calls and structured JSON. |
 | `openai` | OpenAI API key | `gpt-6.3-astra` | Billed per token. Responses API. |
 | `codex` | Your ChatGPT plan, through the official [Codex CLI](https://github.com/openai/codex) (`codex login`) | Codex's own default | Uses your plan's limits. Each step starts `codex exec`, which adds a few seconds, so it's the slowest option. |
+| `compatible` | A key if the server wants one | none, you name it | Any server with the OpenAI chat format: OpenRouter, LM Studio, vLLM, llama.cpp. Plain `http` is only accepted for your own network. |
 
 There's no "sign in with your Claude subscription" option. Anthropic only allows Claude Free, Pro and Max sign-in for its own apps (claude.ai and Claude Code), so third-party apps like Rory have to use an API key. Using a ChatGPT plan through Codex is covered by OpenAI's terms for Codex, so check them yourself.
 
-**What leaves your PC.** When a cloud provider is on, the request text, the agent's context (memory snippets, what's on screen, tool results) and the screenshots go to that provider. Keys are stored in `~/.config/voice-pilot/cloud.json` with mode 0600. `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` in the environment overrides the saved key.
+**What leaves your PC.** When a cloud provider is on, the request text, the agent's context (memory snippets, what's on screen, tool results) go to that provider. Screenshots go too, unless you turn off `send_screenshots`; then a local vision model reads them. Keys are stored in `~/.config/voice-pilot/cloud.json` with mode 0600. `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` in the environment overrides the saved key.
 
 Setup from a terminal:
 
 ```sh
 python -m voicepilot.cli cloud key anthropic      # paste the key (not shown); needs: pip install anthropic
-python -m voicepilot.cli cloud use anthropic      # optional model: cloud use anthropic claude-sonnet-5-5
+python -m voicepilot.cli cloud use anthropic      # optional model: cloud use anthropic claude-opus-5-6
 python -m voicepilot.cli cloud test               # one tool turn and one JSON call, with timings
 python -m voicepilot.cli cloud status
 python -m voicepilot.cli cloud use local          # back to Ollama
@@ -54,18 +63,32 @@ python -m voicepilot.cli cloud use local          # back to Ollama
 npm i -g @openai/codex                            # for a ChatGPT plan
 python -m voicepilot.cli cloud login              # prints a link and a code to enter on your phone or PC
 python -m voicepilot.cli cloud use codex
+
+python -m voicepilot.cli cloud set base_url https://openrouter.ai/api/v1   # any other server
+python -m voicepilot.cli cloud key compatible
+python -m voicepilot.cli cloud use compatible MODEL
+
+python -m voicepilot.cli cloud set monthly_limit_usd 5
+python -m voicepilot.cli cloud set send_screenshots off
 ```
 
-You can also do this on the Deck: open the Decky panel, go to Settings, then Cloud agent. Pick a provider, then paste a key or press "Sign in with ChatGPT", which shows the link and code.
+You can also do this in the panel, under Settings. Pick a provider, then paste a key or press "Sign in with ChatGPT", which shows the link and code.
 
 The `cloud` config block holds the same settings:
 
 | Key | Default | What it does |
 |---|---|---|
-| `provider` | `""` | `""` (local), `anthropic`, `openai` or `codex` |
+| `provider` | `""` | `""` (local), `anthropic`, `openai`, `codex` or `compatible` |
 | `model` | `""` | Empty means the provider's default. It's cleared when you switch provider. |
 | `effort` | `low` | Reasoning effort. `low` keeps voice replies quick. Use `medium` or `high` for harder screens. |
 | `fallback_local` | `true` | If a cloud call fails (network, rate limit, rejected key), that turn runs on the local model instead of failing. |
+| `scope` | `agent` | `agent`: planning and screenshots. `all`: every model call. |
+| `send_screenshots` | `true` | `false`: pictures of your screen never leave the PC. |
+| `monthly_limit_usd` | `0` | Stop using the cloud for the rest of the month at this amount. 0 is no limit. |
+| `price` | none | `{"input": 0.5, "output": 2}` in US dollars per million tokens, for a model Rory has no price for. |
+| `base_url` | `""` | Address of a `compatible` server. |
+
+The amount is Rory's own estimate from the token counts and list prices. Your provider's bill is what counts, so set a limit there too.
 
 If the chosen provider has no key or isn't signed in, Rory quietly uses the local model.
 

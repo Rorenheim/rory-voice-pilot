@@ -1,4 +1,5 @@
 """Remote MCP config, token storage and the OAuth redirect listener (no network beyond 127.0.0.1)."""
+import isolate  # noqa: F401 - first: no personal settings, no cloud
 import asyncio
 import importlib
 import os

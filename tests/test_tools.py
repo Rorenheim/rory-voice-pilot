@@ -1,5 +1,6 @@
 """Game and app tools: lookup, packs, and the agent call_tool step."""
 
+import isolate  # noqa: F401 - first: no personal settings, no cloud
 import unittest
 from types import SimpleNamespace
 from unittest import mock

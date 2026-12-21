@@ -1,26 +1,36 @@
 # Building on Rory
 
-Rory is a small set of parts you can take apart. This page shows the three changes people will most likely want. I checked that the first example registers and runs. The rest I wrote from reading the code, not by trying it.
+Rory is a small set of parts you can take apart. This page shows the changes people will most likely want.
 
 ## Add a tool Rory can use
 
-A tool is a Python function with a name, a description the model reads, a JSON-schema for its arguments, and a permission class.
-
-The simplest place is `voicepilot/capabilities/__init__.py`. Tools there are the only ones the model is offered.
+You don't need to fork anything. Put a file in `~/.config/voice-pilot/tools/`:
 
 ```python
-from voicepilot.capabilities import cap, S, B, enum
+from voicepilot.sdk import tool
 
-@cap("lights", "system",                       # name, group
-     "Turn the living-room lights on or off.", # what the model reads. Be plain and specific.
-     {"state": enum("on", "off")},             # arguments
-     ["state"],                                # required
-     "reversible")                             # permission
-def _lights(state):
-    # do the thing, then return a small dict. Always include "ok".
+@tool("desk_lamp", "Turn the desk lamp on or off.",   # what the model reads. Be plain and specific.
+      {"state": ["on", "off"]},                       # str, int, float, bool, a list of choices, or a JSON schema
+      done="The lamp is {state}.", failed="switch the lamp")
+def desk_lamp(state):
     ok = my_light_api(state)
-    return {"ok": ok, "state": state}
+    return {"ok": ok, "verified": True}
 ```
+
+Restart the service and say "turn the desk lamp on". `python3 -m voicepilot.cli doctor` shows whether the file was loaded, and the error if not. For tools you want to share, make a package with an entry point in the group `rory.tools`; [examples/rory-example-plugin](../examples/rory-example-plugin) is a complete one.
+
+Your file runs with your rights, like any program. Rory doesn't load a file that other users can write to, but it can't tell you whether code from somebody else is safe.
+
+What a tool returns:
+
+| Key | Meaning |
+|---|---|
+| `ok` | whether it worked |
+| `verified` | `True`: you read the state back. `None` or missing: accepted, but nothing reports it |
+| `message` | for a tool that looks something up: the answer, in words |
+| `error` | on failure: why, in words a person can hear |
+
+`voicepilot.sdk` is the stable part. Everything else in the package may change between versions.
 
 Rules that make a tool work well with a 4B model:
 
@@ -32,19 +42,19 @@ Rules that make a tool work well with a 4B model:
   - `read`: only looks
   - `reversible`: changes something you can change back
   - `sensitive`: deletes, sends, restarts, account or system changes. Rory asks out loud first, every time
-- **Add a check if you can.** A `verify(args, result) -> (ok, observed)` that re-reads the real state means Rory only says "done" when it is. Registering through `voicepilot.agent.tools.tool` accepts `verify=` and `available=` (a function that says whether the tool works right now). Capabilities can use the same fields through the lower-level `Tool` class.
-- **Say when it can't work here.** Return `unsupported(reason)`, as the other capabilities do on the wrong session type.
+- **Read the state back if you can**, and return `verified`. Then "done" means done.
+- **Several actions in one tool?** Name the argument `action` and use `reads=(...)` for those that only look and `asks=(...)` for those that need a yes.
+- **Say when it can't work here.** Pass `available=`, a function that says whether the tool works right now.
 
-A tool in a **new group** also needs an entry in `GROUPS` at the top of the same file, with a one-line description. The model chooses groups from those lines, so they matter.
-
-Check it:
+Try it without a microphone:
 
 ```bash
-python3 -c "from voicepilot import capabilities as c; print(c.call('lights', state='on'))"   # no model involved
-python3 -m voicepilot.cli say "turn the lights on"                                             # the whole path
+python3 -m voicepilot.cli say "turn the desk lamp on"
 ```
 
-Then run the unit tests and the held-out benchmark ([benchmarks](benchmarks.md)). A new tool can confuse the model about the old ones. Measure before and after.
+### Tools that ship with Rory
+
+These live in `voicepilot/capabilities/__init__.py` with the `@cap` decorator, next to the others. A tool in a new group also needs a line in `GROUPS`. Add a task for it to `voicepilot/bench/sim_tasks.py`, run the benchmark before and after ([benchmarks](benchmarks.md)), because a new tool can confuse the model about the old ones, and write the list again with `python3 -m voicepilot.cli tools > docs/tools.md`.
 
 ### Lower-level tools
 
@@ -60,13 +70,13 @@ The service has a local HTTP API (`api/server.py`) on `127.0.0.1:39242`. Port an
 python3 -m voicepilot.cli api status
 ```
 
-The Decky plugin (`decky-plugin/main.py`) is about 260 lines and a good template: read the state file, `POST /api/<method>` with `X-VP-Token`, show the result. Anything that can make a local HTTP request can drive Rory: a phone app on your network (behind your own tunnel), a stream deck, a different overlay.
+The panel's backend (`decky-plugin/main.py`) is a good template: read the state file, `POST /api/<method>` with `X-VP-Token`, show the result. Anything that can make a local HTTP request can drive Rory: a phone app on your network (behind your own tunnel), a stream deck, a different overlay.
 
 The progress pill (`hud/`) listens on a unix socket for JSON lines like `{"stage": "thinking", "title": "open cuphead", "step": 1, "steps": 3}`. You can replace it by writing something else that reads the same socket.
 
 ## Change the model, the wake word or the voice
 
-- **Model.** `core/llm.py` talks to Ollama's `/api/chat`. To use another server, change `_post` and `chat` there and keep the same JSON-schema output. The agent only needs: messages in, tool calls or schema-shaped JSON out.
+- **Model.** Any Ollama model: `python3 -m voicepilot.cli models set agent_model NAME`. Any server with the OpenAI chat format: see [models](models.md#cloud-models). For another kind of server, add a module to `voicepilot/cloud/`; `compatible.py` is the shortest one.
 - **Wake word.** `voice/wake.py` has the phrases and a two-stage check. Pick a word that Vosk's small model can spell, or use sound-alikes, then let Whisper confirm.
 - **Language.** Everything is English today: the Whisper `.en` model, the Vosk model, the Piper voice, the prompts, and the regexes in the fast path. A different language means changing all of those. I haven't tried.
 - **Voice out.** `voice/tts.py` runs Piper as a subprocess and plays the result. Replace `speak()` with anything that can say a sentence and be cancelled.

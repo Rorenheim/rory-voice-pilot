@@ -1,5 +1,6 @@
 """Wake word stage 1, the pill's short line, and Gamescope MCP tools against a fake display."""
 
+import isolate  # noqa: F401 - first: no personal settings, no cloud
 import unittest
 from unittest import mock
 

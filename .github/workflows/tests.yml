@@ -16,4 +16,4 @@ jobs:
           python-version: ${{ matrix.python }}
       # No Steam, Gamescope, microphone or model here: the tests use a simulated PC and scripted model answers.
       - run: pip install numpy pillow evdev python-xlib mcp websockets
-      - run: python -W ignore -m unittest discover -s tests
+      - run: tests/run.sh

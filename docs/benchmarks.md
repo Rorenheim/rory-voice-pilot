@@ -6,14 +6,40 @@ All runs are on one machine: AMD Ryzen 7 7800X3D, 30 GB RAM, a Radeon RX 7900 se
 
 ## Read this first
 
-There are two kinds of benchmark in this repo, and they say different things.
+There are three kinds of benchmark in this repo, and they say different things.
+
+- **Simulated PC** (`bench.sim`). The real planner, runner and tools with a real model, on a PC that exists only in memory: windows, games, downloads, friends, volume. Each task checks the state afterwards, that nothing unasked changed, and that the reply is true. This is the one to use for a change.
 
 - **Scripted scenarios** (`bench.steam`, `bench.audio`, `bench.desktop`). I wrote these while building the agent, and I fixed the engine when they failed. They pass almost everything. That makes them useful as regression tests ("did my change break something") and useless for judging how good Rory is.
-- **Held-out** (`bench.heldout`). Another, bigger local model invents new requests from a random seed every run. I never edit the cases and I don't tune against them. Outcome rules plus a judge model score the result. This is the number to look at.
+- **Held-out** (`bench.heldout`). Another, bigger local model invents new requests from a random seed every run. I never edit the cases and I don't tune against them. Outcome rules plus a judge model score the result. It is the broadest one, and the slowest.
 
-All of them are **dry runs**: read-only tools run for real, anything that changes your machine is faked and recorded.
+The last two are **dry runs**: read-only tools run for real, anything that changes your machine is faked and recorded.
+
+## Simulated PC
+
+There are two sets. **Dev** is what I develop against. **Test** was written at the same time and kept aside. All runs on 2026-12-21, engine `steps`.
+
+| Set and run | `qwen3.5:4b` | `qwen3.5:9b` |
+|---|---|---|
+| **Test, first run** (unseen) | **36 / 42 (86%)** | **38 / 42 (90%)** |
+| said done, wasn't quite | 4 | 4 |
+| did something unasked | 1 | 1 |
+| median / slowest | 0.7 s / 37.8 s | 1.4 s / 8.7 s |
+| Test, after fixing what it showed | 39 / 42 (93%) | 40 / 42 (95%) |
+| said done, wasn't quite | 3 | 2 |
+| did something unasked | 0 | 0 |
+
+Only the first run is an honest measure of unseen requests. After it I looked at the failures, so the second one shows that the fixes work, not how good Rory is on new requests. The fixes were for kinds of mistake (a skipped part, a text written before its look-up, JSON running into a value), and each got new dev tasks in other words.
+
+The dev set has since grown to 60 tasks. The last complete run was the 4B with 59 of 60. A few small changes after that are covered by unit tests only: the repeat on both sets was cut off when the PC lost power.
+
+For comparison, the engine before this one passed 5 of the first 14 dev tasks with `qwen3.5:4b`. I stopped that run there because it was slow and heavy on the GPU.
+
+What a simulated PC can't tell you: whether Steam, Gamescope or a web page really reacts, whether speech was understood, and how a request I didn't think of goes.
 
 ## Held-out results
+
+These are from the engine before this one (`"loop"`). I haven't repeated them since.
 
 Four runs, seeds 11, 77, 4242 and 9137, 128 requests in total. Cases were written by `qwen3.8:27b` (the default `VP_HELDOUT_MODEL`).
 
@@ -70,7 +96,6 @@ From my commit history, at the time I switched the default model to `qwen3.5:4b`
 - Steam dry-run: 24 of 25, and later 25 of 25 after more engine fixes
 - Audio: 14 of 14 (13 of 14 in the first version)
 - Screen grounding (can the vision model point at a named button): 28 of 40, at 4.3 GB VRAM. The commit message compares that with 7.8 GB for the bigger model I used before.
-- Unit tests: 154, all pass.
 
 These are the scenarios I wrote and fixed against. Don't read 25/25 as "98% accurate".
 
@@ -93,10 +118,12 @@ I have **not** measured what Rory costs your frame rate in any particular game. 
 
 ## How to run them
 
-The benchmarks wait for an idle PC before starting, because they load the GPU for minutes. The held-out one saves its cases and results to `~/.local/share/voice-pilot/bench/`. Early on, running two at once powered my PC off. `VP_BENCH_FORCE=1` skips the wait. I'd not use it.
+The benchmarks wait for an idle PC before starting, because they load the GPU for minutes. The held-out one saves its cases and results to `~/.local/share/voice-pilot/bench/`. Early on, running two at once powered my PC off. `VP_BENCH_FORCE=1` skips the wait. I'd not use it. My PC has lost power several times during or right after model runs; I suspect sudden GPU load, but haven't proven it. The benchmarks therefore pause between calls and use one model at a time. They never use a cloud model, whatever your settings say.
 
 ```bash
-python3 -m unittest discover -s tests                      # unit tests, a few seconds
+tests/run.sh                                               # unit tests, a few seconds
+
+python3 -m voicepilot.bench.sim --split dev --model qwen3.5:4b   # a few minutes
 
 python3 -m voicepilot.bench.steam   [-k NAME] [-v] [--model NAME]
 python3 -m voicepilot.bench.audio   [-k NAME] [-v] [--model NAME]

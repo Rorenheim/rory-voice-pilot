@@ -1,4 +1,5 @@
 """The generated tool list matches the code."""
+import isolate  # noqa: F401 - first: no personal settings, no cloud
 import os
 import unittest
 

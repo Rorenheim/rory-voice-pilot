@@ -1,4 +1,5 @@
 """The panel outside Decky: one interface, the same calls, and nothing given to a page that isn't Steam's."""
+import isolate  # noqa: F401 - first: no personal settings, no cloud
 import asyncio
 import json
 import re

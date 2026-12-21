@@ -1,5 +1,6 @@
 """Catalog matching and Steam-settings routing, including short and misheard choice names."""
 
+import isolate  # noqa: F401 - first: no personal settings, no cloud
 import unittest
 from unittest import mock
 

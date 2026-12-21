@@ -1,4 +1,5 @@
 """Cloud support added in v7: any OpenAI-format server, planning with tool calls, spending limit, private screenshots."""
+import isolate  # noqa: F401 - first: no personal settings, no cloud
 import json
 import types
 import unittest

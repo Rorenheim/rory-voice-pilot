@@ -53,8 +53,11 @@ About espeak-ng: Piper's release bundles it under GPL-3.0. Rory doesn't link to 
 | pycairo | LGPL-2.1 or MPL-1.1 |
 | vosk | The package metadata says nothing. The project is Apache-2.0 |
 | FastMCP | Apache-2.0 |
+| PySide6 (optional, the panel as an app) | LGPL-3.0 |
 
 The LGPL packages are used as installed libraries and are not copied into this repo.
+
+**Copied into this repo:** [Preact](https://github.com/preactjs/preact) 10.29.8 and its hooks, MIT ([license](LICENSES/preact-MIT.txt)), in `voicepilot/panel/static/`. Only the source-map comment was removed.
 
 ## Platforms and things Rory talks to
 

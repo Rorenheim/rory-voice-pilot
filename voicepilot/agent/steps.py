@@ -215,12 +215,17 @@ def _without_action(t, action: str):
 _PART = re.compile(r"(?:\s*(?:,|;|\band\b|\bthen\b|\bafter that\b))+\s*(?=(?:also |please )*(?:open|close|quit|exit|start|launch|"
                    r"play|pause|resume|stop|set|turn|mute|unmute|lower|raise|connect|disconnect|switch|show|hide|send|message|"
                    r"tell|text|remind|save|add|delete|remove|download|install|uninstall|update|check|find|look|go|click|type|"
-                   r"press|take|make|put|change|enable|disable|restart|search|read|write|create|minimi[sz]e|focus)\b)", re.I)
+                   r"press|take|make|put|use|wake|give|bring|pin|let|move|change|enable|disable|restart|search|read|write|create|minimi[sz]e|focus)\b)", re.I)
 
 
 def _parts_of(request: str) -> list[str]:
-    said = re.split(r"\b(?:saying|that says?|which says)\b", request, maxsplit=1, flags=re.I)[0]  # not inside a message
-    return [p.strip(" ,.;") for p in _PART.split(said) if p.strip(" ,.;")]
+    said, *message = re.split(r"\b(?:saying|that says?|which says)\b", request, maxsplit=1, flags=re.I)
+    parts = [p.strip(" ,.;") for p in _PART.split(said) if p.strip(" ,.;")]
+    after = _AFTER_TEXT.search(message[0]) if message else None  # "... saying bring potions and show it on screen"
+    return parts + ([after.group(1).strip(" ,.;")] if after else [])
+
+
+_AFTER_TEXT = re.compile(r"\b(?:and|then)(?: then)? ((?:show|put|send|open|close|pin|read|delete) (?:it|them|this|that)\b.*)$", re.I | re.S)
 
 
 def _unasked_game(name: str, args: dict, said: str) -> bool:
@@ -372,6 +377,7 @@ class Run:
         self.repairs = 0
         self.tried: dict[str, str] = {}
         self.reply = ""
+        self.parts: list[str] = []
         self.counted = False                    # the parts of the request were compared with what was done
         self.dropped = False                    # a planned step was turned down and nothing took its place
 
@@ -518,6 +524,8 @@ def _carry_out(job: Run, tools: list, by_name: dict, background: str) -> tuple[b
     garbled = 0
     refused: set[str] = set()
     no_new_note = False
+    unsure: list[str] = []
+    single = False
     rest = ""  # the parts of the request that still have to be planned, in the user's words
     while True:
         job.token.check()
@@ -528,6 +536,10 @@ def _carry_out(job: Run, tools: list, by_name: dict, background: str) -> tuple[b
             if job.rounds or job.outcomes:
                 if not problem and not rest:
                     problem = _still_open(job, parts)
+                if not problem and not rest:
+                    unsure += _uncounted(job)
+                    if unsure:
+                        rest, single = unsure.pop(0), True
                 if not problem and not rest and not checked and any(o["tool"] in SCREEN and o["ok"] for o in job.outcomes):
                     checked = True
                     problem = _screen_says(job)
@@ -543,11 +555,20 @@ def _carry_out(job: Run, tools: list, by_name: dict, background: str) -> tuple[b
             offered = [_without_action(t, "create") if t.name == "note" and no_new_note else t for t in offered]
             made = plan(rest or job.request, offered, background, job.results, problem, controls)
             problem = rest = ""
+            if single:  # a part that may have been skipped: a tool that already ran has covered it
+                single = False
+                ran = {(o["tool"], o["args"].get("action")) for o in job.outcomes}
+                made["steps"] = [s for s in made["steps"] if s[0] not in CONTROL and (s[0], s[1].get("action")) not in ran]
+                if not made["steps"] or made.get("garbled"):
+                    continue
+                unsure = []
             if made.get("garbled") and not made["steps"] and garbled < 2:
                 garbled += 1
                 problem = f"Your last plan had a broken value for {made['garbled']}. Give each argument a short, plain value."
                 continue
             parts = parts or made["parts"]
+            asked = _parts_of(job.request)  # the model's own list counts only when there clearly are several
+            job.parts = max(parts, asked, key=len) if len(asked) > 1 else asked
             steps = _without_repeats(job, made["steps"])
             said = " ".join([job.request, *job.results, spoken])
             wrong = [s for s in steps if _unasked_game(*s, said)]
@@ -667,12 +688,18 @@ def _still_open(job: Run, parts: list[str]) -> str:
             and all(o["tool"] in OPENS - SCREEN - SHOWS for o in did):
         return ("The page is open now, but the user asked a question and nothing was read yet. Plan the tool that reads "
                 "what is open.")
-    asked = _parts_of(job.request)
-    if not job.counted and len(asked) > len(job.outcomes):
-        job.counted = True  # asked once: one tool may well have covered two parts
-        return ("The user asked for: " + "; ".join(asked) + ". Compare that with what is done above. Plan only the parts "
-                "nothing was done for. If every part is done, use answer.")
     return ""
+
+
+def _uncounted(job: Run) -> list[str]:
+    """Fewer steps than parts: one tool may have covered two parts, or the plan skipped one. Asked "is all of this
+    done?", a small model says yes. So code asks about single parts instead, the last ones first, as they get lost most."""
+    if job.counted or job.reply:
+        return []
+    job.counted = True
+    asked = job.parts
+    missing = len(asked) - len(job.outcomes)
+    return asked[::-1][:missing + 1] if missing > 0 else []
 
 
 def _compound(request: str) -> bool:

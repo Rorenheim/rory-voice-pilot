@@ -1,4 +1,5 @@
 """The MCP bridge: Rory's own tools in-process, external servers reconnecting, honest verification."""
+import isolate  # noqa: F401 - first: no personal settings, no cloud
 import asyncio
 import threading
 import time

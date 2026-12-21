@@ -1,5 +1,6 @@
 """Cloud agent: message/tool/schema conversion, routing between cloud and Ollama, key storage.
 No network: backends and subprocesses are faked."""
+import isolate  # noqa: F401 - first: no personal settings, no cloud
 import json
 import os
 import stat

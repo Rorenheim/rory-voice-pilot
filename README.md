@@ -1,6 +1,6 @@
 # Rory
 
-Voice control for a Linux gaming PC. Everything runs on your machine. No cloud, no account.
+Voice control for a Linux gaming PC. By default everything runs on your machine: no cloud, no account. A cloud model is there if you want one.
 
 You say "Hey Rory, turn the volume down and open my Steam downloads", and Rory does it. It works on the KDE desktop and in Steam's Game Mode (Gamescope), on a TV with a controller and no keyboard.
 
@@ -16,8 +16,8 @@ The assistant is what I use every day. But the parts under it are separate on pu
 
 - a **capability registry**: every action is one small Python function with a name, a description, a permission class and an optional check that re-reads the real state afterwards
 - a **voice pipeline**: wake word, push-to-talk, speech to text, speech out, interrupt handling
-- an **agent loop** that picks one tool at a time, looks at the result and the screen, and decides the next move
-- a **local HTTP API** and a Decky plugin that is just one client of it
+- a **planner and runner** made for small models: the model writes the steps once, code runs, retries and checks them
+- a **local HTTP API** and one panel that opens in Decky, in Steam without Decky, or as an app of its own
 
 If you want your own capabilities, your own wake word, a different front end or a different model, start with [docs/extending.md](docs/extending.md).
 
@@ -25,16 +25,16 @@ It is not a polished product, and it is not as good as the cloud agents. See [th
 
 ## What it can do
 
-59 tools in 12 groups. Short version:
+69 tools in 12 groups, plus your own. Short version:
 
 - **Games:** launch and close, game info (ProtonDB, how long to beat), in-game settings and key bindings, pause menus
-- **Steam client:** pages, settings, downloads, friends, chat messages, install, verify files, launch options, music
+- **Steam client:** pages, settings, downloads, friends, chat messages, install, verify files, launch options, Proton version, favorites and hidden games, update rules, achievements and playtime, non-Steam apps, controllers, invites, music
 - **Desktop:** open, close, focus and minimize apps and windows, type, press keys, click what's on screen
 - **Web and mail:** open sites, click and type on real page elements in its own Chrome profile, Gmail and Google Calendar (it drafts, and asks before it sends)
 - **Audio:** volume, mute, output device, per-app volume, Bluetooth
-- **Display:** resolution, refresh rate, HDR, scaling, FPS limit, VRR, night mode
+- **Display:** resolution, refresh rate, HDR, scaling, FPS limit, VRR, FSR / NIS / SGSR, night mode, screenshots
 - **Notes, reminders, timers, memory:** it keeps a note on screen, or remembers a preference you teach it
-- **System:** PC facts, restart, shut down (asks first)
+- **System:** PC facts, Wi-Fi, switching between the desktop and Game Mode, sleep, restart, shut down (asks first)
 
 The full list with permission classes is in [docs/tools.md](docs/tools.md).
 
@@ -43,7 +43,7 @@ Things it never does without asking you first: uninstall, restart or shut down, 
 ## How it works, in one picture
 
 ```
- wake word / button / Decky panel / HTTP API
+ wake word / button / panel / HTTP API
                     |
                     v
    record (Silero VAD finds the end of your sentence)
@@ -55,19 +55,19 @@ Things it never does without asking you first: uninstall, restart or shut down, 
    fast path: rules and learned commands (no model, under 0.1 s)
                     |  no match
                     v
-   agent loop (local LLM through Ollama)
-     1. pick 1-3 tool groups, write a checklist if you chained things
-     2. look at a small snapshot: focus, windows, Steam page, running game, audio
-     3. do exactly one move: call a tool, mark an item done, ask you, or finish
-     4. read the real result, check the screen changed, go to 2
+   plan: one model call writes every step, held to a schema of the tools that are allowed now
                     |
                     v
-   tools (59 capabilities, over 244 registered tools)
+   run: code does the steps, tries a hiccup again, checks the result
+     it plans again only if a step failed, needs what an earlier one found, or was not asked for
+                    |
+                    v
+   tools (69, over the raw Steam, Gamescope and desktop calls)
      Steam MCP · Gamescope MCP · kwin-mcp · PipeWire · Bluetooth · DevTools browser
      uinput / libei input · OCR · vision model for "click that"
                     |
                     v
-   answer in one short spoken sentence (Piper) + a small progress pill on screen
+   say what really happened (Piper) + a small progress pill on screen
 ```
 
 More detail, including the memory rules that keep your FPS up, in [docs/architecture.md](docs/architecture.md).
@@ -96,8 +96,10 @@ This is how I set it up. It has only been done on my machine, so expect to fix s
 ```bash
 git clone <this repo> ~/voice-pilot
 cd ~/voice-pilot
-pip install -r requirements.txt
+pip install -e .          # or: pip install -r requirements.txt
 ```
+
+With `pip install -e .` you also get the commands `rory` (same as `python3 -m voicepilot.cli`), `rory-service` and `rory-panel`.
 
 **1. Speech to text (whisper.cpp)**
 
@@ -145,9 +147,13 @@ systemctl --user enable --now voice-pilot  # then as a service
 
 The unit file expects the repo at `~/voice-pilot`. Change `WorkingDirectory` if yours is elsewhere.
 
-**7. Decky plugin (optional)**
+**7. The panel**
 
-Copy `decky-plugin/` to your Decky plugins folder (needs root) and restart Decky Loader. The plugin only talks to the local service. I don't distribute it through the Decky store.
+There is one panel, and three ways to open it. Use the one you like:
+
+- **In Steam, without Decky.** Nothing to install. While Rory runs, Steam's Quick Access menu has a "Rory" button; on a controller, press View there. It uses Steam's local debugging port (127.0.0.1:8080), the same way in that Decky uses, so Steam has to run with it open: `touch ~/.steam/steam/.cef-enable-remote-debugging`, then restart Steam. If Decky already shows Rory, this one stays away. A Steam update can break it; the app below doesn't depend on Steam.
+- **As an app.** `python3 -m voicepilot.panel` opens a window (needs `pip install PySide6`). `python3 -m voicepilot.panel install` adds it to the app menu, and `python3 -m voicepilot.panel add-to-steam` to your Steam library, so it also opens in Game Mode.
+- **In Decky.** Copy `decky-plugin/` to your Decky plugins folder (needs root) and restart Decky Loader. I don't distribute it through the Decky store.
 
 **Try it without a microphone**
 
@@ -155,7 +161,8 @@ Copy `decky-plugin/` to your Decky plugins folder (needs root) and restart Decky
 python3 -m voicepilot.cli route "open cuphead"   # which skill would handle it, runs nothing
 python3 -m voicepilot.cli say "open cuphead"     # route and run
 python3 -m voicepilot.cli stt some.wav           # speech to text only
-python3 -m unittest discover -s tests            # 154 tests
+tests/run.sh                                     # unit tests, a few seconds
+python3 -m voicepilot.cli doctor                 # what works on this PC, and what to do about the rest
 ```
 
 Config lives in `~/.config/voice-pilot/config.json`. Every setting and its default is in [voicepilot/core/config.py](voicepilot/core/config.py), with a comment on each.
@@ -167,7 +174,7 @@ Short version of [docs/models.md](docs/models.md):
 | Job | Default | Notes |
 |---|---|---|
 | Intents, vision, agent (in game) | `qwen3.5:4b` | One model shared by all three, so it loads once. About 4.3 GB of VRAM. |
-| Agent on the desktop (no game) | `qwen3.5:9b` | Bigger, 16k context. Only used when nothing is running. |
+| Agent on the desktop (no game) | `qwen3.5:9b` | Bigger. Only used when no game runs and it fits in the free video memory. |
 | Speech to text, fast | whisper.cpp `small.en` q5_1 | About 1 s per command on CPU. |
 | Speech to text, accurate | whisper.cpp `large-v3-turbo` q5_0 | About 3 to 4 s per command on CPU. |
 | Wake word | Vosk small English | Then Whisper confirms the phrase before Rory reacts. |
@@ -176,16 +183,17 @@ Short version of [docs/models.md](docs/models.md):
 
 Everything is English only right now.
 
-**Cloud agent (optional).** If you'd rather not run the agent locally, you can point the main agent and the screenshot steps at Claude (with an Anthropic API key), at OpenAI (with an API key), or at your ChatGPT plan through the official Codex CLI. Quick commands still run on the local 4B model. You can set it in the Decky panel under Settings → Cloud agent, or with `python -m voicepilot.cli cloud`. See [docs/models.md](docs/models.md#cloud-agent).
+**Cloud agent (optional).** If you'd rather not run the agent locally, you can point the main agent and the screenshot steps at Claude (with an Anthropic API key), at OpenAI (with an API key), or at your ChatGPT plan through the official Codex CLI. Quick commands stay on the local 4B model unless you send everything to the cloud, which also works without Ollama. Any other server with the OpenAI chat format works too (OpenRouter, LM Studio, vLLM). You can cap what it may spend per month and keep screenshots on your PC. Set it in the panel under Settings, or with `python -m voicepilot.cli cloud`. See [docs/models.md](docs/models.md#cloud-models).
 
 ## Performance, and the honest numbers
 
-The short version: Rory is light on your game and slow-ish and unreliable as an agent.
+The short version: Rory is light on your game, quick, and good at the kinds of request it was built for. It is not a general agent.
 
 - Models load only while a command runs, and unload after. While a game runs, inference moves to the CPU, capped to 6 threads, at lower priority. The service has a memory ceiling of 2 GB (hard limit 3 GB).
-- A command takes a median of 5.7 s from end of speech to done in my held-out runs. The slowest was 32 s.
-- On requests it had never seen, the agent passed **47 of 128 (37%)**. On the scripted scenarios I wrote while building it, it passes almost everything (Steam 25/25, audio 14/14), which mostly shows they are regression tests and not a measure of how good it is.
-- Three times in 128 it told me it had done something it hadn't. Fourteen times it did something I didn't ask for. Both are the numbers I care about most.
+- On a simulated PC, 42 requests that were kept out of development: `qwen3.5:4b` got **36 of 42 (86%)** and `qwen3.5:9b` **38 of 42 (90%)** the first time. After fixing the kinds of mistake they showed: 39 and 40. That second number is no longer unseen.
+- Planning and running takes a median of 0.7 s (4B) or 1.5 s (9B) there. Speech to text and the real programs come on top.
+- In the first run each model said four times it had done something it hadn't quite done, and once did something nobody asked for. After the fixes: three and two times, and never. Those are the numbers I care about most.
+- The older end-to-end benchmark (47 of 128, 37%) measured the previous engine. I haven't repeated it with this one.
 
 Everything, with the method, the failure breakdown and how to rerun it, is in [docs/benchmarks.md](docs/benchmarks.md).
 
@@ -203,7 +211,7 @@ These are not the same kind of thing as Rory. I'm comparing because people will 
 | How it sees and acts | Small tool calls first (Steam, PipeWire, DevTools), screenshots and vision only as a fallback | Screenshots plus accessibility trees (AT-SPI, UI Automation), browser and terminal controllers, usually inside a VM | A continuous live video of the whole desktop |
 | Cost | Free. Your own hardware | Free. Needs model access | Included in ChatGPT Pro or Business Premium, counted against usage limits |
 | Scope | Games, Steam, audio, display, web, mail, notes | General computer use | General computer use |
-| Reliability | 37% on my held-out set, see above | Not benchmarked here. One recorded OSWorld task is published, which is not a result | OpenAI's own numbers: about 2 min per OSWorld task, down from 11 |
+| Reliability | 86 to 90% on 42 unseen requests on a simulated PC, see above | Not benchmarked here. One recorded OSWorld task is published, which is not a result | OpenAI's own numbers: about 2 min per OSWorld task, down from 11 |
 
 Where I'm worse, plainly: both of them are far more capable, more general and, in Skydive's case, far faster and more accurate than a 4B model on my GPU. If you want an agent that does arbitrary work on a computer, use one of them.
 
@@ -217,11 +225,11 @@ The pieces you can swap or reuse:
 
 | You want to | Look at |
 |---|---|
-| Add a tool Rory can use | `voicepilot/capabilities/`, [docs/extending.md](docs/extending.md) |
+| Add a tool Rory can use | `voicepilot.sdk`, no fork needed: [docs/extending.md](docs/extending.md) |
 | Change what a tool is allowed to do without asking | the permission class on the tool |
-| Use another model or server | `voicepilot/core/llm.py`, `voicepilot/agent/model.py` |
+| Use another model or server | the settings; or `voicepilot/cloud/` for a new kind of server |
 | Change the wake word | `voicepilot/voice/wake.py` |
-| Write your own front end | the local HTTP API in `voicepilot/api/server.py`; `decky-plugin/` is a working client |
+| Write your own front end | the local HTTP API in `voicepilot/api/server.py`; `voicepilot/panel/` runs the same interface in three places |
 | Add support for one specific game | `voicepilot/adapters/` (there's one example) |
 | Train a smaller agent model on your own logs (written, never run end to end) | `voicepilot/train/` |
 | Measure a change | `voicepilot/bench/` |
@@ -232,8 +240,11 @@ The pieces you can swap or reuse:
 voicepilot/
   voice/          microphone, wake word, VAD, speech to text, speech out, interrupt
   router/         fast path: rules, learned commands, intent
-  agent/          the loop, the engine, tool selection, verification, conversation
-  capabilities/   the 59 tools the model is offered
+  agent/          the planner and runner (steps.py), replies (say.py), approvals, verification, conversation
+  capabilities/   the 69 tools the model is offered
+  sdk.py          the public way to add tools
+  cloud/          optional cloud models, spending limit
+  panel/          the panel in Steam without Decky, and as an app
   integrations/   Steam MCP, Gamescope MCP, audio, Bluetooth, browser, display, controller layouts
   skills/         the older skill layer the capabilities call into
   control/        virtual input: uinput, libei
@@ -244,16 +255,20 @@ voicepilot/
   train/          optional fine-tuning pipeline
 decky-plugin/     Decky Loader front end
 systemd/          user service
-tests/            154 unit tests
+tests/            unit tests (no Steam, model or microphone needed)
+examples/         a tool package to copy
 docs/
 ```
 
 ## Safety
 
 - The HTTP API listens on 127.0.0.1 only and wants a token that is made at startup.
-- Tools marked "asks first" always wait for your yes. A decline ends the task.
+- Tools and actions marked "asks" always wait for your yes. A decline ends the task.
 - Spending money is refused before any planning happens.
-- Rory won't claim success unless a tool result or a screen check shows it. This is not perfect, see the benchmark numbers.
+- What Rory says it did is built from the tool results by code, not written by the model. This is not perfect, see the benchmark numbers.
+- The panel in Steam goes only into Steam's own page (its origin is checked), and the page never gets the API token.
+- Steam's debugging port is open to every program on this PC while it is on, not only to Rory. That is also how Decky works.
+- A cloud model is off by default. When it is on, what you ask goes to that provider; screenshots only if you allow them.
 - Debug mode keeps your voice recordings and transcripts on disk. It's off by default.
 - The agent can click and type on your real desktop. Treat it like giving someone your keyboard.
 

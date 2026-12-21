@@ -1,5 +1,6 @@
 """Cancellation: a new task replaces the running one quickly, and cleanup runs."""
 
+import isolate  # noqa: F401 - first: no personal settings, no cloud
 import subprocess
 import time
 import unittest

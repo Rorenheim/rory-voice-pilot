@@ -163,5 +163,5 @@ def failed(name: str, args: dict, result: dict) -> str:
     if reason and re.search(r"\b(isn't|is not) in your library\b", reason):
         return reason[:1].upper() + reason[1:] + "."
     what = _fill(TRY.get(name) or name.replace("_", " "), args)
-    what = what[:1].lower() + what[1:] if TRY.get(name, "x")[:1] != "{" else what
+    what = what[:1].lower() + what[1:] if not re.match(r"\{(?!action)", TRY.get(name, "")) else what
     return f"I couldn't {what}" + (f": {reason}." if reason else ".")

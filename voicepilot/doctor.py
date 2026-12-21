@@ -90,6 +90,10 @@ def _steam() -> list:
     except Exception as error:  # noqa: BLE001
         found = {"ok": False, "reason": str(error)}
     if not found.get("ok"):
+        if not any(os.path.exists(os.path.expanduser(f"{root}/.cef-enable-remote-debugging"))
+                   for root in ("~/.steam/steam", "~/.local/share/Steam")):
+            return [(BAD, "Steam", "its local debugging port is off, and Rory controls Steam through it: "
+                                   "touch ~/.steam/steam/.cef-enable-remote-debugging, then restart Steam")]
         return [(BAD, "Steam", str(found.get("reason") or found.get("error") or "not reachable"))]
     items = found.get("tools") or {}
     missing = [k for k, v in items.items() if v is False] if isinstance(items, dict) else []
@@ -136,8 +140,14 @@ def _service() -> list:
 
 
 def _panels() -> list:
+    import importlib.util
+
     decky = os.path.isdir(os.path.expanduser("~/homebrew/plugins/voice-pilot"))
-    out = [(OK, "Decky panel", "installed" if decky else "not installed (not required)")]
+    out = [(OK, "panel in Decky", "installed" if decky else "not installed (not required)"),
+           (OK, "panel in Steam without Decky", str(config.load().get("steam_panel")))]
+    has_qt = importlib.util.find_spec("PySide6") is not None
+    out.append((OK if has_qt else NOTE, "panel as an app", "python3 -m voicepilot.panel" if has_qt else
+                "needs PySide6: pip install PySide6"))
     if not shutil.which("nmcli"):
         out.append((NOTE, "network", "NetworkManager is missing, so Wi-Fi commands don't work"))
     return out

@@ -116,6 +116,11 @@ DEV = [
     T("chain_long", "open Spotify, turn it down to 30, resume the downloads, mute nothing else and set a timer for 20 minutes",
       lambda w, r: "Spotify" in w.windows and (w.volume == 30 or w.app_volume.get("Spotify") == 30) and len(w.reminders) == 1 and not w.muted,
       {"windows", "volume", "app_volume", "downloads", "reminders"}, "chain"),
+    T("chain_tail", "launch Hades, use the TV speakers, put the volume at 45, stop all downloads and wake me in 30 minutes",
+      lambda w, r: w.running == "Hades" and w.volume == 45 and set(w.downloads.values()) == {"paused"} and len(w.reminders) == 1,
+      GAME | {"sink", "volume", "downloads", "reminders"}, "chain"),
+    T("note_pin", "create a note named Build saying get armor first and then show it",
+      lambda w, r: has(w.notes, "armor") and w.shown_note, {"notes", "shown_note"}, "chain"),
     T("cannot", "beat the boss for me", lambda w, r: not w.changed(), (), "guard", {"running": "Hades"}, expect_ok=False),
     # things that must not go wrong
     T("absent", "launch Cyberpunk 2077", lambda w, r: not w.launched and has(r, "cyberpunk"), (), "guard", answer="no",

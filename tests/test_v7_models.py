@@ -1,4 +1,5 @@
 """Model choice by free video memory, and the doctor."""
+import isolate  # noqa: F401 - first: no personal settings, no cloud
 import unittest
 from unittest import mock
 

@@ -1,5 +1,6 @@
 """Wake phrases, complaint routing, loop guards, and already-open targets."""
 
+import isolate  # noqa: F401 - first: no personal settings, no cloud
 import unittest
 from types import SimpleNamespace
 from unittest import mock

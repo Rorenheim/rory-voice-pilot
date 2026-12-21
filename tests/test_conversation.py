@@ -1,5 +1,6 @@
 """v4 conversation thread: expiry, reset, follow-up gating, teaching words, English-only guard."""
 
+import isolate  # noqa: F401 - first: no personal settings, no cloud
 import os
 import tempfile
 import time

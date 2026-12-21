@@ -26,9 +26,12 @@ websockets                 # Chrome DevTools connection
 # Not on pip, see README: whisper.cpp (built from source), Piper, Silero VAD model,
 # Vosk model, Ollama.
 
-# Optional, only for the Claude cloud agent (docs/models.md#cloud-agent):
+# Optional, only for the Claude cloud agent (docs/models.md#cloud-models):
 #   anthropic
 # The OpenAI provider needs no package; the ChatGPT-plan provider needs the Codex CLI (npm i -g @openai/codex).
+
+# Optional, only for the panel as an app of its own (python3 -m voicepilot.panel):
+#   PySide6
 
 # Optional, only to fine-tune your own agent model (voicepilot/train/), on a rented GPU:
 #   unsloth, trl, datasets

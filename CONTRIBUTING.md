@@ -4,8 +4,8 @@ Thanks for looking. Small, honest changes are best.
 
 ## Before you open a pull request
 
-1. Run the tests: `python3 -m unittest discover -s tests`
-2. If you changed anything the agent sees (tool descriptions, prompts, the loop, a new tool), run the held-out benchmark with the same model before and after, and put both numbers in the pull request. See [docs/benchmarks.md](docs/benchmarks.md). A change that helps one scripted scenario and hurts the held-out score is a bad change.
+1. Run the tests: `tests/run.sh`. They need no Steam, model or microphone, and also run on every push.
+2. If you changed anything the agent sees (tool descriptions, prompts, the loop, a new tool), run the simulated benchmark's dev set with the same model before and after, and put both numbers in the pull request. See [docs/benchmarks.md](docs/benchmarks.md). Don't fix single sentences: a change should help a kind of request.
 3. Don't add model files, binaries or anyone's recordings. Models are downloaded by the user.
 4. Don't paste in code you didn't write or don't have the right to license under Apache-2.0.
 

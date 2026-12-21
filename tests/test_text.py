@@ -1,5 +1,6 @@
 """Transcript clean-up: wake phrase stripping and repeated sentences."""
 
+import isolate  # noqa: F401 - first: no personal settings, no cloud
 import unittest
 
 from voicepilot.voice.stt import dedupe

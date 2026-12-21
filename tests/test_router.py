@@ -1,5 +1,6 @@
 """Routing order: blocked, confirmation, rules, macros, questions, then one LLM call."""
 
+import isolate  # noqa: F401 - first: no personal settings, no cloud
 import unittest
 from unittest import mock
 

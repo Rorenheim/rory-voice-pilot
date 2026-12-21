@@ -1,5 +1,6 @@
 """Progress coalesces to one event per task; the request log keeps whole threads."""
 
+import isolate  # noqa: F401 - first: no personal settings, no cloud
 import os
 import tempfile
 import unittest

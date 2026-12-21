@@ -1,5 +1,6 @@
 """Virtual pad stays connected for a whole command thread."""
 
+import isolate  # noqa: F401 - first: no personal settings, no cloud
 import unittest
 from unittest import mock
 

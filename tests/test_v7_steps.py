@@ -1,4 +1,5 @@
 """The plan runner on the simulated PC with a scripted planner: no real PC state, no model."""
+import isolate  # noqa: F401 - first: no personal settings, no cloud
 import json
 import unittest
 from unittest import mock
@@ -56,6 +57,20 @@ class StepsTests(unittest.TestCase):
         self.assertEqual((w.volume, w.app_muted, len(self.model.prompts)), (20, {"Discord": True}, 1))
         self.assertIn("20%", reply)
         self.assertIn("Dolphin", reply)
+
+    def test_a_skipped_part_is_noticed(self):
+        w, ok, reply = self.go("mute the pc, open Dolphin and remind me in an hour to eat",
+                               [step("audio_mute", mute=True), step("app_open", name="Dolphin")],
+                               [step("reminder", action="set", text="eat", when="in an hour")])
+        self.assertTrue(ok and w.muted and "Dolphin" in w.windows)
+        self.assertEqual(len(w.reminders), 1)
+        self.assertIn("eat", reply)
+
+    def test_one_step_for_two_parts_is_not_repeated(self):
+        w, ok, _ = self.go("turn hdr off and set it to 60 hertz", [step("display_set", hdr=False, refresh=60)],
+                           [step("display_set", refresh=60)], [step("display_set", hdr=False)])
+        self.assertTrue(ok)
+        self.assertEqual(self.ran(w), ["display_set"])
 
     def test_a_brief_failure_is_tried_again(self):
         w, ok, _ = self.go("mute the pc", [step("audio_mute", mute=True)],
@@ -237,6 +252,13 @@ class AfterTheFirstTestRun(unittest.TestCase):
         self.assertEqual(len(steps._parts_of("close the game, set the volume to 25 and remind me in an hour")), 3)
         self.assertEqual(len(steps._parts_of("send Mika a message saying hi and open the door")), 1)
         self.assertEqual(len(steps._parts_of("1440p and 120 hertz please")), 1)
+        self.assertEqual(steps._parts_of("make a note that says bring potions and put it on the screen"),
+                         ["make a note", "put it on the screen"])
+
+    def test_nothing_is_added_to_a_note_without_text(self):
+        with mock.patch.object(capabilities, "call") as call:
+            self.assertFalse(capabilities._note("append", title="milk to my shopping note")["ok"])
+            call.assert_not_called()
 
     def test_adding_to_a_note_is_not_a_new_note(self):
         create = {"action": "create"}

@@ -1,5 +1,6 @@
 """Notes store, voice fast paths and the help answer (no HUD, no Steam, temp database)."""
 
+import isolate  # noqa: F401 - first: no personal settings, no cloud
 import os
 import tempfile
 import unittest

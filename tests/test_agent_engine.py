@@ -1,5 +1,6 @@
 """v3 Task Engine behaviour with a scripted model and test tools (no Ollama, no real system)."""
 
+import isolate  # noqa: F401 - first: no personal settings, no cloud
 import os
 import tempfile
 import unittest

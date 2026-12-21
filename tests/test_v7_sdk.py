@@ -1,4 +1,5 @@
 """The public tool SDK, and the contract every built-in tool keeps."""
+import isolate  # noqa: F401 - first: no personal settings, no cloud
 import inspect
 import os
 import re

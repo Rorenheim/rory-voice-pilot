@@ -1,3 +1,4 @@
+import isolate  # noqa: F401 - first: no personal settings, no cloud
 import unittest
 
 import steam_catalog

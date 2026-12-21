@@ -1,4 +1,5 @@
 """v5 mechanisms on synthetic data only: no names from this PC's library, no benchmark wording."""
+import isolate  # noqa: F401 - first: no personal settings, no cloud
 import os
 import tempfile
 import unittest

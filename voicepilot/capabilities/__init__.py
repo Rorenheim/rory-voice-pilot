@@ -444,6 +444,8 @@ def _note(action, title="", text=""):
             title, text = "", title  # a note with only a title: those words are the note
         return call("notes_create", title=title, body=text)
     if action == "append":
+        if not text.strip() or not title.strip():
+            return {"ok": False, "error": "append needs title (which note) and text (what to add to it), as two arguments"}
         return call("notes_append", title=title, text=text)
     if action == "show":
         return call("notes_show", title=title)
@@ -459,7 +461,7 @@ def _note(action, title="", text=""):
      reads=("list",))
 def _reminder(action, text="", when=""):
     if action == "set":
-        return call("reminder_set", text=text or "reminder", when=when)
+        return call("reminder_set", text=text or "reminder", when=when or text)  # "a timer for 20 minutes" says when
     if action == "list":
         return call("reminder_list")
     return call("reminder_cancel", words=text)

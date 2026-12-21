@@ -1,4 +1,5 @@
 """Things that once only worked on the author's PC: the game list, the clipboard and the power limit."""
+import isolate  # noqa: F401 - first: no personal settings, no cloud
 import os
 import tempfile
 import unittest
