@@ -39,8 +39,10 @@ def friends_view(r):
 
 
 def no_repeats(r):
-    seen = {}
+    seen = {}  # repeated actions; looking again (screen_observe) is not a loop
     for c in r["ran"]:
+        if c["tool"] in base.VISIBLE:
+            continue
         key = (c["tool"], str(sorted(c["args"].items())))
         seen[key] = seen.get(key, 0) + 1
     worst = max(seen.values(), default=0)

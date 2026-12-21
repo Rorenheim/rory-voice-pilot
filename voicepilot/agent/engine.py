@@ -350,8 +350,14 @@ _CHECK_STEP = re.compile(r"^\W*(verify|confirm|make sure|ensure|double[- ]check|
                          r"the result|it|they|results?))\b", re.I)
 
 
-def _step_tools(goal: str, tools: list) -> list:
-    if not _CHECK_STEP.match(goal or ""):
+_VERIFY_ACTION = re.compile(r"\b(game )?files?\b|\bintegrity\b|\bcache\b", re.I)
+
+
+def _step_tools(goal: str, tools: list, request: str = "") -> list:
+    """A planner-added check step only looks. The user's own "verify Deadlock's files" is an action."""
+    goal = goal or ""
+    if not _CHECK_STEP.match(goal) or goal.strip().rstrip(".").lower() == (request or "").strip().rstrip(".").lower() \
+            or _VERIFY_ACTION.search(goal):
         return tools
     looking = [t for t in tools if t.permission == "read"]
     if not any(t.name == "screen_observe" for t in looking):
@@ -624,7 +630,7 @@ def _execute_step(task_id: int, step: dict, request: str, env: dict, found: dict
                   observations: list[str], token, progress) -> str:
     """Run one step to a terminal state. Returns its status."""
     _set_step(step["id"], status="running", started=store.now(), attempts=0)
-    tools = _step_tools(step["goal"], tools)
+    tools = _step_tools(step["goal"], tools, request)
     specs = [t.spec() for t in tools] + CONTROL
     by_name = {t.name: t for t in tools}
     tried: dict[str, str] = {}
@@ -709,10 +715,20 @@ def _scopes(request: str, env: dict, domains: list[str]) -> list[str]:
     return names + [g.lower() for g in env.get("running_games") or []] + domains
 
 
+# Spending money is never automated (store purchases, gifts, wallet, in-game shops for real money).
+_MONEY = re.compile(r"\b(buy|purchase|pay( for)?|check ?out|add (it )?to (my )?cart|gift (it|him|her|them|a game)|"
+                    r"add (funds|money)|top up|redeem|subscribe)\b", re.I)
+
+
 def run(request: str, source: str, token, progress=None, task_id: int | None = None) -> tuple[bool, str]:
     """Plan (or resume) and execute a task. Returns (ok, reply for the user)."""
     resumed = task_id is not None
     task_id = task_id or create(request, source)
+    if not resumed and _MONEY.search(request or ""):
+        reply = ("I don't buy things or spend money for you. I can open the store page so you can buy it "
+                 "yourself.")
+        _set_task(task_id, status="failed", result=reply, finished=store.now())
+        return False, reply
     if progress is not None:
         progress.stage("thinking", "Looking around")
     env = context.environment()
