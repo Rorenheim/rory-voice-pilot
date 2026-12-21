@@ -458,7 +458,11 @@ def _approval_text(t, args: dict) -> str:
             return re.sub(r"\{(\w+)(!q)?\}", fill, template)
         except Exception:  # noqa: BLE001
             pass
-    what = re.split(r"(?<!e\.g)(?<!i\.e)\.\s|[,:;(]", t.description.strip(), maxsplit=1)[0].strip().rstrip(".")
+    service = re.match(r"^\[(\w+) service\]\s*", t.description)
+    text = t.description[service.end():] if service else t.description
+    what = re.split(r"(?<!e\.g)(?<!i\.e)\.\s|[,:;(\n]", text.strip(), maxsplit=1)[0].strip().rstrip(".")
+    if service:  # a connected service's own wording: "Creates pages" -> "In Notion: creates pages"
+        what = f"in {service.group(1).title()}: {what[:1].lower()}{what[1:]}"
     detail = ", ".join(f"{v}" for v in (args or {}).values() if str(v).strip())[:120]
     return f"May I {what[:1].lower()}{what[1:]}?" + (f" ({detail})" if detail else "")
 
@@ -506,6 +510,23 @@ def _which_game(task_id: int, step: dict, said: str, token, progress):
     return game["name"]
 
 
+def _schema_error(t, args: dict) -> str:
+    """Why these arguments do not fit the tool's schema ("" = they fit). Checked before asking the user."""
+    try:
+        import jsonschema
+    except ImportError:
+        return ""
+    schema = {"type": "object", "properties": t.params or {}, "required": list(t.required or [])}
+    try:
+        error = next(iter(jsonschema.Draft202012Validator(schema).iter_errors(args or {})), None)
+    except Exception:  # noqa: BLE001 - a schema the validator cannot read is not the model's fault
+        return ""
+    if error is None:
+        return ""
+    where = "/".join(str(p) for p in error.absolute_path) or "arguments"
+    return f"{where}: {error.message}"[:300]
+
+
 def _run_tool(task_id: int, step: dict, t, args: dict, token, progress, tried: dict) -> dict:
     key = f"{t.name}:{json.dumps(args, sort_keys=True)}"
     from voicepilot.agent.tools import LAUNCH
@@ -524,6 +545,9 @@ def _run_tool(task_id: int, step: dict, t, args: dict, token, progress, tried: d
         return {"ok": False, "error": "this exact call already failed; use a different approach"}
     if t.permission == "blocked":
         return {"ok": False, "error": "not allowed"}
+    problem = _schema_error(t, args)
+    if problem:  # fix the call before the user is asked about it or anything runs
+        return {"ok": False, "error": f"invalid arguments, nothing was done: {problem}. Fix them and call again."}
     if isinstance(args, dict) and args.get("game") and _ABOUT_INSTALLED(t.name):
         game = _which_game(task_id, step, str(args["game"]), token, progress)
         if isinstance(game, dict) and "ok" in game:
@@ -773,6 +797,18 @@ _MONEY = re.compile(r"\b(buy|purchase|pay( for)?|check ?out|add (it )?to (my )?c
                     r"add (funds|money)|top up|redeem|subscribe)\b", re.I)
 
 
+_QUOTED = re.compile(r"[\"“”«»][^\"“”«»]*[\"“”«»]|(?<!\w)'[^']+'(?!\w)")
+_WRITTEN = re.compile(r":.*$|\b(titled|called|named|saying|that says|with the text|reading|note|memo|reminder"
+                      r"( to)?|message|write( down)?|text|remind( me)?( to)?)\b.*$", re.I)
+
+
+def asks_to_spend(request: str) -> bool:
+    """The safety guard against buying or paying, on what the user asks Rory to DO: quoted text, text after a
+    colon and the words of a note, title or message being written are content, not an order."""
+    order = _WRITTEN.sub(" ", _QUOTED.sub(" ", request or ""))
+    return bool(_MONEY.search(order))
+
+
 def run(request: str, source: str, token, progress=None, task_id: int | None = None) -> tuple[bool, str]:
     """Plan (or resume) and execute a task. Returns (ok, reply for the user)."""
     from voicepilot.core import config
@@ -783,7 +819,7 @@ def run(request: str, source: str, token, progress=None, task_id: int | None = N
         return loop.run(request, source, token, progress, task_id)
     resumed = task_id is not None
     task_id = task_id or create(request, source)
-    if not resumed and _MONEY.search(request or ""):
+    if not resumed and asks_to_spend(request):
         reply = ("I don't buy things or spend money for you. I can open the store page so you can buy it "
                  "yourself.")
         _set_task(task_id, status="failed", result=reply, finished=store.now())

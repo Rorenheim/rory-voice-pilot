@@ -222,17 +222,22 @@ class Bridge:
 
 
 def _decode(result) -> dict:
+    failed = bool(getattr(result, "is_error", False))
     data = getattr(result, "structured_content", None)
     if isinstance(data, dict):
         data = data.get("result", data) if set(data) == {"result"} else data
         if isinstance(data, dict):
+            data.setdefault("ok", not failed)  # third-party servers rarely say ok: no error means it worked
             return data
     for block in getattr(result, "content", None) or []:
         text = getattr(block, "text", None)
         if text:
             try:
                 value = json.loads(text)
-                return value if isinstance(value, dict) else {"ok": True, "result": value}
+                if isinstance(value, dict):
+                    value.setdefault("ok", not failed)
+                    return value
+                return {"ok": not failed, "result": value}
             except ValueError:
                 return {"ok": not getattr(result, "is_error", False), "text": text[:1000]}
     return {"ok": not getattr(result, "is_error", False)}

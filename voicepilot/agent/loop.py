@@ -82,6 +82,8 @@ def _filter(request: str, tools: list, found: dict, task_id: int) -> list:
 
 
 MAX_SERVICE_TOOLS = 8
+_ARG_ERROR = __import__("re").compile(r"invalid|validation|argument|parameter|field|property|schema|required|"
+                                      r"unexpected|expected", __import__("re").I)
 
 
 def _narrow_services(request: str, tools: list) -> list:
@@ -125,7 +127,7 @@ def _tool_message(result: dict) -> str:
 def run(request: str, source: str, token, progress=None, task_id: int | None = None) -> tuple[bool, str]:
     resumed = task_id is not None
     task_id = task_id or E.create(request, source)
-    if not resumed and E._MONEY.search(request or ""):
+    if not resumed and E.asks_to_spend(request):
         reply = ("I don't buy things or spend money for you. I can open the store page so you can buy it "
                  "yourself.")
         E._set_task(task_id, status="failed", result=reply, finished=store.now())
@@ -261,6 +263,9 @@ def run(request: str, source: str, token, progress=None, task_id: int | None = N
             if t.permission == "read":
                 changed = ok  # a successful read is progress: it found something
             line = f"{name}({E._compact(args, 160)}) -> {E._compact(result, 700)}"
+            if not ok and _ARG_ERROR.search(json.dumps(result, default=str)):
+                # the call was shaped wrong: show the exact parameter schema so the next call can be fixed
+                line += f"\n  {name} parameters: {E._compact(t.params, 1800)}"
             recent.append(line + ("" if changed else "  [nothing changed]"))
             observations.append(line[:400])
             if ok and _tool_message(result):
