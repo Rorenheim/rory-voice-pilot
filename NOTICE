@@ -4,5 +4,8 @@ Copyright 2026 Rorenheim
 This product is licensed under the Apache License, Version 2.0 (see LICENSE).
 Documentation (README.md and docs/) is licensed under CC BY 4.0 (see LICENSES/CC-BY-4.0.txt).
 
-This repository does not include third-party software or models. Software and
-models you download to run it keep their own licenses. See THIRD_PARTY.md.
+This product includes Preact (https://preactjs.com), Copyright (c) 2015-present Jason Miller,
+licensed under the MIT License (see LICENSES/preact-MIT.txt), in voicepilot/panel/static/.
+
+Other software and models that you download to run it are not part of this product and keep their
+own licenses. See THIRD_PARTY.md.

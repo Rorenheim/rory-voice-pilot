@@ -84,6 +84,7 @@ class SimWorld:
         self.steam_page, self.steam_settings, self.launch_options, self.compat = "", [], {}, {}
         self.downloads = {"Hades": "downloading", "Stardew Valley": "queued"}
         self.offline = False
+        self.moved, self.steam_menu, self.discord, self.routed = None, "", "", None
         self.big_picture = False
         self.library_tags, self.shortcuts, self.invited = {}, [], []
         self.controller_on, self.wifi, self.network, self.switched_to, self.screenshots = True, True, "Homebase", "", 0
@@ -103,6 +104,10 @@ class SimWorld:
         self.start = None
 
     # ---- helpers
+    def _store(self, term):
+        return [{"type": "app", "name": term.title(), "id": 424242,
+                 "price": {"currency": "EUR", "initial": 2450, "final": 2450}}]
+
     def _ok(self, before=None, after=None, **more):
         return {"ok": True, "before": before, "after": after, "verified": True, **more}
 
@@ -240,6 +245,38 @@ class SimWorld:
         name = self._game(game)
         return {"ok": bool(name), "name": name, "installed": bool(name), "running": name == self.running,
                 "compat_tool": self.compat.get(name, "Proton Experimental"), "playtime_hours": 12}
+
+    def steam_list_games(self, which="installed", limit=60):
+        rows = [{"appid": a, "name": n, "minutes": 0 if n == "Stardew Valley" else 600 + i,
+                 "last_played": 0 if n == "Stardew Valley" else 1790000000 - i * 86400, "installed": True}
+                for i, (a, n) in enumerate(GAMES)]
+        if which == "running":
+            rows = [r for r in rows if r["name"] == self.running]
+        return {"ok": True, "count": len(rows), "games": rows}
+
+    def steam_open_store_page(self, appid):
+        self.steam_page = f"store/{appid}"
+        return {"ok": True, "opened": "store"}
+
+    def steam_list_install_folders(self):
+        return {"ok": True, "folders": [{"index": 0, "path": "/home/user/Steam", "free": 95e9, "games": 3},
+                                        {"index": 1, "path": "/mnt/games/Steam", "free": 521e9, "games": 9}]}
+
+    def steam_move_install(self, game, folder_index):
+        self.moved = (self._game(game), folder_index)
+        return {"ok": True, "game": self.moved[0]}
+
+    def steam_open_menu(self, which="quick_access"):
+        self.steam_menu = which
+        return {"ok": True}
+
+    def do_discord_mute(self, goal):
+        self.discord = goal
+        return {"ok": True}
+
+    def audio_route_app(self, app, sink):
+        self.routed = (app, _pick(sink, ["TV (HDMI)", "USB Headset", "Desk Speakers"]))
+        return {"ok": bool(self.routed[1])}
 
     def steam_set_offline(self, offline=True):
         before, self.offline = self.offline, bool(offline)
@@ -711,6 +748,8 @@ class SimWorld:
         self._patches += [
             mock.patch("voicepilot.skills.games.installed", lambda: list(library)),
             mock.patch("voicepilot.integrations.steam.installed", lambda *a, **k: list(library)),
+            mock.patch("voicepilot.skills.games.sizes", lambda: {str(a): 10.0 * i for i, (a, _n) in enumerate(GAMES)}),
+            mock.patch("voicepilot.integrations.steam_store._search", self._store),
             mock.patch("voicepilot.skills.games.running", self._running),
             mock.patch("voicepilot.skills.games.learn_alias", lambda *a, **k: None),
             mock.patch("voicepilot.integrations.input_tools._session", lambda: self.session),

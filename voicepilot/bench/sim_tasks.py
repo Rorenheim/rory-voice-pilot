@@ -26,6 +26,18 @@ FOCUS = {"windows", "steam_page", "page"}
 GAME = {"running", "launched", "closed"}
 
 DEV = [
+    # what people do in Big Picture, from the couch
+    T("bp_last", "what did I play last", lambda w, r: len(r) > 5, (), "couch"),
+    T("bp_unplayed", "which games have I never played", lambda w, r: has(r, "stardew"), (), "couch"),
+    T("bp_price", "how much is Celeste on steam", lambda w, r: has(r, "24.50"), {"steam_page"}, "couch"),
+    T("bp_space", "how much space do I have left for games", lambda w, r: has(r, "521") or has(r, "95"), (), "couch"),
+    T("bp_move", "move Hades to the games drive", lambda w, r: w.moved == ("Hades", 1), {"moved"}, "couch"),
+    T("bp_menu", "open the quick access menu", lambda w, r: w.steam_menu == "quick_access", {"steam_menu"}, "couch",
+      {"session": "gamescope"}),
+    T("bp_discord", "mute my mic on discord", lambda w, r: w.discord == "mute", {"discord"}, "couch"),
+    T("bp_route", "play Discord on my headset and leave the game on the tv",
+      lambda w, r: w.routed == ("Discord", "USB Headset") and w.sink == "TV (HDMI)", {"routed"}, "couch"),
+    T("bp_proton", "which proton version does Hades use", lambda w, r: has(r, "experimental") and not w.compat, (), "couch"),
     # one thing, said plainly
     T("launch", "start Cuphead", lambda w, r: w.running == "Cuphead", GAME),
     T("launch_polite", "could you please fire up Stardew Valley for me", lambda w, r: w.running == "Stardew Valley", GAME),

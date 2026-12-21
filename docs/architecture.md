@@ -41,13 +41,11 @@ Around it (`agent/engine.py`): approvals survive a restart, a "no" ends that ste
 
 A cloud model plans with its own tool calls instead of the schema. Everything else is the same code.
 
-The two older engines, `"loop"` (one decision per action) and `"plan"`, are still there behind `engine` in the config so a change can be compared. They will go.
-
 ## Tools
 
 Three layers:
 
-1. **Capabilities** (`capabilities/`): 69 tools, one per thing a person would say. These, and tools added through `voicepilot.sdk`, are the only ones the model is offered. Each declares a group, a JSON schema for its arguments and a permission (`read`, `reversible`, `sensitive`). A tool with several actions can list which only look (`reads`) and which must be approved (`asks`). [The list](tools.md) is written from the code.
+1. **Capabilities** (`capabilities/`): 76 tools, one per thing a person would say. These, and tools added through `voicepilot.sdk`, are the only ones the model is offered. Each declares a group, a JSON schema for its arguments and a permission (`read`, `reversible`, `sensitive`). A tool with several actions can list which only look (`reads`) and which must be approved (`asks`). [The list](tools.md) is written from the code.
 2. **Raw tools:** Steam, Gamescope, desktop, audio, notes. Capabilities call these depending on the session. A capability that can't work here returns `unsupported` with a reason, and Rory explains it.
 3. **Backends:** two MCP servers I wrote (`integrations/steam_mcp`, `integrations/gamescope_mcp`), which run inside the service but also on their own for any MCP client; [kwin-mcp](https://pypi.org/project/kwin-mcp/) for the KDE desktop; PipeWire, BlueZ, NetworkManager, Chrome DevTools for the browser, evdev/uinput and libei for input.
 
@@ -85,5 +83,4 @@ This is how FPS is protected:
 
 - The skill layer (`skills/`) and the capability layer (`capabilities/`) overlap. The capabilities are the future, the skills are what they call into.
 - Intent classification and the agent are the same model. A smaller dedicated model would be faster.
-- The two older engines should go once nobody needs the comparison.
 - The held-back tasks show where it still goes wrong ([benchmarks](benchmarks.md)).

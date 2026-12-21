@@ -2,16 +2,18 @@
 
 Rory is mostly other people's work. Thank you to everyone below.
 
-**None of this is included in the repo.** You download or install each piece yourself, and each one stays under its own license. I list the license I found, and where, so you can check it. Licenses can change and I'm not a lawyer. Read the real license before you rely on it, especially if you want to redistribute a build that includes any of these.
+**Only one of these is copied into the repo: Preact, under the MIT license** ([where and why](#copied-into-this-repo)). Everything else you download or install yourself, and it stays under its own license. I list the license I found, and where, so you can check it. Licenses can change and I'm not a lawyer. Read the real license before you rely on it, especially if you want to redistribute a build that includes any of these.
 
 ## What I build and own
 
-Everything in `voicepilot/`, `decky-plugin/`, `systemd/`, `tests/` and `docs/`:
+Everything in `voicepilot/` (except the two Preact files), `decky-plugin/`, `systemd/`, `tests/`, `examples/` and `docs/`:
 
 - Code: Apache License 2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
 - Documentation (README.md and `docs/`): CC BY 4.0. See [LICENSES/CC-BY-4.0.txt](LICENSES/CC-BY-4.0.txt).
 
 Most of the code was written with Claude Code. Whether and how copyright applies to AI-assisted code differs between countries. I'm releasing it under these licenses either way.
+
+`tests/fixtures/steam_settings.json` holds names of Steam's settings pages, so that the tests can check they are found. Those names are Valve's.
 
 `decky-plugin/assets/logo.png` is not covered by the licenses above until I add its source here.
 
@@ -57,19 +59,21 @@ About espeak-ng: Piper's release bundles it under GPL-3.0. Rory doesn't link to 
 
 The LGPL packages are used as installed libraries and are not copied into this repo.
 
-**Copied into this repo:** [Preact](https://github.com/preactjs/preact) 10.29.8 and its hooks, MIT ([license](LICENSES/preact-MIT.txt)), in `voicepilot/panel/static/`. Only the source-map comment was removed.
+### Copied into this repo
+
+[Preact](https://github.com/preactjs/preact) 10.29.8 and its hooks, MIT ([license](LICENSES/preact-MIT.txt)), in `voicepilot/panel/static/`. Only the source-map comment was removed.
 
 ## Platforms and things Rory talks to
 
 - **Steam, Steam Big Picture and Game Mode, Gamescope** (Valve). Rory talks to Steam through its local web interface and to Gamescope through its X11 atoms. It is not made or endorsed by Valve. Gamescope is BSD-2-Clause.
 - **Decky Loader** (SteamDeckHomebrew). The plugin is built for it. <https://github.com/SteamDeckHomebrew/decky-loader>, GPL-2.0 for the loader itself.
-- **PipeWire**, **BlueZ**, **KDE Plasma and KWin**, **Chrome / Chromium DevTools Protocol**, **ProtonDB** and **HowLongToBeat** (read through their public web pages), **Google Gmail and Calendar** (through the browser). Not affiliated with any of them.
+- **PipeWire**, **BlueZ**, **KDE Plasma and KWin**, **Chrome / Chromium DevTools Protocol**, **ProtonDB**, **HowLongToBeat** and the **Steam store search** (read through their public web pages; these are not official interfaces and may change or be closed), **Google Gmail and Calendar** (through the browser). Not affiliated with any of them.
 
-"Steam", "Steam Deck" and "Valve" belong to Valve Corporation. "Qwen" belongs to Alibaba Cloud. "Gemma" and "Google" belong to Google. "Claude" belongs to Anthropic. Names are used only to say what Rory works with.
+"Steam", "Steam Deck" and "Valve" belong to Valve Corporation. "Qwen" belongs to Alibaba Cloud. "Gemma" and "Google" belong to Google. "Claude" belongs to Anthropic. "ChatGPT", "Codex" and "Skydive" belong to OpenAI. "NVIDIA" belongs to NVIDIA. "Discord", "KDE" and other names belong to their owners. Names are used only to say what Rory works with.
 
 ## Benchmarks and comparisons
 
-The comparison with NOCA (NVIDIA, Apache-2.0) and Skydive (OpenAI) is from their public pages and press coverage. Links are in [docs/benchmarks.md](docs/benchmarks.md). I use no code from either project.
+The comparison with NOCA (NVIDIA, Apache-2.0) and Skydive (OpenAI) is from their public pages and press coverage. Links are in [docs/benchmarks.md](docs/benchmarks.md). I use no code from either project, and neither is connected to Rory.
 
 ## Thanks, specifically
 

@@ -14,7 +14,7 @@ that work in the current session, and the model plans with those.
 - **asks**: Rory asks and waits for your yes, every time.
 
 A tool with several actions can have more than one: "changes; asks for: remove" runs most actions and asks before removing.
-Your own tools appear under "plugins" on your PC ([extending.md](extending.md)).
+Your own tools appear under "plugins" on your PC ([write-a-tool.md](write-a-tool.md)).
 """
 WORDS = {"read": "looks", "reversible": "changes", "sensitive": "asks"}
 

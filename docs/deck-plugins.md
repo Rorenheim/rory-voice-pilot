@@ -1,7 +1,7 @@
-# Deck plugins and Voice Pilot
+# Deck plugins and Rory
 
-Voice Pilot talks to Steam, Gamescope, Discord, and the local HTPC helpers.
-These Deck plugins are common on this machine and on Steam Deck. Some have a
+Rory talks to Steam, Gamescope, Discord, and the desktop.
+These Decky plugins are common on Steam Deck and similar PCs. Some have a
 voice path now. The rest stay in their own panels.
 
 ## Implemented now
@@ -22,7 +22,7 @@ voice path now. The rest stay in their own panels.
 - vibrantDeck: saturation is a live display tweak; leave it on the plugin slider.
 - Storage Cleaner: cleanup deletes files. Do not run it from a spoken command.
 - PowerTools, Bluetooth, PlayTime, MoonDeck, HLTB for Deck: useful, but they
-  need their own confirmed controls before Voice Pilot should drive them.
+  need their own confirmed controls before Rory should drive them.
 
 ## Blocked
 

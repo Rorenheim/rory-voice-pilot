@@ -6,7 +6,7 @@ You say "Hey Rory, turn the volume down and open my Steam downloads", and Rory d
 
 I wanted this for my own living-room PC. It's built around a few small local models, and it's meant to stay out of the way of the game you're playing.
 
-The repo is called `voice-pilot`. The assistant is called Rory.
+The repo is called `voice-pilot`. The assistant is called Rory. It is a hobby project by one person, not made or endorsed by Valve, NVIDIA, OpenAI, Anthropic or anyone else named here.
 
 ## What this is, and what it isn't
 
@@ -19,26 +19,26 @@ The assistant is what I use every day. But the parts under it are separate on pu
 - a **planner and runner** made for small models: the model writes the steps once, code runs, retries and checks them
 - a **local HTTP API** and one panel that opens in Decky, in Steam without Decky, or as an app of its own
 
-If you want your own capabilities, your own wake word, a different front end or a different model, start with [docs/extending.md](docs/extending.md).
+If you want your own capabilities, your own wake word, a different front end or a different model, start with [Build on it](#build-on-it).
 
 It is not a polished product, and it is not as good as the cloud agents. See [the comparison](#how-it-compares-to-noca-and-skydive). The honest benchmark numbers are in [docs/benchmarks.md](docs/benchmarks.md), and they're not great.
 
 ## What it can do
 
-69 tools in 12 groups, plus your own. Short version:
+76 tools in 12 groups, plus your own. Short version:
 
-- **Games:** launch and close, game info (ProtonDB, how long to beat), in-game settings and key bindings, pause menus
-- **Steam client:** pages, settings, downloads, friends, chat messages, install, verify files, launch options, Proton version, favorites and hidden games, update rules, achievements and playtime, non-Steam apps, controllers, invites, music
+- **Games:** launch and close, your library (last played, never played, biggest), game info (ProtonDB, how long to beat), in-game settings and key bindings, pause menus
+- **Steam client:** pages, settings, downloads, friends, chat messages, install, verify files, launch options, Proton version, favorites and hidden games, update rules, achievements and playtime, store pages and prices, cloud saves, moving games between drives, non-Steam apps, controllers, invites, music
 - **Desktop:** open, close, focus and minimize apps and windows, type, press keys, click what's on screen
 - **Web and mail:** open sites, click and type on real page elements in its own Chrome profile, Gmail and Google Calendar (it drafts, and asks before it sends)
-- **Audio:** volume, mute, output device, per-app volume, Bluetooth
+- **Audio:** volume, mute and output device for the PC or one app, Bluetooth, Discord voice
 - **Display:** resolution, refresh rate, HDR, scaling, FPS limit, VRR, FSR / NIS / SGSR, night mode, screenshots
 - **Notes, reminders, timers, memory:** it keeps a note on screen, or remembers a preference you teach it
 - **System:** PC facts, Wi-Fi, switching between the desktop and Game Mode, sleep, restart, shut down (asks first)
 
-The full list with permission classes is in [docs/tools.md](docs/tools.md).
+The full list with permission classes is in [docs/tools.md](docs/tools.md). What people do most in Big Picture, and what of it Rory covers, is in [docs/big-picture.md](docs/big-picture.md).
 
-Things it never does without asking you first: uninstall, restart or shut down, verify files, send a Steam message or an email. Spending money it refuses outright.
+Things it never does without asking you first: uninstall or move a game, restart or shut down, verify files, replace a cloud save, send a Steam message or an email. Spending money it refuses outright.
 
 ## How it works, in one picture
 
@@ -62,7 +62,7 @@ Things it never does without asking you first: uninstall, restart or shut down, 
      it plans again only if a step failed, needs what an earlier one found, or was not asked for
                     |
                     v
-   tools (69, over the raw Steam, Gamescope and desktop calls)
+   tools (76, over the raw Steam, Gamescope and desktop calls)
      Steam MCP · Gamescope MCP · kwin-mcp · PipeWire · Bluetooth · DevTools browser
      uinput / libei input · OCR · vision model for "click that"
                     |
@@ -74,7 +74,16 @@ More detail, including the memory rules that keep your FPS up, in [docs/architec
 
 ## Requirements
 
-**Hardware.** It runs on a CPU and a GPU of any kind that Ollama supports. I develop on a Ryzen 7 7800X3D with a Radeon RX 7900 series card and 30 GB of RAM. I have not tested anything smaller. See [docs/benchmarks.md](docs/benchmarks.md) for what it costs in memory.
+**Hardware.** I have only run it on one PC: a Ryzen 7 7800X3D, a Radeon RX 7900 series card and 30 GB of RAM. That row is measured. The others are my estimate from the memory the models need, not something I tried.
+
+| | Processor and RAM | Graphics card | What to expect |
+|---|---|---|---|
+| **With a cloud model** (estimate) | 4 cores, 8 GB | any | No language model on your PC. Speech to text still runs on the processor. What you ask goes to the provider you pick |
+| **Smallest local setup** (estimate) | 6 cores, 16 GB | 6 GB, or none | `qwen3.5:4b` only. Without a graphics card, expect many seconds per request |
+| **Recommended** (estimate) | 8 cores, 32 GB | 12 GB | `qwen3.5:4b` in a game, `qwen3.5:9b` on the desktop |
+| **What I use** (measured) | Ryzen 7 7800X3D, 30 GB | RX 7900 series | 4B: about 4.3 GB of video memory, 0.7 s to plan and run a typical request. 9B: 1.4 s |
+
+While a game runs, the language model moves to the processor by default, so the game keeps its video memory. That is why spare processor cores and RAM matter more than you might think. `python3 -m voicepilot.cli models recommend` picks models that fit your card. Any card that [Ollama supports](https://docs.ollama.com/gpu) should do.
 
 **Software.**
 
@@ -87,7 +96,7 @@ More detail, including the memory rules that keep your FPS up, in [docs/architec
 
 **Python packages:** [requirements.txt](requirements.txt). Optional packages for training your own agent model are at the bottom of that file.
 
-**Things you download yourself.** I don't ship model files or other people's binaries in this repo. See [THIRD_PARTY.md](THIRD_PARTY.md) for what each one is and under what license.
+**Things you download yourself.** I don't ship model files or other people's programs in this repo. See [THIRD_PARTY.md](THIRD_PARTY.md) for what each one is and under what license.
 
 ## Install
 
@@ -190,10 +199,12 @@ Everything is English only right now.
 The short version: Rory is light on your game, quick, and good at the kinds of request it was built for. It is not a general agent.
 
 - Models load only while a command runs, and unload after. While a game runs, inference moves to the CPU, capped to 6 threads, at lower priority. The service has a memory ceiling of 2 GB (hard limit 3 GB).
-- On a simulated PC, 42 requests that were kept out of development: `qwen3.5:4b` got **36 of 42 (86%)** and `qwen3.5:9b` **38 of 42 (90%)** the first time. After fixing the kinds of mistake they showed: 39 and 40. That second number is no longer unseen.
+- On a simulated PC, with the 69 tools it had then, 42 requests that were kept out of development: `qwen3.5:4b` got **36 of 42 (86%)** and `qwen3.5:9b` **38 of 42 (90%)** the first time. After fixing the kinds of mistake they showed: 39 and 40. That second number is no longer unseen.
 - Planning and running takes a median of 0.7 s (4B) or 1.5 s (9B) there. Speech to text and the real programs come on top.
 - In the first run each model said four times it had done something it hadn't quite done, and once did something nobody asked for. After the fixes: three and two times, and never. Those are the numbers I care about most.
 - The older end-to-end benchmark (47 of 128, 37%) measured the previous engine. I haven't repeated it with this one.
+
+Since then the tool list grew to 76 and I have not repeated the local runs, so treat those numbers as "about that good", not as today's exact score.
 
 Everything, with the method, the failure breakdown and how to rerun it, is in [docs/benchmarks.md](docs/benchmarks.md).
 
@@ -205,9 +216,9 @@ These are not the same kind of thing as Rory. I'm comparing because people will 
 |---|---|---|---|
 | What it is | Voice assistant and framework for a Linux gaming PC | Experimental research toolkit for secure computer-use agents | Voice computer-use agent inside the ChatGPT Mac app |
 | License | Apache-2.0 (code), CC BY 4.0 (docs) | Apache-2.0 | Closed, subscription |
-| Where it runs | Fully local | Your machine or VMs. Models are any OpenAI-compatible endpoint, local or cloud | Cloud. Your screen video and microphone audio go to OpenAI |
+| Where it runs | Fully local by default. A cloud model is optional | Your machine or VMs. Models are any OpenAI-compatible endpoint, local or cloud | Cloud. Your screen video and microphone audio go to OpenAI |
 | Voice | Yes: wake word, push-to-talk, spoken answers | Not mentioned in the docs I read | Yes, raw audio in |
-| Platforms | Linux: KDE Wayland and Steam Game Mode | Linux, macOS Apple Silicon, Windows through WSL2. Visual control on Linux needs X11 | macOS only. Windows "soon" |
+| Platforms | Linux: KDE Wayland and Steam Game Mode | Linux, macOS Apple Silicon, Windows through WSL2. Visual control on Linux needs X11 | macOS only. Windows announced |
 | How it sees and acts | Small tool calls first (Steam, PipeWire, DevTools), screenshots and vision only as a fallback | Screenshots plus accessibility trees (AT-SPI, UI Automation), browser and terminal controllers, usually inside a VM | A continuous live video of the whole desktop |
 | Cost | Free. Your own hardware | Free. Needs model access | Included in ChatGPT Pro or Business Premium, counted against usage limits |
 | Scope | Games, Steam, audio, display, web, mail, notes | General computer use | General computer use |
@@ -221,18 +232,17 @@ Sources and dates for the comparison are in [docs/benchmarks.md](docs/benchmarks
 
 ## Build on it
 
-The pieces you can swap or reuse:
+You can add to Rory without touching its code, and an update won't break what you added:
 
-| You want to | Look at |
-|---|---|
-| Add a tool Rory can use | `voicepilot.sdk`, no fork needed: [docs/extending.md](docs/extending.md) |
-| Change what a tool is allowed to do without asking | the permission class on the tool |
-| Use another model or server | the settings; or `voicepilot/cloud/` for a new kind of server |
-| Change the wake word | `voicepilot/voice/wake.py` |
-| Write your own front end | the local HTTP API in `voicepilot/api/server.py`; `voicepilot/panel/` runs the same interface in three places |
-| Add support for one specific game | `voicepilot/adapters/` (there's one example) |
-| Train a smaller agent model on your own logs (written, never run end to end) | `voicepilot/train/` |
-| Measure a change | `voicepilot/bench/` |
+| You want to | Where it lives | Guide |
+|---|---|---|
+| Add a tool of your own | one Python file in `~/.config/voice-pilot/tools/`, or a package | [Write a tool](docs/write-a-tool.md) |
+| Connect a service (notes, home automation, anything with an MCP server) | one command, no code | [Connect a service](docs/connect-a-service.md) |
+| Use another model or server | the settings | [Models](docs/models.md) |
+| Drive Rory from your own app, button or overlay | the local HTTP API | [Use your own front end](docs/change-the-core.md#use-your-own-front-end) |
+| Change Rory itself: a built-in tool, a game adapter, the wake word | a fork or a pull request | [Change the core](docs/change-the-core.md) |
+
+All guides are listed in [docs/](docs/README.md).
 
 ## Layout
 
@@ -241,7 +251,7 @@ voicepilot/
   voice/          microphone, wake word, VAD, speech to text, speech out, interrupt
   router/         fast path: rules, learned commands, intent
   agent/          the planner and runner (steps.py), replies (say.py), approvals, verification, conversation
-  capabilities/   the 69 tools the model is offered
+  capabilities/   the 76 tools the model is offered
   sdk.py          the public way to add tools
   cloud/          optional cloud models, spending limit
   panel/          the panel in Steam without Decky, and as an app
@@ -274,7 +284,11 @@ docs/
 
 ## How this was made
 
-I designed it and ran it on my own PC. Most of the code was written with Claude Code (Anthropic). I'm saying so because it affects how much you should trust it, and because some places (like the Decky store) ask.
+**What is mine:** the idea, the design decisions, the testing on my own PC, and the code that ties the parts together: the planner and runner, the tool layer and its permissions, the Steam and Gamescope MCP servers, the voice flow, the panel and the benchmarks. Most of that code was written with Claude Code (Anthropic) under my direction. I'm saying so because it affects how much you should trust it, and because some places (like the Decky store) ask.
+
+**What is not mine:** the speech, language and vision models, the programs that run them, Steam, Gamescope, Decky Loader, kwin-mcp, the MCP protocol and the libraries. Without them there would be no Rory. They are credited in [THIRD_PARTY.md](THIRD_PARTY.md).
+
+**What is not new:** plan first and then run, tools with permissions, a wake word checked in two stages, constrained JSON output. These are known ideas. I put them together for one use, a Linux gaming PC with small local models, and measured how well that works.
 
 ## Contributing
 
@@ -284,7 +298,7 @@ Issues and pull requests are welcome, especially: other distros, other desktops,
 
 - **Code:** [Apache License 2.0](LICENSE)
 - **Documentation** (README and everything in `docs/`): [CC BY 4.0](LICENSES/CC-BY-4.0.txt)
-- **Third-party software and models** keep their own licenses. They are listed, with thanks, in [THIRD_PARTY.md](THIRD_PARTY.md). They are not included in this repo.
+- **Third-party software and models** keep their own licenses. They are listed, with thanks, in [THIRD_PARTY.md](THIRD_PARTY.md). The only one copied into this repo is Preact (MIT).
 
 The software comes with no warranty. It controls your computer. You run it at your own risk.
 

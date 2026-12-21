@@ -10,7 +10,7 @@ that work in the current session, and the model plans with those.
 - **asks**: Rory asks and waits for your yes, every time.
 
 A tool with several actions can have more than one: "changes; asks for: remove" runs most actions and asks before removing.
-Your own tools appear under "plugins" on your PC ([extending.md](extending.md)).
+Your own tools appear under "plugins" on your PC ([write-a-tool.md](write-a-tool.md)).
 
 
 ## apps
@@ -117,7 +117,7 @@ Your own tools appear under "plugins" on your PC ([extending.md](extending.md)).
 | Tool | Permission | What it does |
 |---|---|---|
 | `audio_mute` | changes | Mute or unmute: app = one app, empty = the PC's output. |
-| `audio_output` | changes | Switch the sound to another output device (TV/HDMI, speakers, headset, Bluetooth headphones). |
+| `audio_output` | changes | Switch the sound to another output device (TV/HDMI, speakers, headset, Bluetooth headphones). app = move only that app or game there (empty = everything). |
 | `audio_state` | looks | Sound devices, the default output, volumes and which apps are playing. |
 | `audio_volume` | changes | Set or change the volume: percent (0-100) when a number is said, or change = up / down; app = one app only (empty = the whole PC). |
 | `bluetooth` | changes; only looks for: list | Bluetooth: list devices, connect or disconnect one. |
@@ -128,7 +128,7 @@ Your own tools appear under "plugins" on your PC ([extending.md](extending.md)).
 |---|---|---|
 | `display_set` | changes | Change the screen: resolution ('1080p', '4k', '2560x1440'), refresh (Hz), hdr (turn HDR on or off), scale (desktop only). |
 | `display_state` | looks | The screen's current resolution, refresh rate, HDR and scale. |
-| `display_tune` | changes | Picture options: hdr (on/off), and in Game Mode fps_limit (0 = none), vrr, night_mode (0-100), brightness (%), low_latency, tearing, scaling (fsr, nis, sgsr, linear, nearest, pixel), sharpness (0-20, 0 = sharpest), vibrance (0-100), underscan (0-50, when a TV cuts off the edges). |
+| `display_tune` | changes | Picture options: hdr (on/off), and in Game Mode fps_limit (0 = none), vrr, night_mode (0-100), brightness (%), low_latency, tearing, scaling (fsr, nis, sgsr, linear, nearest, pixel), sharpness (0-20, 0 = sharpest), vibrance (0-100), underscan (0-50, when a TV cuts off the edges), fake_hdr (on/off: HDR look for SDR games). |
 | `screenshot` | changes | Take a screenshot of the screen and save it in Pictures. |
 
 ## system

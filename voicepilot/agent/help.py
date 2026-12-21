@@ -20,17 +20,21 @@ FEATURES = [
         ("Stop whatever is running", "Stop", ()),
     ]),
     ("Games", ("game", "games", "launch", "play"), [
+        ("Your library: what you played last, what you never played, the biggest games", "What did I play last?",
+         ("steam_list_games",)),
+        ("Facts about a game: hours, achievements, size, Proton version", "Which Proton version does {game} use?",
+         ("steam_get_game",)),
         ("Start, close, pause and resume games", "Open {game2}", ("do_open_game", "steam_launch")),
-        ("Tell you what it can do with a game", "What can you do with {game}?", ("game_capabilities",)),
-        ("Change a game's own sound settings (Deadlock)", "Set Deadlock's music volume to 30 percent",
-         ("deadlock_set_audio_setting",)),
-        ("Read a game's recent logs to find errors", "Why did Deadlock crash?", ("deadlock_recent_logs",)),
+        ("Tell you what it can do with a game", "What can you do with {game}?", ()),
         ("Change in-game settings through the game's menus", "Set the resolution in Hades to 1440p",
          ("do_change_setting",)),
     ]),
     ("Steam", ("steam", "library", "store", "downloads", "proton", "friends", "settings", "big picture"), [
         ("Open any Steam page or settings tab", "Open Steam downloads", ("steam_open_page",)),
         ("Change Steam settings", "Turn on Reduce Motion in Steam", ("steam_set_setting",)),
+        ("Open any game in the store and tell its price (it never buys)", "How much is Hades?", ("steam_open_store_page",)),
+        ("Free space, and moving games between drives (asks first)", "How much space is left for games?",
+         ("steam_list_install_folders",)),
         ("Launch options and Proton version per game", "Use Proton Experimental for {game2}",
          ("steam_set_launch_options", "steam_set_compat_tool")),
         ("Pause, resume and reorder downloads", "Pause my downloads", ("steam_pause_all_downloads",)),
@@ -48,7 +52,7 @@ FEATURES = [
          ("gamescope_set_fps_limit", "gamescope_set_hdr")),
         ("Refresh rate, a game's resolution, brightness and TV underscan", "Run the screen at 120 hertz",
          ("gamescope_set_refresh_rate", "gamescope_set_game_resolution")),
-        ("Night mode, colour vibrance, fake HDR for SDR games and ReShade effects", "Turn on night mode",
+        ("Night mode, colour vibrance and fake HDR for SDR games", "Turn on night mode",
          ("gamescope_set_night_mode", "gamescope_set_hdr_itm")),
         ("Switch between running apps", "Switch to Steam", ("gamescope_focus_app",)),
         ("Click and press through menus in Game Mode when there's no direct way", "Open the quick access menu",
@@ -56,7 +60,7 @@ FEATURES = [
         ("Report what is running and the display state", "What's my refresh rate?", ("gamescope_get_display_state",)),
     ]),
     ("Sound", ("sound", "audio", "volume", "mute", "headset", "speakers", "output"), [
-        ("Find out why a game has no sound and fix it", "{game} has no sound, fix it", ("audio_get_app_streams",)),
+        ("Tell you which sound output is in use and what is playing", "Which speakers are in use?", ("audio_get_devices",)),
         ("Move a game or app to another output", "Play {game} on my headset", ("audio_route_app",)),
         ("Volume and mute per app or for the whole PC", "Turn the volume down to 30 percent",
          ("audio_set_app_volume", "do_set_volume")),
@@ -81,8 +85,6 @@ FEATURES = [
     ("Memory", ("memory", "remember", "learn", "prefer", "preference"), [
         ("Remember your preferences and rules", "Remember that I prefer 120 FPS in {game}",
          ("memory_save_preference",)),
-        ("Learn how you want problems handled", "Never restart PipeWire without asking",
-         ("memory_save_procedure",)),
     ]),
 ]
 

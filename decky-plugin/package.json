@@ -3,6 +3,6 @@
   "version": "0.1.0",
   "description": "Local voice commands for Steam and games",
   "type": "module",
-  "author": "nobara-user",
+  "author": "Rorenheim",
   "license": "Apache-2.0"
 }

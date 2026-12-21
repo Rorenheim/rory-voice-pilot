@@ -17,7 +17,7 @@ The last two are **dry runs**: read-only tools run for real, anything that chang
 
 ## Simulated PC
 
-There are two sets. **Dev** is what I develop against. **Test** was written at the same time and kept aside. All runs on 2026-12-21, engine `steps`.
+There are two sets. **Dev** is what I develop against. **Test** was written at the same time and kept aside. All runs on 2026-12-21, with the 69 tools of that day.
 
 | Set and run | `qwen3.5:4b` | `qwen3.5:9b` |
 |---|---|---|
@@ -39,7 +39,7 @@ What a simulated PC can't tell you: whether Steam, Gamescope or a web page reall
 
 ## Held-out results
 
-These are from the engine before this one (`"loop"`). I haven't repeated them since.
+These are from the engine before this one, which is no longer in the code. I haven't repeated them since.
 
 Four runs, seeds 11, 77, 4242 and 9137, 128 requests in total. Cases were written by `qwen3.8:27b` (the default `VP_HELDOUT_MODEL`).
 
@@ -141,6 +141,15 @@ python3 -m voicepilot.bench.ui --seed 1 --cases 6          # drives the real mou
 The held-out benchmark needs a second, larger model in Ollama to write and judge the cases (`VP_HELDOUT_MODEL`, default `qwen3.8:27b`). If you don't have one, set a different one, and expect different numbers. `bench.ui` moves your real mouse and opens browser tabs. Don't touch the PC while it runs.
 
 If you post your numbers, please say your hardware, the models, and the seed.
+
+## On the real PC
+
+A small check on 2026-12-21, with ChatGPT (through the Codex CLI) as the planner and the real Steam client and desktop. It is a spot check, not a benchmark: I chose the requests myself, and the second round repeats the ones that failed.
+
+- **First round, 8 requests: 3 done right.** It couldn't name the installed games or the free space, left a question unanswered, opened no store page for a game I don't own, treated a question about Proton as a failed change, and couldn't find the calculator's window.
+- **After fixing those, 9 requests: 8 done right**, in 3 to 10 seconds each. The ninth claimed too much: "Calculator is closed" while it was still open. Closing now waits until the window is gone; I checked that by itself, not with the whole round again.
+- The simulated PC had shown none of this. If you add a tool, try it for real too.
+- Rory's Gamescope tools were run against a real, headless Gamescope: frame limit, scaling, sharpness, tearing, night mode, vibrance, focus and screenshots took effect or were accepted. HDR and VRR were correctly refused, because that Gamescope had no screen that offers them. A real Game Mode session on a TV has not been tested since.
 
 ## What the comparison is based on
 

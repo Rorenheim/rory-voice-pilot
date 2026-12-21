@@ -610,8 +610,11 @@ def _audio_mute(mute, app=""):
 
 
 @cap("audio_output", "audio", "Switch the sound to another output device (TV/HDMI, speakers, headset, "
-     "Bluetooth headphones).", {"device": S}, ["device"], "reversible")
-def _audio_output(device):
+     "Bluetooth headphones). app = move only that app or game there (empty = everything).",
+     {"device": S, "app": S}, ["device"], "reversible")
+def _audio_output(device, app=""):
+    if app:
+        return call("audio_route_app", app=app, sink=device)
     return call("audio_switch_output", device=device)
 
 
@@ -670,14 +673,15 @@ _TUNE = {"fps_limit": ("gamescope_set_fps_limit", "fps", int), "vrr": ("gamescop
          "low_latency": ("gamescope_set_low_latency", "enabled", bool),
          "tearing": ("gamescope_set_tearing", "allowed", bool), "scaling": ("gamescope_set_scaling", "filter", str),
          "sharpness": ("gamescope_set_scaling", "sharpness", int),
-         "vibrance": ("gamescope_set_color_vibrance", "percent", int), "underscan": ("gamescope_set_underscan", "level", int)}
+         "vibrance": ("gamescope_set_color_vibrance", "percent", int), "underscan": ("gamescope_set_underscan", "level", int),
+         "fake_hdr": ("gamescope_set_hdr_itm", "enabled", bool)}
 _ON = {"1", "true", "on", "yes", "enable", "enabled", "allow", "allowed"}
 _OFF = {"0", "false", "off", "no", "none", "disable", "disabled", "unlimited", "remove"}
 
 
 @cap("display_tune", "display", "Picture options: hdr (on/off), and in Game Mode fps_limit (0 = none), vrr, night_mode (0-100), "
      "brightness (%), low_latency, tearing, scaling (fsr, nis, sgsr, linear, nearest, pixel), sharpness (0-20, 0 = sharpest), "
-     "vibrance (0-100), underscan (0-50, when a TV cuts off the edges).",
+     "vibrance (0-100), underscan (0-50, when a TV cuts off the edges), fake_hdr (on/off: HDR look for SDR games).",
      {"setting": enum("hdr", *_TUNE), "value": S}, ["setting", "value"], "reversible")
 def _display_tune(setting, value):
     if setting == "vrr" and _session() != "gamescope" and str(value).strip().lower() in _ON | _OFF:

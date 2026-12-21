@@ -21,7 +21,7 @@ DONE = {
     "web_click": "Clicked {target}.", "ui_click": "Clicked {target}.", "ui_type": "Typed \"{text}\".",
     "web_type": "Typed \"{text}\".", "ui_key": "Pressed {keys}.", "game_chat": "Said \"{text}\" in the game chat.",
     "mail_draft": "A draft to {to} is open; nothing is sent yet.", "mail_send": "The email is sent.",
-    "calendar_create": "{title} is in your calendar.", "audio_output": "The sound now comes from {device}.",
+    "calendar_create": "{title} is in your calendar.", 
     "mail_open": "Gmail is open.", "calendar_open": "Your calendar is open.",
     "steam_add_app": "{app} is in your Steam library.", "steam_invite": "Invited {friend}.",
     "steam_proton": "{game} will run with {version}.", 
@@ -62,6 +62,8 @@ def _special(name: str, a: dict, result: dict) -> str:
     if name == "window_minimize":
         who = str(a.get("name") or "all")
         return "All windows are minimized." if who.lower() in ("all", "everything", "") else f"{who} is minimized."
+    if name == "audio_output":
+        return f"{a.get('app') or 'The sound'} now plays on {a.get('device')}."
     if name == "audio_mute":
         return f"{a.get('app') or 'The sound'} is {'muted' if a.get('mute') else 'back on'}."
     if name == "audio_volume":
