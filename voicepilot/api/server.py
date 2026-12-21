@@ -20,7 +20,7 @@ _CONFIG_KEYS = {
     "inference", "vision_gpu_in_game", "mic", "llm_model", "vision_model", "agent_model", "cpu_threads_in_game",
     "whisper_threads", "max_record_s", "vision_max_steps", "ptt", "wake_word", "sound_cues", "voiceover",
     "end_silence_s", "start_silence_s", "debug", "whisper_model", "stt_quality", "enabled", "llm_keep_alive", "hud",
-    "hud_scale",
+    "hud_scale", "agent_model_desktop", "steam_panel",
 }
 pilot = None
 
@@ -49,6 +49,10 @@ def _status() -> dict:
         "hud": bool(cfg.get("hud", True)),
         "hud_visible": hud_client.visible(),
         "llm_keep_alive": cfg.get("llm_keep_alive", "3m"),
+        "steam_panel": cfg["steam_panel"],
+        "llm_model": cfg["llm_model"],
+        "agent_model": cfg["agent_model"],
+        "agent_model_desktop": cfg["agent_model_desktop"],
     }
 
 
@@ -244,6 +248,8 @@ def _api(method: str, params: dict) -> dict:
             raise ValueError("stt_quality must be accurate or fast")
         if "inference" in changes and changes["inference"] not in ("auto", "gpu", "cpu"):
             raise ValueError("inference must be auto, gpu or cpu")
+        if "steam_panel" in changes and changes["steam_panel"] not in ("auto", "on", "off"):
+            raise ValueError("steam_panel must be auto, on or off")
         result = config.update(changes)
         pilot.apply_config()
         return result

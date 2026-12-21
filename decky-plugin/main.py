@@ -114,6 +114,8 @@ def _start_setup() -> dict:
     import subprocess
     if os.getuid() == 0:
         return {"ok": False, "error": "Decky runs this plugin as root, so setup would install for the wrong user.", "data": None}
+    if not os.path.isfile(_SETUP_SCRIPT):
+        return {"ok": False, "error": "This copy has no setup program. See the README, or run: python3 -m voicepilot.cli doctor", "data": None}
     state = _setup_state()
     if state.get("running"):
         return {"ok": True, "error": None, "data": state}
@@ -163,7 +165,7 @@ class Plugin:
         return await _relay("cloud_status", timeout=20)
 
     async def cloud_set(self, provider: str | None = None, model: str | None = None, key: str = "",
-                        key_for: str = "", effort: str | None = None):
+                        key_for: str = "", effort: str | None = None, options: dict | None = None):
         params = {"key": str(key or ""), "key_for": str(key_for or "")}
         if provider is not None:
             params["provider"] = str(provider)
@@ -171,6 +173,8 @@ class Plugin:
             params["model"] = str(model)
         if effort is not None:
             params["effort"] = str(effort)
+        if isinstance(options, dict):
+            params.update({k: options[k] for k in ("base_url", "scope", "send_screenshots", "monthly_limit_usd") if k in options})
         return await _relay("cloud_set", params, timeout=20)
 
     async def cloud_login(self):

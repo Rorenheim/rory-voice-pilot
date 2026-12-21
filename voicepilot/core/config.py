@@ -44,6 +44,8 @@ DEFAULTS = {
     # "steps" = the model plans typed steps once and code runs, retries and checks them (agent/steps.py).
     # "loop" = the v6 loop, one model decision per action; kept to compare against.
     "engine": "steps",
+    # Rory's panel in Steam's Quick Access menu without Decky: "auto" = when Decky isn't showing it, "on", "off".
+    "steam_panel": "auto",
     # "regular" = the user's own signed-in browser, operated through the screen tools; "rory" = Rory's own
     # Chrome profile driven over DevTools (needs a one-time Google sign-in there).
     "browser": "regular",

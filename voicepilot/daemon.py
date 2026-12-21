@@ -520,10 +520,13 @@ def main() -> None:
     from voicepilot.agent import entry
 
     entry.warm_in_background(pilot)
+    from voicepilot.panel import steam as steam_panel
+
+    steam_panel.start()
     server = api.serve(pilot)
     ptt = config.load()["ptt"]
     log.info("rory ready on %s:%s; push-to-talk %s", config.HOST, config.PORT,
-             ptt["codes"] or "not set (learn it in the Decky panel)")
+             ptt["codes"] or "not set (learn it in the panel)")
     try:
         server.serve_forever()
     finally:

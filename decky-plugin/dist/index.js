@@ -438,6 +438,7 @@ const CLOUD_PROVIDERS = [
   { data: "anthropic", label: "Claude (Anthropic API key)" },
   { data: "openai", label: "OpenAI (API key)" },
   { data: "codex", label: "ChatGPT plan (Codex CLI)" },
+  { data: "compatible", label: "Other server (OpenAI format)" },
 ];
 const CLOUD_EFFORTS = [
   { data: "low", label: "Low (fastest)" },
@@ -449,6 +450,8 @@ function CloudSection() {
   const [cs, setCs] = useState(null);
   const [key, setKey] = useState("");
   const [login, setLogin] = useState(null);
+  const [address, setAddress] = useState(null);
+  const [model, setModel] = useState(null);
   const [busy, setBusy] = useState(false);
   const load = async () => { const r = await rpc.cloudStatus(); if (r && r.ok) setCs(r.data); };
   useEffect(() => { load(); }, []);
@@ -468,6 +471,8 @@ function CloudSection() {
   if (p === "codex") {
     state = !info.installed ? "Codex CLI isn't installed. On the desktop run: npm i -g @openai/codex"
       : info.ready ? "Signed in with ChatGPT." : "Not signed in yet.";
+  } else if (p === "compatible") {
+    state = info.ready ? "Ready." : "Fill in the server's address and the model's name.";
   } else if (p) {
     state = info.ready ? `Key saved (${info.key})${info.from_env ? " from the environment" : ""}.` : "No API key yet.";
   }
@@ -491,6 +496,20 @@ function CloudSection() {
     if (info.key && !info.from_env) children.push(h(Button, { key: "kc", disabled: busy,
       onClick: () => run(() => rpc.cloudLogout(p)) }, "Remove key"));
   }
+  if (p === "compatible") {
+    const url = address === null ? cs.base_url || "" : address;
+    const name = model === null ? cs.model || "" : model;
+    const text = (set) => (e) => set(e && e.target ? e.target.value : "");
+    children.push(h(PanelSectionRow, { key: "ca" }, h(TextField, { label: "Address (for example https://openrouter.ai/api/v1)",
+      value: url, onChange: text(setAddress) })));
+    children.push(h(PanelSectionRow, { key: "cm" }, h(TextField, { label: "Model name", value: name, onChange: text(setModel) })));
+    children.push(h(PanelSectionRow, { key: "ck" }, h(TextField, { label: "Key (leave empty if it needs none)",
+      value: key, bIsPassword: true, onChange: text(setKey) })));
+    children.push(h(Button, { key: "cs", disabled: busy || !url.trim() || !name.trim(), onClick: async () => {
+      const r = await run(() => rpc.cloudSet(p, name.trim(), key.trim(), p, null, { base_url: url.trim() }));
+      if (r && r.ok) { setKey(""); setAddress(null); setModel(null); }
+    } }, "Save server"));
+  }
   if (p === "codex" && info.installed) {
     if (!info.ready) children.push(h(Button, { key: "l", disabled: busy, onClick: async () => {
       const r = await run(() => rpc.cloudLogin());
@@ -508,8 +527,24 @@ function CloudSection() {
       rgOptions: CLOUD_EFFORTS, selectedOption: cs.effort || "low",
       onChange: (opt) => run(() => rpc.cloudSet(p, null, "", "", opt.data)),
     })));
+    children.push(h(Toggle, { key: "sc", label: "Send screenshots", checked: cs.send_screenshots,
+      description: "Off: pictures of your screen stay on this PC and go to the local model.",
+      onChange: (v) => run(() => rpc.cloudSet(null, null, "", "", null, { send_screenshots: v })) }));
+    const month = cs.this_month || {};
+    children.push(h(PanelSectionRow, { key: "li" }, h(DropdownItem, {
+      label: "Spending limit per month",
+      description: `This month: about $${Number(month.usd || 0).toFixed(2)}. At the limit, Rory goes back to the local model.`,
+      rgOptions: [0, 1, 5, 10, 25, 50].concat([0, 1, 5, 10, 25, 50].includes(cs.monthly_limit_usd) ? [] : [cs.monthly_limit_usd])
+        .map((v) => ({ data: v, label: v ? `$${v}` : "No limit" })), selectedOption: cs.monthly_limit_usd,
+      onChange: (opt) => run(() => rpc.cloudSet(null, null, "", "", null, { monthly_limit_usd: opt.data })),
+    })));
+    children.push(h(PanelSectionRow, { key: "sk" }, h(DropdownItem, {
+      label: "Use it for", description: "“Everything” works without Ollama.",
+      rgOptions: [{ data: "agent", label: "Multi-step work" }, { data: "all", label: "Everything" }], selectedOption: cs.scope,
+      onChange: (opt) => run(() => rpc.cloudSet(null, null, "", "", null, { scope: opt.data })),
+    })));
     children.push(h(Text, { key: "n", dim: true },
-      "Screenshots and what you ask are sent to the provider. API keys are billed per use; a ChatGPT plan uses its own limits and is slower (a few seconds per step)."));
+      "What you ask is sent to the provider, and screenshots if you allow them. API keys are billed per use; a ChatGPT plan uses its own limits and is slower (a few seconds per step)."));
   }
   return h(PanelSection, { title: "Cloud agent" }, ...children);
 }
@@ -578,9 +613,22 @@ function SettingsPage(props) {
         onChange: (opt) => set({ llm_model: opt.data }),
       })),
       h(PanelSectionRow, null, h(DropdownItem, {
-        label: "Agent / multi-step", description: "Plans multi-step requests, fixes misheard names, sees and drives the screen. Needs a vision model (-vl).",
+        label: "Agent / multi-step", description: "Plans multi-step requests, fixes misheard names, sees and drives the screen. Needs a model that can see images.",
         rgOptions: modelOptions(st.agent_model), selectedOption: st.agent_model,
         onChange: (opt) => set({ agent_model: opt.data }),
+      })),
+      h(PanelSectionRow, null, h(DropdownItem, {
+        label: "Agent while no game runs", description: "A bigger model for the desktop, used when it fits in the free video memory.",
+        rgOptions: [{ data: "", label: "Same as above" }].concat(modelOptions(st.agent_model_desktop)),
+        selectedOption: st.agent_model_desktop || "",
+        onChange: (opt) => set({ agent_model_desktop: opt.data }),
+      }))),
+    h(PanelSection, { title: "This panel" },
+      h(PanelSectionRow, null, h(DropdownItem, {
+        label: "Show in Steam without Decky", description: "In the Quick Access menu, opened with the View button.",
+        rgOptions: [{ data: "auto", label: "When Decky doesn't show it" }, { data: "on", label: "Always" }, { data: "off", label: "Never" }],
+        selectedOption: st.steam_panel || "auto",
+        onChange: (opt) => set({ steam_panel: opt.data }),
       }))),
     h(PanelSection, { title: "Performance" },
       h(PanelSectionRow, null, h(DropdownItem, {
