@@ -90,7 +90,8 @@ class SleepTimer(Base):
             self.assertEqual((w.power, watchers.pending()), ([], None))
 
     def test_after_the_downloads(self):
-        with SimWorld() as w, YES:
+        # a PC that was started a minute ago, like the machines that run these tests on GitHub
+        with SimWorld() as w, YES, mock.patch.object(time, "clock_gettime", return_value=60.0):
             self.step("power", action="shutdown", when="downloads finished")
             now = time.time()
             watchers.tick(now)

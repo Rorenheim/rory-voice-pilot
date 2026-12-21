@@ -195,7 +195,7 @@ def _timer_tick(now: float) -> None:
             if now < row["due"] - WARN_S:
                 return
         else:
-            booted = now - time.clock_gettime(time.CLOCK_BOOTTIME)
+            booted = time.time() - time.clock_gettime(time.CLOCK_BOOTTIME)
             if row["created"] < booted:
                 cancel_timer("missed")
                 return
