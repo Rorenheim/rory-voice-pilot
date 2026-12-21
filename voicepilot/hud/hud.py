@@ -65,13 +65,13 @@ def _set_gamescope_overlay(window: Gtk.Window) -> bool:
 
 WIDTH, HEIGHT = 640, 72          # window (unscaled); the pill is drawn inside it, centered
 PILL_H = 56
-CARD_W, CARD_PAD, CARD_GAP = 640, 22, 10   # the note card, under the pill (unscaled)
-TITLE_H, LINE_H, FOOTER_H = 30, 21, 24
+CARD_W, CARD_MIN_W, CARD_PAD = 340, 290, 20   # the note card, in the top right corner (unscaled)
+CARD_LINES = 10                  # per page
+TITLE_H, LINE_H, FOOTER_H, BULLET_W = 28, 20, 26, 14
 MIN_W, MAX_W = 150, 600
 FADE_W = 34          # a line wider than the pill dissolves over this many px
 
 WHITE = (1.0, 1.0, 1.0)
-GREY = (0.62, 0.63, 0.66)
 LABELS = {
     "listening": "Listening", "transcribing": "Hearing", "thinking": "Thinking",
     "acting": "Working", "looking": "Looking", "speaking": "Speaking",
@@ -87,6 +87,7 @@ for q in range(-RINGS, RINGS + 1):
             ORB.append(((q + r / 2) / RINGS, (r * 0.866) / RINGS))
 ORB_R = 16.0          # orb radius in px (unscaled)
 DOT_R = 2.15          # largest dot radius
+GLOW, GLOW_TINT = 0.20, (0.86, 0.92, 1.0)   # the halo around a fully lit dot
 
 
 def _ease(x: float) -> float:
@@ -173,10 +174,14 @@ class Pill(Gtk.Window):
         self.measure = cairo.Context(cairo.ImageSurface(cairo.FORMAT_ARGB32, 1, 1))
         self.pill_on = False       # a progress state is showing (vs only a note)
         self.note: dict | None = None
-        self.note_lines: list[str] = []
+        self.note_title = ""
+        self.note_pages: list[list[tuple[str, bool, bool]]] = []   # (text, indented, has a bullet)
         self.note_page = 0
-        self.note_per_page = 1
+        self.note_page_at = 0.0
         self.note_appear = 0.0
+        self.note_h = 0.0          # glides to the height of the page shown
+        self.card_w = float(CARD_W)
+        self.note_at = (0.0, 0.0)  # the card's corner in the window, in real pixels
         self.geo_h = 1080
         self.text_now = ""         # the line on the pill, and the one sliding out
         self.text_prev = ""
@@ -213,20 +218,24 @@ class Pill(Gtk.Window):
         # times the user's hud_scale setting.
         self.scale = max(1.0, min(3.5, geo.height / 1080 * 1.25 * _user_scale()))
         self.geo_h = geo.height
-        card = self._card_height() if self.note else 0
-        base_w = max(WIDTH, CARD_W) if self.note else WIDTH
-        width = int(base_w * self.scale)
-        height = int((HEIGHT + (CARD_GAP + card if card else 0)) * self.scale)
+        # The window spans the screen's width (clicks pass through it): the pill sits in the middle,
+        # a note in the right corner. gamescope also needs this, it ignores move().
         top = max(12, geo.height // 45)
-        self.offset = ((base_w - WIDTH) * self.scale / 2, 0.0)
-        if self.gamescope:
-            # gamescope draws overlay windows at the origin and ignores move(): span the whole
-            # width and draw the pill centred inside the window instead.
-            self.offset = ((geo.width - WIDTH * self.scale) / 2, float(top))
-            width, height = geo.width, height + top
+        self.offset = ((geo.width - WIDTH * self.scale) / 2, float(top))
+        beside = (geo.width / 2 - top) / self.scale - MAX_W / 2 - 12   # room right of the widest pill
+        self.card_w = float(max(CARD_MIN_W, min(CARD_W, beside)))
+        pill_h = HEIGHT * self.scale
+        note_y = top + (HEIGHT - PILL_H) / 2 * self.scale
+        if beside < CARD_MIN_W:  # a narrow screen: under the pill's row instead
+            note_y = top + pill_h
+        self.note_at = (geo.width - top - self.card_w * self.scale, note_y)
+        height = top + pill_h
+        if self.note:
+            height = max(height, note_y + max(map(self._page_height, self.note_pages or [[]])) * self.scale + 2)
+        width, height = int(geo.width), int(math.ceil(height))
         self.set_size_request(width, height)
         self.resize(width, height)
-        self.move(geo.x + (geo.width - width) // 2, geo.y + (0 if self.gamescope else top))
+        self.move(geo.x, geo.y)
 
     def _realized(self, *_args) -> None:
         self.get_window().input_shape_combine_region(cairo.Region(), 0, 0)  # click-through
@@ -257,8 +266,9 @@ class Pill(Gtk.Window):
         cr.set_font_size(14.5)
 
     def _label_font(self, cr) -> None:
-        cr.select_font_face("Noto Sans", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
-        cr.set_font_size(11.0)
+        self._smooth(cr)
+        cr.select_font_face("Noto Sans", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_NORMAL)
+        cr.set_font_size(11.5)
 
     def _layout(self) -> tuple[float, float, str]:
         """Content x start, the wanted pill width, and the (possibly shortened) text line."""
@@ -303,11 +313,16 @@ class Pill(Gtk.Window):
         cr.set_source_rgba(0, 0, 0, 0)
         cr.paint()
         cr.set_operator(cairo.OPERATOR_OVER)
-        cr.translate(*getattr(self, "offset", (0.0, 0.0)))
-        cr.scale(self.scale, self.scale)
-
-        if self.note is not None or self.note_appear > 0:
+        if self.note_appear > 0:
+            cr.save()
+            cr.translate(*self.note_at)
+            cr.scale(self.scale, self.scale)
             self._draw_note(cr)
+            cr.restore()
+        if not self.pill_on:
+            return False
+        cr.translate(*self.offset)
+        cr.scale(self.scale, self.scale)
         now = time.monotonic()
         t, since = now - self.t0, now - self.stage_at
         stage = self.state.get("stage", "")
@@ -347,8 +362,18 @@ class Pill(Gtk.Window):
             rest = 0.22 * (1 - self.tick_now)
             lit = v if stage != "done" else max(0.0, (v - 0.1 * mix) / (1 - 0.1 * mix))
             cr.set_source_rgba(1, 1, 1, rest + (1 - rest) * lit)
-            cr.arc(ox + (x + CHECK_DX * self.tick_now) * ORB_R, oy + y * ORB_R, radius, 0, 2 * math.pi)
+            dx, dy = ox + (x + CHECK_DX * self.tick_now) * ORB_R, oy + y * ORB_R
+            cr.arc(dx, dy, radius, 0, 2 * math.pi)
             cr.fill()
+            if lit > 0.3:                          # lit dots shed a little light
+                halo = cairo.RadialGradient(dx, dy, radius * 0.8, dx, dy, radius * 3.4)
+                strength = GLOW * ((lit - 0.3) / 0.7) ** 2
+                halo.add_color_stop_rgba(0, *GLOW_TINT, strength)
+                halo.add_color_stop_rgba(0.4, *GLOW_TINT, strength * 0.35)
+                halo.add_color_stop_rgba(1, *GLOW_TINT, 0)
+                cr.set_source(halo)
+                cr.arc(dx, dy, radius * 3.4, 0, 2 * math.pi)
+                cr.fill()
         if stage == "done" and since < 0.6:        # one ring leaves the orb
             out = _ease(since / 0.6)
             cr.set_source_rgba(*WHITE, 0.35 * (1 - out))
@@ -394,6 +419,7 @@ class Pill(Gtk.Window):
                 or abs(self.width_speed) > 1
                 or now - self.text_at < SLIDE_S or now - self.stage_at < 0.6
                 or 0.01 < self.lift < 0.99
+                or self._note_moving(now)
                 or (self.note_appear < 1 if self.note is not None else self.note_appear > 0))
 
     def _tick(self) -> bool:
@@ -415,18 +441,20 @@ class Pill(Gtk.Window):
             self.lift += ((1.0 if steps else 0.0) - self.lift) * glide
             self.step_pos += (at - self.step_pos) * glide
         if self.note is not None:
-            self.note_appear = min(1.0, self.note_appear + step / 0.25)
+            self.note_appear = min(1.0, self.note_appear + step / 0.30)
+            self.note_h += (self._page_height(self._page()) - self.note_h) * glide
         elif self.note_appear > 0:
             self.note_appear = max(0.0, self.note_appear - step / 0.20)
             if self.note_appear <= 0:
-                self.note_lines = []
+                self.note_pages = []
                 self._place()  # shrink back to the pill alone
         self.queue_draw()
         if not self.pill_on and self.appear <= 0 and self.note is None and self.note_appear <= 0:
             self.hide()
             self.tick_source = 0
             return False
-        if not self.pill_on and self.appear <= 0 and self.note is not None and self.note_appear >= 1:
+        if not self.pill_on and self.appear <= 0 and self.note is not None \
+                and self.note_appear >= 1 and not self._note_moving(now):
             self.tick_source = 0  # only a still card: stop redrawing until something changes
             return False
         wanted = FAST_MS if self._moving(now) else CALM_MS
@@ -451,100 +479,124 @@ class Pill(Gtk.Window):
         self._smooth(cr)
         cr.select_font_face("Noto Sans", cairo.FONT_SLANT_NORMAL,
                             cairo.FONT_WEIGHT_BOLD if title else cairo.FONT_WEIGHT_NORMAL)
-        cr.set_font_size(16.0 if title else 14.5)
+        cr.set_font_size(14.5 if title else 13.5)
 
-    def _wrap(self, text: str) -> list[str]:
+    def _wrap(self, text: str) -> list[tuple[str, bool, bool]]:
         self._note_fonts(self.measure, False)
-        room = CARD_W - 2 * CARD_PAD
-        lines: list[str] = []
+
+        def wide(piece: str) -> float:
+            return self.measure.text_extents(piece).x_advance
+
+        lines: list[tuple[str, bool, bool]] = []
         for para in (text or "").split("\n"):
-            words, line = para.split(), ""
-            if not words:
-                lines.append("")
-                continue
+            words = para.split()
+            item = len(words) > 1 and words[0] in ("-", "*", "•", "–")
+            if item:
+                words = words[1:]
+            room = self.card_w - 2 * CARD_PAD - (BULLET_W if item else 0)
+            rows, line = [], ""
             for word in words:
                 trial = f"{line} {word}".strip()
-                if self.measure.text_extents(trial).x_advance <= room:
+                if wide(trial) <= room:
                     line = trial
                     continue
                 if line:
-                    lines.append(line)
-                while self.measure.text_extents(word).x_advance > room and len(word) > 1:
+                    rows.append(line)
+                while wide(word) > room and len(word) > 1:
                     cut = len(word) - 1
-                    while cut > 1 and self.measure.text_extents(word[:cut]).x_advance > room:
+                    while cut > 1 and wide(word[:cut]) > room:
                         cut -= 1
-                    lines.append(word[:cut])
+                    rows.append(word[:cut])
                     word = word[cut:]
                 line = word
-            lines.append(line)
-        while lines and not lines[-1]:
-            lines.pop()
-        return lines or [""]
+            rows.append(line)
+            lines += [(row, item, item and n == 0) for n, row in enumerate(rows)]
+        return lines
 
     def _relayout_note(self) -> None:
-        self.note_lines = self._wrap(self.note.get("body", "")) if self.note else []
-        room = self.geo_h / self.scale * 0.6 - HEIGHT - CARD_GAP - 2 * CARD_PAD - TITLE_H - FOOTER_H
-        self.note_per_page = max(3, min(14, int(room // LINE_H)))
-        pages = self._note_pages()
-        self.note_page = max(0, min(self.note_page, pages - 1))
+        lines = self._wrap(self.note.get("body", "")) if self.note else []
+        room = (self.geo_h * 0.8 - self.note_at[1]) / self.scale - 2 * CARD_PAD - TITLE_H - FOOTER_H
+        per_page = max(3, min(CARD_LINES, int(room // LINE_H)))
+        self.note_pages = []
+        while lines:
+            if not lines[0][0]:   # a page does not start with an empty line
+                lines = lines[1:]
+                continue
+            page, lines = lines[:per_page], lines[per_page:]
+            while not page[-1][0]:
+                page.pop()
+            self.note_pages.append(page)
+        self.note_pages = self.note_pages or [[]]
+        self.note_page = max(0, min(self.note_page, len(self.note_pages) - 1))
 
-    def _note_pages(self) -> int:
-        return max(1, -(-len(self.note_lines) // self.note_per_page))
+    def _page(self) -> list[tuple[str, bool, bool]]:
+        return self.note_pages[self.note_page] if self.note_pages else []
 
-    def _card_height(self) -> float:
-        shown = min(len(self.note_lines), self.note_per_page)
-        return 2 * CARD_PAD + TITLE_H + shown * LINE_H + (FOOTER_H if self._note_pages() > 1 else 0)
+    def _page_height(self, page: list) -> float:
+        text = TITLE_H + len(page) * LINE_H if page else TITLE_H - 8
+        return 2 * CARD_PAD + text - 6 + (FOOTER_H if len(self.note_pages) > 1 else 0)
+
+    def _note_moving(self, now: float) -> bool:
+        return self.note is not None and (abs(self._page_height(self._page()) - self.note_h) > 0.3
+                                          or now - self.note_page_at < SLIDE_S)
 
     def _draw_note(self, cr) -> None:
-        if self.note is None and not self.note_lines:
-            return
         a = _ease(self.note_appear)
-        h = self._card_height()
-        left, top = (WIDTH - CARD_W) / 2, HEIGHT + CARD_GAP + (1 - a) * 8
-        r = 18
+        w, h, r = self.card_w, self.note_h, 20
+        cr.translate(0, -8 * (1 - a))
 
         def card_path(inset=0.0):
             cr.new_sub_path()
-            cr.arc(left + CARD_W - r, top + r, r - inset, -math.pi / 2, 0)
-            cr.arc(left + CARD_W - r, top + h - r, r - inset, 0, math.pi / 2)
-            cr.arc(left + r, top + h - r, r - inset, math.pi / 2, math.pi)
-            cr.arc(left + r, top + r, r - inset, math.pi, 3 * math.pi / 2)
+            cr.arc(w - r, r, r - inset, -math.pi / 2, 0)
+            cr.arc(w - r, h - r, r - inset, 0, math.pi / 2)
+            cr.arc(r, h - r, r - inset, math.pi / 2, math.pi)
+            cr.arc(r, r, r - inset, math.pi, 3 * math.pi / 2)
             cr.close_path()
 
         self._surface(cr, card_path, a)
-        x = left + CARD_PAD
-        y = top + CARD_PAD + 16
+        cr.save()
+        card_path(1.0)
+        cr.clip()
+        y = CARD_PAD + 11
         self._note_fonts(cr, True)
-        self._show_line(cr, x, y, (self.note or {}).get("title", ""), left + CARD_W - CARD_PAD - 60, a)
-        self._label_font(cr)
-        cr.set_source_rgba(*GREY, a)
-        tag = "NOTE"
-        cr.move_to(left + CARD_W - CARD_PAD - cr.text_extents(tag).x_advance, y - 2)
-        cr.show_text(tag)
+        self._show_line(cr, CARD_PAD, y, self.note_title, w - CARD_PAD, 0.96 * a)
         self._note_fonts(cr, False)
-        cr.set_source_rgba(*WHITE, 0.92 * a)
-        start = self.note_page * self.note_per_page
-        y += TITLE_H - 6
-        for line in self.note_lines[start:start + self.note_per_page]:
-            cr.move_to(x, y)
-            cr.show_text(line)
+        turn = _ease((time.monotonic() - self.note_page_at) / SLIDE_S)
+        y += TITLE_H + 5 * (1 - turn)
+        for text, indented, bullet in self._page():
+            if bullet:
+                cr.set_source_rgba(*WHITE, 0.40 * a * turn)
+                cr.arc(CARD_PAD + 3, y - 4.6, 1.8, 0, 2 * math.pi)
+                cr.fill()
+            cr.set_source_rgba(*WHITE, 0.74 * a * turn)
+            cr.move_to(CARD_PAD + (BULLET_W if indented else 0), y)
+            cr.show_text(text)
             y += LINE_H
-        pages = self._note_pages()
+        pages = len(self.note_pages)
         if pages > 1:
+            y = h - CARD_PAD
             self._label_font(cr)
-            cr.set_source_rgba(*GREY, a)
-            cr.move_to(x, top + h - CARD_PAD + 4)
-            cr.show_text(f"{self.note_page + 1}/{pages}   ·   SAY “NEXT PAGE”")
+            hint = f"{self.note_page + 1} of {pages}"
+            if self.note_page < pages - 1:
+                hint += "  ·  say “next page”"
+            cr.set_source_rgba(*WHITE, 0.42 * a)
+            cr.move_to(CARD_PAD, y + 2)
+            cr.show_text(hint)
+        cr.restore()
 
     # ---- state
     def update(self, state: dict) -> None:
         stage = state.get("stage", "")
         if stage == "note":
             self.note = {"title": state.get("title") or "Note", "body": state.get("body") or ""}
+            self.note_title = self.note["title"]
             self.note_page = 0
+            self.note_page_at = time.monotonic()
             self._place()  # sets the scale and screen height the layout needs
             self._relayout_note()
             self._place()
+            if self.note_appear <= 0:
+                self.note_h = self._page_height(self._page())
             self.show_all()
             window = self.get_window()
             if window is not None:
@@ -557,8 +609,10 @@ class Pill(Gtk.Window):
             return
         if stage == "note_page":
             if self.note is not None:
-                self.note_page = max(0, min(self._note_pages() - 1, self.note_page + int(state.get("delta") or 1)))
-                self.queue_draw()
+                page = max(0, min(len(self.note_pages) - 1, self.note_page + int(state.get("delta") or 1)))
+                if page != self.note_page:
+                    self.note_page, self.note_page_at = page, time.monotonic()
+                    self._kick()
             return
         if self.hide_source:
             GLib.source_remove(self.hide_source)
