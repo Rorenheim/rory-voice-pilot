@@ -19,7 +19,8 @@ _KEYWORDS = {
     "steam": r"\b(steam|library|downloads?|launch options?|proton|compatibility|big picture|store|friends?|"
              r"achievements?|screenshots?|steam input|controller (layout|config\w*)|cloud|startup movie|boot "
              r"(screen|video|movie)|go (offline|online)|music|song|track|install|uninstall|update steam|"
-             r"quick access|notifications?|reduce motion|screensaver)\b",
+             r"quick access|notifications?|reduce motion|screensaver|messages?|chat|invite|"
+             r"proton|sleep|suspend|shut ?down|reboot|restart (the )?(pc|computer))\b",
     "gamescope": r"\b(fps (limit|cap)|frame ?(limit|cap|rate limit)|fsr|nis|scaling|upscal\w*|hdr|vrr|"
                  r"tearing|sharpness|night mode|game mode display|refresh rate|integer scaling|composit\w*)\b",
     "desktop": r"\b(windows?|minimi[sz]e|maximi[sz]e|desktop|kde|focus)\b",
@@ -110,3 +111,71 @@ def _model_domains(text: str, env: dict) -> list[str]:
         log.exception("domain pick failed")
         data = {}
     return [d for d in data.get("domains") or [] if d in DOMAINS] or ["system", "steam"]
+
+
+# ---------------------------------------------------------------- tool narrowing
+# A large domain (Steam has ~57 tools) would fill an 8B model's context, so only the tools that
+# match the request are offered, plus a few anchors that most Steam tasks need.
+
+_SYNONYMS = {
+    "song": "music", "track": "music", "playlist": "music", "tune": "music",
+    "proton": "compat", "wine": "compat", "compatibility": "compat",
+    "boot": "startup", "intro": "startup", "movie": "startup",
+    "update": "download", "updates": "download", "queue": "download",
+    "text": "message", "dm": "message", "chat": "message", "tell": "message", "write": "message",
+    "buddy": "friend", "friends": "friend", "invite": "invite",
+    "save": "cloud", "saves": "cloud", "sync": "cloud", "synced": "cloud",
+    "gamepad": "controller", "layout": "controller", "buttons": "controller", "bindings": "controller",
+    "sleep": "suspend", "reboot": "restart", "power": "shutdown",
+    "start": "launch", "play": "launch", "run": "launch", "quit": "close", "stop": "close", "kill": "close",
+    "options": "launch_options", "arguments": "launch_options", "args": "launch_options",
+    "screenshot": "screenshot", "screenshots": "screenshot", "pictures": "screenshot",
+    "files": "verify", "integrity": "verify", "repair": "verify",
+    "disk": "install", "drive": "install", "library": "list",
+}
+_ANCHORS = {"steam": ("steam_get_game", "steam_get_current_page", "steam_open_page", "steam_set_setting",
+                      "steam_list_settings")}
+BIG_DOMAIN = 15
+KEEP = 12
+
+
+_STOP = {"steam", "game", "games", "the", "and", "for", "with", "that", "this", "your", "you", "from", "into",
+         "one", "all", "can", "are", "its", "has", "was", "not", "but", "what", "how"}
+
+
+def _words(text: str) -> set[str]:
+    out = set()
+    for w in re.findall(r"[a-z]+", (text or "").lower()):
+        if w in _STOP:
+            continue
+        for v in (w, w[:-1] if w.endswith("s") and len(w) > 3 else w, _SYNONYMS.get(w, "")):
+            if v and len(v) > 2:
+                out.add(v)
+                out.update(v.split("_"))
+    return out
+
+
+def narrow_tools(request: str, tools: list) -> list:
+    """Keep every tool of small domains; for big ones keep the anchors plus the best-matching tools."""
+    want = _words(request)
+    by_domain: dict[str, list] = {}
+    for t in tools:
+        by_domain.setdefault(t.domain, []).append(t)
+    kept = []
+    for domain, group in by_domain.items():
+        if len(group) <= BIG_DOMAIN:
+            kept.extend(group)
+            continue
+
+        def score(t):
+            name = set(t.name.lower().split("_")[1:])
+            # "launch_options" style synonyms match the joined name too
+            joined = {t.name.lower().split("_", 1)[-1]}
+            desc = _words(t.description)
+            return 3 * len(want & (name | joined)) + len(want & desc)
+        ranked = sorted(group, key=score, reverse=True)
+        chosen = [t for t in ranked[:KEEP] if score(t) > 0]
+        names = {t.name for t in chosen}
+        chosen += [t for t in group if t.name in _ANCHORS.get(domain, ()) and t.name not in names]
+        kept.extend(chosen)
+    return kept

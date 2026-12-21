@@ -1,0 +1,892 @@
+"""Steam MCP server: the Steam client as typed tools, so Game Mode (Steam's UI on gamescope) is operable.
+
+Backend: Steam's CEF debugger (127.0.0.1:8080, page "SharedJSContext") running SteamClient.* and the
+client's own stores (appStore, appDetailsStore, collectionStore, friendStore, g_FriendsUIApp). Settings
+panels have no API, so those go through the existing DOM helpers (skills/steamdom, steam_settings).
+
+Rules every tool follows:
+- read tools come first and never change anything;
+- a set tool reads the state before and after and returns {"before", "after", "verified"};
+- if Steam or a function is missing, the answer is {"status": "unsupported", "reason": ...}, never a
+  silent success;
+- purchases, wallet, auth, account/password, parental unlock, family sharing and Console are not
+  exposed at all.
+Permission classes travel in each tool's meta and are enforced by the agent's engine.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import re
+import time
+import urllib.request
+
+from mcp.server.mcpserver import MCPServer
+
+server = MCPServer("rory-steam", instructions="Steam client: pages, library, game properties, downloads, "
+                   "settings, controllers, client state, media, music, friends, cloud, power.")
+
+DEBUG_URL = "http://127.0.0.1:8080/json"
+READ, REV, SENS = ({"permission": p} for p in ("read", "reversible", "sensitive"))
+BLOCKED_SETTINGS = re.compile(r"\b(account|password|family|parental|security|steam ?guard|wallet|purchase|"
+                              r"payment|sign ?out|log ?out|authori[sz])", re.I)
+
+
+# ---------------------------------------------------------------- CDP
+
+class SteamUnavailable(RuntimeError):
+    pass
+
+
+def _ws_url() -> str:
+    try:
+        tabs = json.load(urllib.request.urlopen(DEBUG_URL, timeout=2))
+    except Exception as exc:  # noqa: BLE001
+        raise SteamUnavailable(f"Steam's debugger at 127.0.0.1:8080 isn't reachable ({exc.__class__.__name__}). "
+                               "Is Steam running?") from exc
+    for t in tabs:
+        if t.get("title") == "SharedJSContext":
+            return t["webSocketDebuggerUrl"]
+    raise SteamUnavailable("Steam is running but its SharedJSContext page isn't there yet.")
+
+
+async def js(body: str, timeout: float = 8.0):
+    """Run `body` (the inside of an async function, ending in a return) in Steam's JS context."""
+    import websockets
+
+    expr = "(async () => { try {" + body + "} catch (e) { return {__error: String(e && e.message || e)}; } })()"
+    async with websockets.connect(_ws_url(), max_size=20_000_000, open_timeout=3, close_timeout=1) as ws:
+        await ws.send(json.dumps({"id": 1, "method": "Runtime.evaluate",
+                                  "params": {"expression": expr, "returnByValue": True, "awaitPromise": True}}))
+        deadline = time.monotonic() + timeout
+        while True:
+            left = deadline - time.monotonic()
+            if left <= 0:
+                raise TimeoutError("Steam did not answer in time")
+            msg = json.loads(await asyncio.wait_for(ws.recv(), timeout=left))
+            if msg.get("id") == 1:
+                value = ((msg.get("result") or {}).get("result") or {}).get("value")
+                if isinstance(value, dict) and "__error" in value:
+                    raise RuntimeError(value["__error"])
+                return value
+
+
+def _unsupported(reason: str) -> dict:
+    return {"ok": False, "status": "unsupported", "reason": reason}
+
+
+def guarded(fn):
+    """Turn Steam-unavailable and JS errors into honest answers."""
+    import functools
+
+    @functools.wraps(fn)
+    async def wrapper(*args, **kwargs):
+        try:
+            return await fn(*args, **kwargs)
+        except SteamUnavailable as exc:
+            return _unsupported(str(exc))
+        except Exception as exc:  # noqa: BLE001
+            return {"ok": False, "error": f"{exc.__class__.__name__}: {exc}"[:400]}
+    return wrapper
+
+
+# JS snippets shared by tools
+_DETAILS = """const details = (id) => new Promise(res => { let h = SteamClient.Apps.RegisterForAppDetails(id, d => {
+  res(d); try { h && h.unregister(); } catch (e) {} }); setTimeout(() => res(null), 3000); });"""
+_DOWNLOADS = """const downloads = () => new Promise(res => { let h = SteamClient.Downloads.RegisterForDownloadItems(
+  (active, items) => { res({active, items: items || []}); try { h && h.unregister(); } catch (e) {} });
+  setTimeout(() => res(null), 3000); });"""
+
+
+async def _appid(game: str) -> tuple[int, str]:
+    """Resolve a game name or app id to (appid, name); installed games first, then the whole library."""
+    from voicepilot.integrations import steam
+
+    game = str(game or "").strip()
+    if game.isdigit():
+        return int(game), game
+    hit = steam.find_game(game)
+    if hit:
+        return int(hit["appid"]), hit["name"]
+    found = await js("""const want = %s.toLowerCase().replace(/[^a-z0-9]/g, "");
+      const all = (collectionStore.allAppsCollection && collectionStore.allAppsCollection.allApps) || [];
+      const norm = s => (s || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+      const a = all.find(x => norm(x.display_name) === want) || all.find(x => want && norm(x.display_name).includes(want));
+      return a ? [a.appid, a.display_name] : null;""" % json.dumps(game))
+    if not found:
+        raise RuntimeError(f"no game called {game!r} in your Steam library")
+    return int(found[0]), found[1]
+
+
+async def _wait(check, seconds: float, every: float = 0.5):
+    """Poll an async check until it returns truthy or time runs out; returns the last value."""
+    end = time.monotonic() + seconds
+    value = await check()
+    while not value and time.monotonic() < end:
+        await asyncio.sleep(every)
+        value = await check()
+    return value
+
+
+async def _running() -> list[int]:
+    from voicepilot.skills import games as running_games
+
+    ids = await js("return (SteamUIStore.RunningApps || []).map(a => Number(a.appid));")
+    if ids:
+        return ids
+    try:  # the store is empty on the desktop client: fall back to processes
+        return [int(g["appid"]) for g in await _blocking(running_games.running) if str(g.get("appid", "")).isdigit()]
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def _blocking(fn, *args):
+    return asyncio.to_thread(fn, *args)
+
+
+# ---------------------------------------------------------------- capability check
+
+PROBES = {
+    "launch": "Apps.RunGame", "close": "Apps.TerminateApp", "cancel_launch": "Apps.CancelLaunch",
+    "set_launch_options": "Apps.SetAppLaunchOptions", "set_compat_tool": "Apps.SpecifyCompatTool",
+    "verify_files": "Apps.VerifyApp", "open_controller_config": "Apps.ShowControllerConfigurator",
+    "install": "Installs.OpenInstallWizard", "uninstall": "Installs.OpenUninstallWizard",
+    "move_install": "InstallFolder.MoveInstallFolderForApp", "list_install_folders": "InstallFolder.GetInstallFolders",
+    "get_downloads": "Downloads.RegisterForDownloadItems", "pause_all_downloads": "Downloads.EnableAllDownloads",
+    "pause_download": "Downloads.PauseAppUpdate", "resume_download": "Downloads.ResumeAppUpdate",
+    "queue_download": "Downloads.QueueAppUpdate", "remove_download": "Downloads.RemoveFromDownloadList",
+    "go_offline": "User.GoOffline", "go_online": "User.GoOnline", "check_for_updates": "Updates.CheckForUpdates",
+    "apply_updates": "Updates.ApplyUpdates", "restart_steam": "User.StartRestart",
+    "exit_big_picture": "UI.ExitBigPictureMode", "get_ui_mode": "UI.GetUIMode",
+    "list_screenshots": "Screenshots.GetLastScreenshotTaken", "open_screenshots_folder": "Screenshots.ShowScreenshotsOnDisk",
+    "music_play_pause": "Music.TogglePlayPause", "music_next": "Music.PlayNext", "music_previous": "Music.PlayPrevious",
+    "music_shuffle": "Music.SetPlayingShuffled", "music_repeat": "Music.SetPlayingRepeatStatus",
+    "music_volume": "Music.IncreaseVolume", "invite_to_game": "Friends.InviteUserToGame",
+    "retry_cloud_sync": "Cloud.RetryAppSync", "resolve_cloud_conflict": "Cloud.ResolveAppSyncConflict",
+    "list_startup_movies": "Customization.GetLocalStartupMovies", "suspend": "System.SuspendPC",
+    "restart_pc": "System.RestartPC", "shutdown_pc": "System.ShutdownPC", "open_url": "URL.ExecuteSteamURL",
+}
+
+
+@server.tool(meta=READ)
+@guarded
+async def capabilities() -> dict:
+    """Which Steam tools work on this Steam build (each mapped SteamClient function exists or not)."""
+    found = await js("""const p = %s; const out = {};
+      for (const [tool, path] of Object.entries(p)) { const [ns, fn] = path.split(".");
+        out[tool] = !!(SteamClient[ns] && typeof SteamClient[ns][fn] === "function"); }
+      out.settings_dom = !!document; out.friends = typeof friendStore !== "undefined";
+      out.chat = typeof g_FriendsUIApp !== "undefined"; return out;""" % json.dumps(PROBES))
+    return {"ok": True, "tools": found}
+
+
+# ---------------------------------------------------------------- navigation
+
+@server.tool(meta=READ)
+@guarded
+async def get_current_page() -> dict:
+    """The Steam page on screen now (Big Picture / Game Mode route) and the UI mode."""
+    from voicepilot.skills import steamui
+
+    route = await _blocking(steamui.current_route)
+    mode = await js("return await SteamClient.UI.GetUIMode();")
+    return {"ok": True, "route": route, "ui_mode": {4: "big picture / game mode", 7: "desktop"}.get(mode, mode)}
+
+
+@server.tool(meta=READ)
+@guarded
+async def open_page(page: str, tab: str = "") -> dict:
+    """Open a Steam page: home, library, store, friends, media, downloads, settings (optionally a settings
+    tab such as display, audio, controller, customization, storage, downloads, notifications)."""
+    from voicepilot.skills import steamui
+
+    before = await _blocking(steamui.current_route)
+    if page.lower().strip() == "settings" and tab:
+        ok, msg = await _blocking(steamui.open_tab, tab)
+    else:
+        ok, msg = await _blocking(steamui.open_page, f"{page} {tab}".strip())
+    after = await _blocking(steamui.current_route)
+    return {"ok": ok, "message": msg, "before": before, "after": after, "verified": bool(ok)}
+
+
+@server.tool(meta=READ)
+@guarded
+async def open_game_page(game: str, section: str = "page") -> dict:
+    """Open a game's page in Steam. section: page, properties, controller, achievements, dlc, workshop,
+    screenshots, news, store."""
+    appid, name = await _appid(game)
+    urls = {"page": f"steam://nav/games/details/{appid}", "properties": f"steam://gameproperties/{appid}",
+            "controller": f"steam://controllerconfig/{appid}", "achievements": f"steam://url/SteamIDAchievementsPage/{appid}",
+            "dlc": f"steam://openurl/https://store.steampowered.com/dlc/{appid}",
+            "workshop": f"steam://url/SteamWorkshopPage/{appid}", "screenshots": f"steam://open/screenshots/{appid}",
+            "news": f"steam://appnews/{appid}", "store": f"steam://store/{appid}"}
+    url = urls.get(section.lower().strip())
+    if not url:
+        return {"ok": False, "error": f"unknown section {section!r}; use one of {', '.join(urls)}"}
+    await js(f"SteamClient.URL.ExecuteSteamURL({json.dumps(url)}); return true;")
+    return {"ok": True, "game": name, "appid": appid, "opened": section}
+
+
+@server.tool(meta=READ)
+@guarded
+async def back() -> dict:
+    """Go back one page in Steam's UI."""
+    from voicepilot.skills import steamdom
+
+    return {"ok": await _blocking(steamdom.back)}
+
+
+@server.tool(meta=READ)
+@guarded
+async def open_menu(which: str = "quick_access") -> dict:
+    """Open Game Mode's side menus: 'quick_access' (the ... menu) or 'main' (the Steam menu)."""
+    done = await js("""const w = SteamUIStore.WindowStore.GamepadUIMainWindowInstance;
+      if (!w || !w.MenuStore) return null;
+      if (%s === "main") { w.MenuStore.OpenMainMenu(); } else { w.MenuStore.OpenQuickAccessMenu(); } return true;"""
+                    % json.dumps(which))
+    if not done:
+        return _unsupported("Side menus exist only in Game Mode / Big Picture.")
+    return {"ok": True, "opened": which}
+
+
+# ---------------------------------------------------------------- library
+
+@server.tool(meta=READ)
+@guarded
+async def list_games(which: str = "installed", limit: int = 60) -> dict:
+    """List games: which = installed, all, running, recent."""
+    data = await js("""const c = %s === "all" ? collectionStore.allAppsCollection : collectionStore.localGamesCollection;
+      const apps = ((c && c.allApps) || []).filter(a => a.app_type === 1 || a.app_type === undefined);
+      return apps.map(a => ({appid: a.appid, name: a.display_name, minutes: a.minutes_playtime_forever,
+        last_played: a.rt_last_time_played, installed: !!a.installed}));""" % json.dumps(which))
+    games = data or []
+    if which == "running":
+        ids = set(await _running())
+        games = [g for g in games if g["appid"] in ids]
+    if which == "recent":
+        games = sorted(games, key=lambda g: -(g.get("last_played") or 0))
+    else:
+        games = sorted(games, key=lambda g: g["name"] or "")
+    return {"ok": True, "count": len(games), "games": games[:max(1, min(int(limit), 300))]}
+
+
+@server.tool(meta=READ)
+@guarded
+async def get_game(game: str) -> dict:
+    """One game's state: installed, running, size, playtime, last played, Proton/compat tool, launch
+    options, install folder, build, cloud status."""
+    appid, name = await _appid(game)
+    d = await js(_DETAILS + f"""const d = await details({appid}); const o = appStore.GetAppOverviewByAppID({appid});
+      if (!d && !o) return null;
+      return {{name: (o && o.display_name) || (d && d.strDisplayName), installed: !!(o && o.installed),
+        size_bytes: d && d.lDiskUsageBytes, minutes_played: o && o.minutes_playtime_forever,
+        last_played: o && o.rt_last_time_played, launch_options: d && d.strLaunchOptions,
+        compat_tool: d && d.strCompatToolName, compat_tool_name: d && d.strCompatToolDisplayName,
+        install_folder: d && d.strInstallFolder, build: d && d.nBuildID, cloud_enabled: d && d.bCloudEnabledForApp,
+        cloud_status: d && d.eCloudStatus, cloud_used: d && d.strCloudBytesUsed, auto_update: d && d.eAutoUpdateValue}};""")
+    if not d:
+        return {"ok": False, "error": f"Steam has no details for {name}"}
+    d.update(appid=appid, running=appid in await _running())
+    return {"ok": True, **d}
+
+
+@server.tool(meta=REV)
+@guarded
+async def launch(game: str) -> dict:
+    """Start a game through Steam and confirm it is running."""
+    appid, name = await _appid(game)
+    before = appid in await _running()
+    if before:
+        return {"ok": True, "game": name, "before": "running", "after": "running", "verified": True}
+    await js(f'SteamClient.Apps.RunGame("{appid}", "", -1, 100); return true;')
+
+    async def up():
+        return appid in await _running()
+    running = await _wait(up, 15)
+    return {"ok": True, "game": name, "before": "not running", "after": "running" if running else "launching",
+            "verified": bool(running), "check": "game process seen" if running else "no game process after 15 s"}
+
+
+@server.tool(meta=REV)
+@guarded
+async def close(game: str) -> dict:
+    """Close a running game through Steam and confirm it stopped."""
+    appid, name = await _appid(game)
+    if appid not in await _running():
+        return {"ok": True, "game": name, "before": "not running", "after": "not running", "verified": True}
+    await js(f'SteamClient.Apps.TerminateApp("{appid}", false); return true;')
+
+    async def down():
+        return appid not in await _running()
+    stopped = await _wait(down, 12)
+    return {"ok": True, "game": name, "before": "running", "after": "stopped" if stopped else "still running",
+            "verified": bool(stopped)}
+
+
+@server.tool(meta=REV)
+@guarded
+async def cancel_launch(game: str) -> dict:
+    """Cancel a game that is still starting."""
+    appid, name = await _appid(game)
+    await js(f'SteamClient.Apps.CancelLaunch("{appid}"); return true;')
+    return {"ok": True, "game": name}
+
+
+# ---------------------------------------------------------------- game properties
+
+async def _detail(appid: int, key: str):
+    return await js(_DETAILS + f"const d = await details({appid}); return d ? d[{json.dumps(key)}] : null;")
+
+
+@server.tool(meta=REV)
+@guarded
+async def set_launch_options(game: str, options: str) -> dict:
+    """Set a game's launch options (e.g. '-novid', 'gamemoderun %command%'). Empty string clears them.
+    The old value is returned so it can be restored."""
+    appid, name = await _appid(game)
+    before = await _detail(appid, "strLaunchOptions")
+    await js(f"SteamClient.Apps.SetAppLaunchOptions({appid}, {json.dumps(options)}); return true;")
+    await asyncio.sleep(0.4)
+    after = await _detail(appid, "strLaunchOptions")
+    return {"ok": True, "game": name, "before": before, "after": after, "verified": after == options}
+
+
+def _compat_tools() -> list[dict]:
+    """Installed compat tools: Valve's Proton builds in the libraries and custom ones in compatibilitytools.d."""
+    from voicepilot.integrations import steam
+
+    tools = []
+    for lib in steam.libraries():
+        common = os.path.join(lib, "steamapps", "common")
+        for d in sorted(os.listdir(common)) if os.path.isdir(common) else []:
+            if not d.lower().startswith("proton"):
+                continue
+            low = d.lower()
+            if "experimental" in low:
+                internal = "proton_experimental"
+            elif "hotfix" in low:
+                internal = "proton_hotfix"
+            else:
+                m = re.search(r"(\d+)(?:\.(\d+))?", d)
+                internal = f"proton_{m.group(1)}" if m and int(m.group(1)) >= 5 else \
+                    (f"proton_{m.group(1)}{m.group(2) or ''}" if m else low.replace(" ", "_"))
+            tools.append({"name": d, "internal": internal})
+    custom = os.path.join(steam.STEAM_ROOT, "compatibilitytools.d")
+    for d in sorted(os.listdir(custom)) if os.path.isdir(custom) else []:
+        tools.append({"name": d, "internal": d})
+    return tools
+
+
+@server.tool(meta=READ)
+@guarded
+async def list_compat_tools() -> dict:
+    """Proton versions and other compatibility tools installed on this machine."""
+    return {"ok": True, "tools": _compat_tools()}
+
+
+@server.tool(meta=REV)
+@guarded
+async def set_compat_tool(game: str, tool: str) -> dict:
+    """Force a Proton version for a game ('Proton Experimental', 'Proton 9', 'GE-Proton10-4', ...).
+    Use tool='' (or clear_compat_tool) to go back to Steam's default."""
+    appid, name = await _appid(game)
+    want = tool.strip().lower()
+    match = next((t for t in _compat_tools() if want in (t["name"].lower(), t["internal"].lower())), None) or \
+        next((t for t in _compat_tools() if want and want.replace(" ", "") in t["name"].lower().replace(" ", "")), None)
+    if want and not match:
+        return {"ok": False, "error": f"{tool!r} isn't installed", "installed": [t["name"] for t in _compat_tools()]}
+    internal = match["internal"] if match else ""
+    before = await _detail(appid, "strCompatToolDisplayName")
+    await js(f"SteamClient.Apps.SpecifyCompatTool({appid}, {json.dumps(internal)}); return true;")
+    await asyncio.sleep(0.5)
+    after_internal = await _detail(appid, "strCompatToolName")
+    after = await _detail(appid, "strCompatToolDisplayName")
+    return {"ok": True, "game": name, "before": before, "after": after or "Steam default",
+            "verified": (after_internal or "") == internal or (not internal and not after_internal)}
+
+
+@server.tool(meta=REV)
+@guarded
+async def clear_compat_tool(game: str) -> dict:
+    """Stop forcing a Proton version for a game (Steam picks the default again)."""
+    return await set_compat_tool(game, "")
+
+
+@server.tool(meta=SENS)
+@guarded
+async def verify_files(game: str) -> dict:
+    """Verify a game's files (re-downloads anything broken; can take a while)."""
+    appid, name = await _appid(game)
+    await js(f"SteamClient.Apps.VerifyApp({appid}); return true;")
+    return {"ok": True, "game": name, "started": "file verification (see downloads)"}
+
+
+@server.tool(meta=READ)
+@guarded
+async def open_controller_config(game: str) -> dict:
+    """Open Steam Input's controller layout editor for a game."""
+    appid, name = await _appid(game)
+    await js(f"SteamClient.Apps.ShowControllerConfigurator({appid}); return true;")
+    return {"ok": True, "game": name, "opened": "controller configurator"}
+
+
+# ---------------------------------------------------------------- install / storage
+
+@server.tool(meta=READ)
+@guarded
+async def list_install_folders() -> dict:
+    """Steam library folders with free space and the number of games in each."""
+    folders = await js("""return (await SteamClient.InstallFolder.GetInstallFolders()).map(f => ({index: f.nFolderIndex,
+      path: f.strFolderPath, free: f.strFreeSpace, capacity: f.strCapacity, games: (f.vecApps || []).length,
+      default: f.bIsDefaultFolder}));""")
+    return {"ok": True, "folders": folders}
+
+
+@server.tool(meta=SENS)
+@guarded
+async def install(game: str) -> dict:
+    """Open Steam's install dialog for a game (you confirm the folder in Steam)."""
+    appid, name = await _appid(game)
+    await js(f"SteamClient.Installs.OpenInstallWizard([{appid}]); return true;")
+    return {"ok": True, "game": name, "opened": "install dialog"}
+
+
+@server.tool(meta=SENS)
+@guarded
+async def uninstall(game: str) -> dict:
+    """Open Steam's uninstall confirmation for a game."""
+    appid, name = await _appid(game)
+    await js(f"SteamClient.Installs.OpenUninstallWizard([{appid}], false); return true;")
+    return {"ok": True, "game": name, "opened": "uninstall confirmation"}
+
+
+@server.tool(meta=SENS)
+@guarded
+async def move_install(game: str, folder_index: int) -> dict:
+    """Move an installed game to another library folder (index from list_install_folders)."""
+    appid, name = await _appid(game)
+    await js(f"SteamClient.InstallFolder.MoveInstallFolderForApp({appid}, {int(folder_index)}); return true;")
+    return {"ok": True, "game": name, "started": f"move to folder {folder_index}"}
+
+
+# ---------------------------------------------------------------- downloads
+
+def _summarise_downloads(dl: dict | None) -> dict:
+    if not dl:
+        return {"active": None, "items": []}
+    items = []
+    for client in dl["items"]:
+        for it in client.get("item_data") or []:
+            info = (it.get("update_type_info") or [{}])[0]
+            items.append({"appid": it.get("appid"), "active": it.get("active"), "paused": it.get("paused"),
+                          "completed": it.get("completed"), "queue_index": it.get("queue_index"),
+                          "percent": info.get("overall_percent_complete"),
+                          "eta_s": info.get("overall_estimated_time_remaining_sec")})
+    return {"active": dl["active"], "items": items}
+
+
+async def _downloads() -> dict:
+    return _summarise_downloads(await js(_DOWNLOADS + "return await downloads();"))
+
+
+@server.tool(meta=READ)
+@guarded
+async def get_downloads() -> dict:
+    """The download queue: what's downloading, paused, queued or done, with percent and time left."""
+    return {"ok": True, **await _downloads()}
+
+
+@server.tool(meta=REV)
+@guarded
+async def pause_all_downloads(paused: bool = True) -> dict:
+    """Pause (paused=true) or resume (paused=false) all Steam downloads."""
+    before = (await _downloads())["active"]
+    await js(f"SteamClient.Downloads.EnableAllDownloads({'false' if paused else 'true'}); return true;")
+    await asyncio.sleep(0.6)
+    after = (await _downloads())["active"]
+    return {"ok": True, "before": "downloading" if before else "paused", "after": "downloading" if after else "paused",
+            "verified": (not after) if paused else bool(after)}
+
+
+async def _download_op(game: str, fn: str, want) -> dict:
+    appid, name = await _appid(game)
+    before = next((i for i in (await _downloads())["items"] if i["appid"] == appid), None)
+    await js(f"SteamClient.Downloads.{fn}({appid}); return true;")
+    await asyncio.sleep(0.6)
+    after = next((i for i in (await _downloads())["items"] if i["appid"] == appid), None)
+    return {"ok": True, "game": name, "before": before, "after": after, "verified": want(after)}
+
+
+@server.tool(meta=REV)
+@guarded
+async def pause_download(game: str) -> dict:
+    """Pause one game's download or update."""
+    return await _download_op(game, "PauseAppUpdate", lambda a: bool(a and (a["paused"] or not a["active"])))
+
+
+@server.tool(meta=REV)
+@guarded
+async def resume_download(game: str) -> dict:
+    """Resume (or start) one game's download or update."""
+    return await _download_op(game, "ResumeAppUpdate", lambda a: bool(a and not a["paused"]))
+
+
+@server.tool(meta=REV)
+@guarded
+async def queue_download(game: str) -> dict:
+    """Add a game's pending update to the download queue."""
+    return await _download_op(game, "QueueAppUpdate", lambda a: a is not None)
+
+
+@server.tool(meta=REV)
+@guarded
+async def move_download(game: str, direction: str = "up") -> dict:
+    """Move a game up or down in the download queue."""
+    fn = "MoveAppUpdateUp" if direction.lower().startswith("u") else "MoveAppUpdateDown"
+    return await _download_op(game, fn, lambda a: a is not None)
+
+
+@server.tool(meta=REV)
+@guarded
+async def remove_download(game: str) -> dict:
+    """Remove a game from the download queue (its files stay)."""
+    return await _download_op(game, "RemoveFromDownloadList", lambda a: a is None or bool(a.get("completed")))
+
+
+# ---------------------------------------------------------------- Steam settings (DOM)
+
+@server.tool(meta=READ)
+@guarded
+async def list_settings(tab: str = "") -> dict:
+    """Steam's own settings (not in-game settings): tabs, or the controls on one tab with their kind and
+    choices. Comes from the crawled catalog; empty means the catalog hasn't been built yet."""
+    from voicepilot.skills import steamdom
+
+    cat = await _blocking(steamdom.load_catalog)
+    tabs = {t.get("label", ""): t for t in cat.get("tabs") or [] if isinstance(t, dict)}
+    if not tab:
+        return {"ok": True, "tabs": [{"tab": k, "controls": len(t.get("controls") or [])} for k, t in tabs.items()]}
+    key = next((k for k in tabs if k.lower() == tab.lower()), None) or \
+        next((k for k in tabs if tab.lower() in k.lower()), None)
+    if not key:
+        return {"ok": False, "error": f"no settings tab like {tab!r}", "tabs": list(tabs)}
+    controls = tabs[key].get("controls") or []
+    slim = [{k: c.get(k) for k in ("label", "kind", "state", "value", "options", "section") if c.get(k) not in (None, "", [])}
+            for c in controls][:80]
+    return {"ok": True, "tab": key, "controls": slim}
+
+
+@server.tool(meta=REV)
+@guarded
+async def set_setting(request: str) -> dict:
+    """Change one of Steam's own settings, described in words: 'turn on Reduce Motion', 'set startup movie
+    to Deck', 'Display: scale to 125%'. The setting is opened, changed and read back. Not for in-game
+    settings."""
+    from voicepilot.skills import steam_settings
+
+    if BLOCKED_SETTINGS.search(request):
+        return {"ok": False, "status": "blocked", "reason": "account, security, family and payment settings are off limits"}
+    ok, message = await _blocking(steam_settings.change, request, False)
+    return {"ok": ok, "message": message, "verified": bool(ok), "check": message}
+
+
+# ---------------------------------------------------------------- Steam Input / controllers
+
+@server.tool(meta=READ)
+@guarded
+async def get_controllers() -> dict:
+    """Controllers connected to this PC (as Linux sees them)."""
+    try:
+        import evdev
+    except ImportError:
+        return _unsupported("python-evdev is not installed")
+    pads = []
+    for path in evdev.list_devices():
+        try:
+            dev = evdev.InputDevice(path)
+            caps = dev.capabilities().get(evdev.ecodes.EV_KEY, [])
+            if evdev.ecodes.BTN_SOUTH in caps or evdev.ecodes.BTN_GAMEPAD in caps:
+                pads.append(dev.name)
+        except OSError:
+            continue
+    return {"ok": True, "controllers": sorted(set(pads))}
+
+
+@server.tool(meta=READ)
+@guarded
+async def open_controller_settings() -> dict:
+    """Open Steam's controller settings page."""
+    return await open_page("settings", "controller")
+
+
+# ---------------------------------------------------------------- client
+
+@server.tool(meta=READ)
+@guarded
+async def get_client_state() -> dict:
+    """Steam client state: UI mode, offline or online, logged-in name."""
+    s = await js("""const mode = await SteamClient.UI.GetUIMode();
+      let offline = null; try { offline = !!(SteamUIStore.CurrentUser && SteamUIStore.CurrentUser.bIsOfflineMode); } catch (e) {}
+      return {mode, offline};""")
+    return {"ok": True, "ui_mode": {4: "big picture / game mode", 7: "desktop"}.get(s["mode"], s["mode"]),
+            "offline": s["offline"]}
+
+
+@server.tool(meta=SENS)
+@guarded
+async def set_offline(offline: bool = True) -> dict:
+    """Switch Steam to offline mode (offline=true) or back online. Steam restarts to do it."""
+    await js("SteamClient.User.%s(); return true;" % ("GoOffline" if offline else "GoOnline"))
+    return {"ok": True, "requested": "offline" if offline else "online", "note": "Steam restarts to apply this"}
+
+
+@server.tool(meta=READ)
+@guarded
+async def check_for_updates() -> dict:
+    """Ask Steam to check for a client update."""
+    await js("await SteamClient.Updates.CheckForUpdates(); return true;")
+    return {"ok": True, "checked": True}
+
+
+@server.tool(meta=SENS)
+@guarded
+async def apply_updates() -> dict:
+    """Install a downloaded Steam client update (Steam restarts)."""
+    await js("SteamClient.Updates.ApplyUpdates(''); return true;")
+    return {"ok": True, "started": "client update"}
+
+
+@server.tool(meta=SENS)
+@guarded
+async def restart_steam() -> dict:
+    """Restart the Steam client."""
+    await js("SteamClient.User.StartRestart(false); return true;")
+    return {"ok": True, "started": "Steam restart"}
+
+
+@server.tool(meta=REV)
+@guarded
+async def exit_big_picture() -> dict:
+    """Leave Big Picture mode for the desktop Steam window (has no effect in Game Mode)."""
+    await js("SteamClient.UI.ExitBigPictureMode(); return true;")
+    return {"ok": True}
+
+
+# ---------------------------------------------------------------- media
+
+@server.tool(meta=READ)
+@guarded
+async def last_screenshot() -> dict:
+    """The most recent Steam screenshot and how much space screenshots use."""
+    s = await js("""const last = await Promise.race([SteamClient.Screenshots.GetLastScreenshotTaken(), new Promise(r => setTimeout(() => r(null), 1500))]);
+      let used = null; try { used = await Promise.race([SteamClient.Screenshots.GetTotalDiskSpaceUsage(), new Promise(r => setTimeout(() => r(null), 1500))]); } catch (e) {}
+      return {last: last ? {app: last.nAppID, file: last.strUrl, time: last.nCreated} : null, disk_bytes: used};""")
+    return {"ok": True, **s}
+
+
+@server.tool(meta=READ)
+@guarded
+async def open_screenshots(game: str = "") -> dict:
+    """Open the screenshots view (Steam's media page), optionally for one game."""
+    if game:
+        return await open_game_page(game, "screenshots")
+    return await open_page("media")
+
+
+# ---------------------------------------------------------------- music
+
+async def _music(call: str) -> dict:
+    await js(f"SteamClient.Music.{call}; return true;")
+    return {"ok": True, "done": call.split("(")[0], "check": "Steam does not report music state back"}
+
+
+@server.tool(meta=REV)
+@guarded
+async def music_play_pause() -> dict:
+    """Play or pause Steam music."""
+    return await _music("TogglePlayPause()")
+
+
+@server.tool(meta=REV)
+@guarded
+async def music_next() -> dict:
+    """Next track in Steam music."""
+    return await _music("PlayNext()")
+
+
+@server.tool(meta=REV)
+@guarded
+async def music_previous() -> dict:
+    """Previous track in Steam music."""
+    return await _music("PlayPrevious()")
+
+
+@server.tool(meta=REV)
+@guarded
+async def music_volume(direction: str = "up") -> dict:
+    """Steam music volume one step up or down, or 'mute' to toggle mute."""
+    d = direction.lower()
+    return await _music("ToggleMuteVolume()" if d.startswith("m") else
+                        ("IncreaseVolume()" if d.startswith("u") else "DecreaseVolume()"))
+
+
+@server.tool(meta=REV)
+@guarded
+async def music_shuffle(on: bool = True) -> dict:
+    """Turn Steam music shuffle on or off."""
+    return await _music(f"SetPlayingShuffled({'true' if on else 'false'})")
+
+
+@server.tool(meta=REV)
+@guarded
+async def music_repeat(mode: str = "all") -> dict:
+    """Steam music repeat: off, all, one."""
+    return await _music("SetPlayingRepeatStatus(%d)" % {"off": 0, "all": 1, "one": 2}.get(mode.lower(), 1))
+
+
+# ---------------------------------------------------------------- friends & chat
+
+_FRIENDS = """const friends = () => (friendStore.allFriends || []).map(f => { const p = f.m_persona || {};
+  return {accountid: f.m_unAccountID, steamid: p.m_steamid && String(p.m_steamid.ConvertTo64BitString ? p.m_steamid.ConvertTo64BitString() : p.m_steamid),
+    name: f.m_strNickname || p.m_strPlayerName, state: p.m_ePersonaState, game: p.m_strGameExtraInfo || null,
+    appid: p.m_unGamePlayedAppID || 0}; });"""
+
+
+async def _friend(name: str) -> dict:
+    found = await js(_FRIENDS + """const want = %s.toLowerCase(); const all = friends();
+      return all.find(f => (f.name || "").toLowerCase() === want) || all.find(f => (f.name || "").toLowerCase().includes(want)) || null;"""
+                     % json.dumps(name))
+    if not found:
+        raise RuntimeError(f"no friend called {name!r}")
+    return found
+
+
+@server.tool(meta=READ)
+@guarded
+async def list_friends(online_only: bool = True) -> dict:
+    """Your Steam friends and what they're playing (online ones by default)."""
+    states = {0: "offline", 1: "online", 2: "busy", 3: "away", 4: "snooze", 5: "looking to trade", 6: "looking to play"}
+    all_ = await js(_FRIENDS + "return friends();") or []
+    out = [{"name": f["name"], "status": states.get(f["state"], f["state"]), "playing": f["game"]}
+           for f in all_ if not online_only or f["state"]]
+    return {"ok": True, "count": len(out), "friends": sorted(out, key=lambda f: (not f["playing"], f["name"] or ""))}
+
+
+@server.tool(meta=REV)
+@guarded
+async def open_chat(friend: str) -> dict:
+    """Open a chat window with a friend."""
+    f = await _friend(friend)
+    await js(f'SteamClient.URL.ExecuteSteamURL("steam://friends/message/{f["steamid"]}"); return true;')
+    return {"ok": True, "friend": f["name"]}
+
+
+@server.tool(meta=SENS)
+@guarded
+async def send_message(friend: str, text: str) -> dict:
+    """Send a Steam chat message to a friend. Always asks you to confirm the exact text first."""
+    f = await _friend(friend)
+    sent = await js("""const chat = g_FriendsUIApp.ChatStore.GetFriendChat(%d, true);
+      if (!chat) return null; const before = (chat.m_rgChatMessages || []).length;
+      if (typeof chat.SubmitChatMessage === "function") await chat.SubmitChatMessage(%s);
+      else if (typeof chat.SendChatMessage === "function") await chat.SendChatMessage(%s);
+      else return "no-method";
+      await new Promise(r => setTimeout(r, 800)); return {before, after: (chat.m_rgChatMessages || []).length};"""
+                    % (int(f["accountid"]), json.dumps(text), json.dumps(text)))
+    if sent == "no-method" or sent is None:
+        return _unsupported("This Steam build's chat store has no send function I can call.")
+    return {"ok": True, "friend": f["name"], "before": sent["before"], "after": sent["after"],
+            "verified": sent["after"] > sent["before"]}
+
+
+@server.tool(meta=SENS)
+@guarded
+async def invite_to_game(friend: str, game: str = "") -> dict:
+    """Invite a friend to the game you're playing (or a named game)."""
+    f = await _friend(friend)
+    if game:
+        appid, _ = await _appid(game)
+        await js(f'SteamClient.Friends.InviteUserToGame("{f["steamid"]}", {appid}, ""); return true;')
+    else:
+        await js(f'SteamClient.Friends.InviteUserToCurrentGame("{f["steamid"]}", ""); return true;')
+    return {"ok": True, "friend": f["name"], "invited": game or "current game"}
+
+
+# ---------------------------------------------------------------- cloud
+
+@server.tool(meta=READ)
+@guarded
+async def get_cloud_state(game: str) -> dict:
+    """Steam Cloud state for a game: enabled, status, space used."""
+    appid, name = await _appid(game)
+    s = await js(_DETAILS + f"""const d = await details({appid}); if (!d) return null;
+      return {{available: d.bCloudAvailable, enabled: d.bCloudEnabledForApp, account: d.bCloudEnabledForAccount,
+        status: d.eCloudStatus, sync: d.eCloudSync, used: d.strCloudBytesUsed, quota: d.strCloudBytesAvailable}};""")
+    return {"ok": bool(s), "game": name, **(s or {})}
+
+
+@server.tool(meta=REV)
+@guarded
+async def retry_cloud_sync(game: str) -> dict:
+    """Retry a failed Steam Cloud sync for a game."""
+    appid, name = await _appid(game)
+    await js(f"SteamClient.Cloud.RetryAppSync({appid}); return true;")
+    return {"ok": True, "game": name}
+
+
+@server.tool(meta=SENS)
+@guarded
+async def resolve_cloud_conflict(game: str, keep: str) -> dict:
+    """Resolve a Steam Cloud save conflict: keep='local' (this PC's saves) or 'cloud'."""
+    appid, name = await _appid(game)
+    keep_local = keep.lower().startswith("l")
+    await js(f"SteamClient.Cloud.ResolveAppSyncConflict({appid}, {'true' if keep_local else 'false'}); return true;")
+    return {"ok": True, "game": name, "kept": "local" if keep_local else "cloud"}
+
+
+# ---------------------------------------------------------------- customization
+
+@server.tool(meta=READ)
+@guarded
+async def list_startup_movies() -> dict:
+    """Startup (boot) movies available to pick: downloaded from the Points Shop and local files."""
+    s = await js("""let local = [], dl = [];
+      try { local = (await SteamClient.Customization.GetLocalStartupMovies()) || []; } catch (e) {}
+      try { dl = (await SteamClient.Customization.GetDownloadedStartupMovies("")) || []; } catch (e) {}
+      const name = m => m.strMovieName || m.strTitle || m.strName || m.strMovieURL || JSON.stringify(m).slice(0, 80);
+      return {local: local.map(name), downloaded: dl.map(name)};""")
+    return {"ok": True, **s, "how_to_change": "set_setting('set startup movie to <name>')"}
+
+
+# ---------------------------------------------------------------- power
+
+async def _power(fn: str, what: str) -> dict:
+    await js(f"SteamClient.System.{fn}(); return true;")
+    return {"ok": True, "started": what}
+
+
+@server.tool(meta=SENS)
+@guarded
+async def suspend() -> dict:
+    """Put the PC to sleep."""
+    return await _power("SuspendPC", "suspend")
+
+
+@server.tool(meta=SENS)
+@guarded
+async def restart_pc() -> dict:
+    """Restart the PC."""
+    return await _power("RestartPC", "restart")
+
+
+@server.tool(meta=SENS)
+@guarded
+async def shutdown_pc() -> dict:
+    """Shut down the PC."""
+    return await _power("ShutdownPC", "shutdown")
+
+
+if __name__ == "__main__":
+    server.run("stdio")

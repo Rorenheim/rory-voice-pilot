@@ -388,7 +388,7 @@ def run(request: str, source: str, token, progress=None, task_id: int | None = N
         progress.stage("thinking", "Looking around")
     env = context.environment()
     domains = context.domains(request, env)
-    tools = registry.for_domains(domains)
+    tools = context.narrow_tools(request, registry.for_domains(domains))
     found = memory.retrieve(request, _scopes(request, env, domains))
     _set_task(task_id, status="running", environment=env, domain=",".join(domains), memories=found)
     _event(task_id, "context", {"domains": domains, "tools": [t.name for t in tools], "resumed": resumed})
