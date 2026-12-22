@@ -30,7 +30,7 @@ WATCH = ("GAMESCOPE_FPS_LIMIT", "GAMESCOPE_NEW_SCALING_FILTER", "GAMESCOPE_NEW_S
          "GAMESCOPE_FSR_SHARPNESS", "GAMESCOPE_FSR_FEEDBACK", "GAMESCOPE_VRR_ENABLED", "GAMESCOPE_VRR_CAPABLE", "GAMESCOPE_VRR_FEEDBACK",
          "GAMESCOPE_ALLOW_TEARING", "GAMESCOPE_COMPOSITE_FORCE", "GAMESCOPE_HDR_OUTPUT_FEEDBACK",
          "GAMESCOPE_DISPLAY_REFRESH_RATE_FEEDBACK", "GAMESCOPE_FOCUSED_APP", "GAMESCOPE_FOCUSED_APP_GFX",
-         "GAMESCOPE_FOCUSED_WINDOW", "GAMESCOPE_DISPLAY_IS_EXTERNAL", "GAMESCOPE_COLOR_NIGHT_MODE")
+         "GAMESCOPE_FOCUSED_WINDOW", "GAMESCOPE_DISPLAY_IS_EXTERNAL", "GAMESCOPE_COLOR_NIGHT_MODE", "GAMESCOPE_DISPLAY_HDR_ENABLED")
 
 # Atoms gamescope reads as IEEE floats packed into 32-bit cardinals.
 FLOAT_ATOMS = {"GAMESCOPE_COLOR_NIGHT_MODE", "GAMESCOPE_COLOR_SDR_GAMUT_WIDENESS",
@@ -54,8 +54,29 @@ def _control_display() -> dict:
     env = session.env()
     gs = session._gamescope_env()  # noqa: SLF001 - shared helper
     # Games may run on a second Xwayland; gamescope listens to its settings on the first one.
-    env["DISPLAY"] = gs.get("STEAM_GAME_DISPLAY_0") or gs.get("DISPLAY") or env.get("DISPLAY") or ":0"
+    names = [gs.get("STEAM_GAME_DISPLAY_0"), gs.get("DISPLAY"), env.get("DISPLAY"), ":0", ":1"]
+    env["DISPLAY"] = _first_xwayland(tuple(dict.fromkeys(n for n in names if n)))
     return env
+
+
+_found_display = ""
+
+
+def _first_xwayland(names: tuple) -> str:
+    """The display that carries gamescope's values. A program started from a game's side has the other one."""
+    global _found_display
+    for name in dict.fromkeys((_found_display, *names)):
+        if not name:
+            continue
+        try:
+            out = subprocess.run(["xprop", "-root", "GAMESCOPE_XWAYLAND_SERVER_ID", "GAMESCOPE_FOCUSED_APP"],
+                                 env=dict(os.environ, DISPLAY=name), capture_output=True, text=True, timeout=2).stdout
+        except (OSError, subprocess.SubprocessError):
+            continue
+        if re.search(r"FOCUSED_APP\(\w+\) = \d", out) and not re.search(r"SERVER_ID\(\w+\) = [1-9]", out):
+            _found_display = name
+            return name
+    return names[0] if names else ":0"
 
 
 def _f2u(value: float) -> int:
@@ -204,7 +225,7 @@ def get_display_state() -> dict:
             "fsr_sharpness": a.get("GAMESCOPE_FSR_SHARPNESS"), "vrr_enabled": a.get("GAMESCOPE_VRR_ENABLED"),
             "vrr_capable": a.get("GAMESCOPE_VRR_CAPABLE"), "vrr_in_use": a.get("GAMESCOPE_VRR_FEEDBACK"),
             "tearing_allowed": a.get("GAMESCOPE_ALLOW_TEARING"), "hdr_output": a.get("GAMESCOPE_HDR_OUTPUT_FEEDBACK"),
-            "hdr_enabled": hdr,
+            "hdr_enabled": a.get("GAMESCOPE_DISPLAY_HDR_ENABLED", hdr),
             "fsr_in_use": a.get("GAMESCOPE_FSR_FEEDBACK"),
             "refresh_hz": a.get("GAMESCOPE_DISPLAY_REFRESH_RATE_FEEDBACK"),
             "external_display": a.get("GAMESCOPE_DISPLAY_IS_EXTERNAL")}
