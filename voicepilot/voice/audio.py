@@ -83,8 +83,8 @@ class Capture:
         return self._active
 
     def start(self, prebuffer_s: float = 0.0, hold: bool = False, wait_s: float | None = None,
-              nothing_s: float | None = None, waiting: bool = False) -> None:
-        """waiting: record, but don't end before go_on() or rearm() says the wake word was real."""
+              nothing_s: float | None = None, waiting: bool = False, enough=None) -> None:
+        """enough(text): what was said needs no more words (a yes), so it ends at once. waiting: record, but don't end before go_on() or rearm() says the wake word was real."""
         with self._lock:
             if self._active:
                 return
@@ -104,6 +104,8 @@ class Capture:
             self._end_s = float(cfg["end_silence_s"])      # quiet this long after a command = done
             self._wait_s = float(cfg["start_silence_s"] if wait_s is None else wait_s)
             self._nothing_s = float(_NO_SPEECH_S if nothing_s is None else nothing_s)
+            self._short_s = min(self._wait_s, float(cfg["start_silence_s"]))  # after a word or two ("louder")
+            self._enough = enough
             self._speech_s = 0.0
             self._speaking = False
             self._tail = None  # the transcript up to the current pause
@@ -137,7 +139,7 @@ class Capture:
             self._speech_run = 0
             self._heard = self._speaking = False
             self._tail = None
-            self._wait_s = min(self._wait_s, self._end_s + 0.3)  # whatever comes now is the command
+            self._short_s = min(self._short_s, self._end_s + 0.3)  # whatever comes now is the command
             return True
 
     def stop(self, reason: str = "stopped") -> None:
@@ -163,7 +165,7 @@ class Capture:
                     return
                 loud = prob >= _VAD_ON or (self._speaking and prob >= _VAD_OFF)
                 self._speaking = loud
-                end_s = self._end_s if self._speech_s >= _COMMAND_SPEECH_S else self._wait_s
+                end_s = self._end_s if self._speech_s >= _COMMAND_SPEECH_S else self._short_s
             else:
                 level = _rms(chunk)
                 if self._elapsed < _IGNORE_FIRST_S:
@@ -196,7 +198,9 @@ class Capture:
                     threading.Thread(target=self._transcribe_so_far, daemon=True, name="speech-tail",
                                      args=(self._tail, self._pre + b"".join(self._frames))).start()
                 tail = self._tail
-                if self._quiet < end_s:
+                if tail is not None and tail.ready.is_set() and self._enough and self._enough(tail.text or ""):
+                    done = "silence"
+                elif self._quiet < end_s:
                     pass
                 elif tail is not None and not tail.ready.is_set() and self._quiet < end_s + _TAIL_WAIT_S:
                     pass  # wait briefly for the text

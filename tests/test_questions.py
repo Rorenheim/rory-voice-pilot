@@ -129,7 +129,7 @@ class SpokenYes(unittest.TestCase):
 
 
 class Asking(unittest.TestCase):
-    def finish(self, waiting, source="wake", result="Which one?", ok=True):
+    def finish(self, waiting, source="wake", result="Which one?", ok=True, text="tell me"):
         """One task that ends like this, run through the real task manager and the daemon's real finish hook."""
         pilot = object.__new__(daemon.Pilot)
         pilot._help, pilot._following, done = None, False, threading.Event()
@@ -147,7 +147,7 @@ class Asking(unittest.TestCase):
         pilot.tasks = tasks.TaskManager(on_finish=hook)
 
         def body(task):
-            task.progress, task.trace = progress, {"source": source, "task_id": 7, "spoke": True}
+            task.progress, task.trace = progress, {"source": source, "task_id": 7, "spoke": True, "text": text}
             return ok, result
         with mock.patch.object(engine, "pending_approval", lambda: waiting), mock.patch.object(events, "set_state"), \
                 mock.patch.object(daemon.request_log, "record"), mock.patch("voicepilot.agent.conversation.record"), \
@@ -167,6 +167,12 @@ class Asking(unittest.TestCase):
             pilot, progress = self.finish(None, result="It is 50%.")
         progress.finish.assert_called_once_with(True, "It is 50%.")
         pilot._listen.assert_not_called()
+
+    def test_after_a_yes_or_no_it_closes(self):
+        with mock.patch.dict(CFG, chat_s=10):
+            for said in ("Yes.", "Yes, you can do that.", "No, don't."):
+                pilot, _progress = self.finish(None, result="Sent.", text=said)
+                pilot._listen.assert_not_called()
 
     def test_after_a_plain_reply_the_next_command_needs_no_wake_word(self):
         with mock.patch.dict(CFG, chat_s=10):

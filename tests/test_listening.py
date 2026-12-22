@@ -55,6 +55,29 @@ class Listening(unittest.TestCase):
         self.say(1.5, QUIET)
         self.assertEqual(self.ended, [(True, "silence")])
 
+    def test_a_yes_ends_the_answer_at_once(self):
+        from voicepilot.agent import entry
+
+        for text, quiet in (("Yes.", 0.8), ("No.", 0.8), ("The second one.", None)):
+            self.text, self.ended[:] = text, []
+            self.capture.start(wait_s=12, nothing_s=12, enough=entry.settles)
+            self.say(0.4)
+            self.say(0.8, QUIET)
+            self.assertEqual(self.ended, [(True, "silence")] if quiet else [], text)
+            self.capture.abort()
+
+    def test_a_short_command_does_not_wait_for_the_whole_window(self):
+        self.text = "Louder."
+        self.capture.start(wait_s=10, nothing_s=10)
+        self.say(0.5)
+        self.say(2.3, QUIET)
+        self.assertEqual(self.ended, [(True, "silence")])
+
+    def test_the_window_still_waits_for_the_first_word(self):
+        self.capture.start(wait_s=10, nothing_s=10)
+        self.say(9.0, QUIET)
+        self.assertEqual(self.ended, [])
+
     def test_a_command_said_during_the_wake_check_is_kept(self):
         self.capture.start(waiting=True)
         self.say(0.6)

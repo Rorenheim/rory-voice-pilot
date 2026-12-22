@@ -99,6 +99,14 @@ def anything_waiting() -> dict | None:
     return engine.pending_approval() or ({"kind": "draft"} if messengers.pending() else None)
 
 
+def settles(text: str) -> bool:
+    """Only a yes or only a no: nothing more has to follow."""
+    from voicepilot.agent import engine
+
+    yes = answer_for(text)
+    return yes is True and not _ONLY_YES.sub("", text) or yes is False and engine.is_no(text)
+
+
 def _verdict(waiting: dict, text: str) -> bool | None:
     """The user's yes or no to a waiting action; None = they want something else. More words than a yes ("okay, open the
     browser") could be a new wish, and a wish must never approve anything."""

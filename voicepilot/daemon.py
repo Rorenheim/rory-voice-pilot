@@ -165,7 +165,8 @@ class Pilot:
         try:
             # After the wake word, keep the last second so "hey rory open X" in one breath works.
             self.capture.start(prebuffer_s=1.5 if via_wake else 0.0, hold=hold,
-                               wait_s=wait_s, nothing_s=nothing_s, waiting=quiet)
+                               wait_s=wait_s, nothing_s=nothing_s, waiting=quiet,
+                               enough=self._settles if followup and not chat else None)
         except OSError:
             self.wake.pause(False)
             events.emit("error", "Could not open the microphone.")
@@ -179,6 +180,12 @@ class Pilot:
             return
         if not quiet:
             self._announce_listening(followup)
+
+    @staticmethod
+    def _settles(text: str) -> bool:
+        from voicepilot.agent import entry
+
+        return entry.settles(text)
 
     def _announce_listening(self, followup: bool) -> None:
         if not followup:
@@ -334,7 +341,8 @@ class Pilot:
             return
         if not asked:
             seconds = float(config.load().get("chat_s") or 0)
-            if seconds > 0 and not trace.get("quiet") and not trace.get("cancelled") and trace.get("skill") != "stop":
+            settled = self._settles(str(trace.get("text") or ""))  # a yes or no ends the exchange
+            if seconds > 0 and not settled and not trace.get("quiet") and not trace.get("cancelled") and trace.get("skill") != "stop":
                 self._chat_after, self._chat_until = task, time.monotonic() + seconds
                 self._listen(via_wake=False, wait_s=seconds, nothing_s=seconds, followup=True, chat=True)
             return
