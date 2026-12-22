@@ -237,7 +237,7 @@ _GLUE = {"a", "an", "the", "it", "its", "that", "this", "these", "those", "there
          "his", "their", "they", "he", "she", "one", "ones", "other", "same", "again", "too", "also", "and", "or",
          "but", "not", "no", "nope", "yes", "do", "did", "does", "done", "don't", "didn't", "you", "your", "i", "me",
          "my", "we", "us", "our", "to", "in", "on", "at", "of", "for", "with", "from", "by", "up", "out", "is", "are",
-         "was", "were", "be", "been", "so", "then", "now", "just", "please", "ok", "okay", "what", "who", "which",
+         "was", "were", "be", "been", "back", "once", "more", "so", "then", "now", "just", "please", "ok", "okay", "what", "who", "which",
          "why", "how", "about", "instead", "actually", "said", "meant", "asked", "want", "wanted", "can", "could",
          "should", "would", "will", "go", "get", "make", "made", "let", "let's", "hey", "rory", "thing", "something"}
 

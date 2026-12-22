@@ -66,6 +66,17 @@ class GoingBackTest(unittest.TestCase):
         self.assertEqual(steps._without_repeats(self.job(louder, page), [louder]), [])
 
 
+class SamePageTwiceTest(unittest.TestCase):
+    def test_a_page_opens_again_after_another_one(self):
+        from voicepilot.agent import engine, store
+
+        def ran(*tabs):
+            return [{"data": store.dumps({"tool": "steam_page", "args": {"tab": t}, "result": {"ok": True}})} for t in tabs]
+        with mock.patch.object(store, "rows", return_value=ran("audio", "display")):
+            self.assertIsNone(engine._launched(1, "steam_page", {"tab": "audio"}))
+            self.assertIsNotNone(engine._launched(1, "steam_page", {"tab": "display"}))
+
+
 class PlaceholderTest(unittest.TestCase):
     def test_copied_placeholders_are_refused(self):
         for value in ("#<n>", "<name>", "{x}", "[game]"):
@@ -117,6 +128,14 @@ class PlannedValuesTest(unittest.TestCase):
         self.assertEqual(self.tuned("cap the fps at 30, no, 60", "fps_limit", "30"), ("fps_limit", "60"))
         self.assertEqual(self.tuned("set it from 30 to 60 fps", "fps_limit", "60"), ("fps_limit", "60"))
 
+    def test_a_level_is_a_number(self):
+        self.assertEqual(self.tuned("show the performance overlay on level 2", "overlay", "on"), ("overlay", "2"))
+        self.assertEqual(self.tuned("turn VRR on on TV 2", "vrr", "on"), ("vrr", "on"))
+
+    def test_the_store_is_not_a_games_store_page(self):
+        self.assertEqual(capabilities._store_said({"game": "Cuphead"}, "", "open the store")["game"], "")
+        self.assertEqual(capabilities._store_said({"game": "Hades"}, "", "open the store page of Hades")["game"], "Hades")
+
     def test_what_the_plan_forgot(self):
         self.assertEqual(capabilities._menu_said({"menu": "quick_access"}, "", "open friends in the quick menu")["tab"], "friends")
         words = "open the properties of Cuphead"
@@ -128,6 +147,28 @@ class PlannedValuesTest(unittest.TestCase):
     def test_the_setting_keeps_the_users_words(self):
         out = capabilities._setting_said({"change": "startup movie"}, "", "pick the Hades startup movie")
         self.assertEqual(out["change"], "pick the Hades startup movie")
+
+    def test_the_volume_is_not_a_setting_of_steam(self):
+        steam_catalog.use(self, full=True)
+        planned = [("steam_setting", {"change": "volume to 30"})]
+        self.assertEqual(steps._not_asked_for("volume to 30", planned), planned)
+        self.assertFalse(priority.is_ours("set the microphone volume in Steam to 80"))
+        self.assertEqual(capabilities._about_said({"about": "effects"}, "", "is VRR on"), {"about": "picture"})
+
+    def test_the_words_leave_no_choice(self):
+        steam_catalog.use(self, full=True)
+        tools = list(capabilities.CAPS.values())
+        request = "Close Cuphead, go to Settings, and open my Display Settings."
+        planned = [("game_close", {}), ("steam_side_menu", {"menu": "quick_access"}), ("ui_click", {"target": "Display"})]
+        words = ["Close Cuphead", "go to Settings", "open my Display Settings"]
+        self.assertEqual(priority.settle(planned, words, tools, GAME, request),
+                         [("game_close", {}), ("steam_page", {"page": "settings"}), ("steam_page", {"page": "settings", "tab": "display"})])
+        value = [("steam_setting_value", {"setting": "User Interface Scale"})]
+        self.assertEqual(priority.settle(value, ["set the user interface scale to 90"], tools, STEAM, "x")[0][0], "steam_setting")
+        self.assertEqual(priority.settle(value, ["what is the user interface scale"], tools, STEAM, "x"), value)
+        click = [("ui_click", {"target": "Skip"})]
+        self.assertEqual(priority.settle(click, ["click on Skip"], tools, STEAM, "click on Skip"), click)
+        self.assertEqual(priority.settle(click, ["open the display settings"], tools, GAME, "open the display settings"), click)
 
     def test_the_tv_cannot_do_it_is_the_end_of_it(self):
         job = SimpleNamespace(snap=STEAM, outcomes=[])
@@ -150,6 +191,23 @@ class NamedSettingsTest(unittest.TestCase):
     def test_everyday_words_and_gamescope_features_are_not(self):
         for text in ("volume to 30", "HDR on please", "limit the fps to 60", "set color vibrance to 70", "put the console to sleep"):
             self.assertEqual(self.names(text), [], text)
+
+    def test_stop_and_dont_mean_off(self):
+        from voicepilot.skills import steam_settings, steamdom
+
+        with mock.patch.object(steamdom, "available", lambda: True), mock.patch.object(steamdom, "snapshot", dict), \
+                mock.patch.object(steam_settings, "open_page", return_value=(True, "")), \
+                mock.patch.object(steam_settings, "_find", return_value={"id": "1"}), \
+                mock.patch.object(steam_settings, "_choose", return_value={"line": 0, "change": "on", "value": ""}), \
+                mock.patch.object(steam_settings, "_apply_item", return_value=(True, "")) as applied:
+            steam_settings.change("stop limiting my download speed")
+        self.assertEqual(applied.call_args.args[2], "off")
+        self.assertEqual(applied.call_args.args[5], "Limit download speed")
+
+    def test_a_setting_that_is_named_needs_no_second_opinion(self):
+        with mock.patch.object(steps.llm, "json_call", side_effect=AssertionError("asked the model")):
+            planned = [("steam_setting", {"change": "never dim the display"})]
+            self.assertEqual(steps._not_asked_for("never dim the display", planned), [])
 
     def test_telling_a_value_is_not_changing_it(self):
         tools = [t for t in capabilities.CAPS.values() if t.name.startswith("steam_setting")]

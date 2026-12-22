@@ -35,7 +35,7 @@ Your own tools appear under "plugins" on your PC ([write-a-tool.md](write-a-tool
 | `game_info` | looks | Facts about a game: will it run (ProtonDB), how long to beat, patch notes, status. |
 | `game_launch` | changes | Start an installed game. |
 | `game_menu` | changes | Open or leave the running game's own menu with the keys its controller layout uses (not Steam's). action = open (the pause/main menu), back (one level up) or close. Looks at the screen afterwards and reports whether it changed. Menus only: it never presses gameplay buttons. |
-| `game_profile` | changes; only looks for: list | Settings one game always gets while it runs: fps_limit (Game Mode), hdr, output (sound device). Set when it starts, put back when it ends. No game = the running one. |
+| `game_profile` | changes; only looks for: list | Settings one game always gets while it runs: fps_limit (Game Mode), hdr, output (sound device). Set when it starts, put back when it ends. No game = the running one. (What is set right now: display_state.) |
 | `game_progress` | looks | The user's own progress in a game: hours played, last played, achievements. |
 | `game_rebind` | changes | Change a key or button binding in a game. goal = e.g. 'bind jump to B'. |
 | `game_setting` | changes | Change a setting inside a game (graphics, resolution, in-game audio, fps...). |
@@ -63,7 +63,7 @@ Your own tools appear under "plugins" on your PC ([write-a-tool.md](write-a-tool
 | `steam_page` | looks | Open a page of Steam. For settings: tab = one of the settings tabs, submenu = a page on that tab, by name. For a game's own page in Steam: game, section. |
 | `steam_proton` | changes | Choose the Proton version (compatibility tool) a game runs with, e.g. 'Proton Experimental' or 'GE-Proton'. version 'default' = Steam's choice. (Which one it uses now: game_details.) |
 | `steam_search` | looks | Search Steam for games by words: in the library or in the store. |
-| `steam_setting` | changes | Change one of Steam's own settings, in words: startup movie, Reduce Motion, UI sounds, screensaver, sleep time, download limits, notifications, controller rumble, game recording, language... It opens the right page itself. |
+| `steam_setting` | changes | Change one of Steam's own settings, in words: startup movie, Reduce Motion, UI sounds, screensaver, sleep time, download limits, notifications, controller rumble, game recording, language... It opens the right page itself. (Volume: audio_volume. HDR, night mode, fps limit: display_tune.) |
 | `steam_setting_value` | looks | Tell what one of Steam's own settings is set to: setting = its name or what it is about. |
 | `steam_side_menu` | looks | Open a menu at the side of the TV: quick_access (the ... menu, with a tab) or steam (the Steam menu). |
 | `steam_state` | looks | Only about the Steam client, not the internet: mode (desktop or Big Picture), online, which page is open. |

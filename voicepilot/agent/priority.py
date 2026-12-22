@@ -108,7 +108,9 @@ def settings_named(text: str) -> list[dict]:
         out = []
         for score, e in catalog.lookup(text, 8):
             own = set(catalog._content(e["name"]))
-            if e["kind"] in ("tab", "submenu", "button") or score < 0.75 or len(own) < 2:
+            whole = set(catalog._words(e["name"])) - {"enable"}
+            by_name = len(whole) > 1 and whole <= set(catalog._words(text))  # "Steam Cloud", "Sleep after"
+            if e["kind"] in ("tab", "submenu", "button") or score < 0.75 or len(own) < 2 and not by_name:
                 continue
             if any(catalog._same(w, s) for w in own - _OURS for s in said) and e["name"] not in [o["name"] for o in out]:
                 out.append(e)
@@ -125,6 +127,14 @@ def _place(text: str, snap: dict) -> str:
     """What is in front when this gets done: once the game is closed, that is Steam."""
     here = front(snap)
     return "steam" if here == "game" and _LEAVES.search(text) else here
+
+
+def is_ours(text: str) -> bool:
+    """Volume, HDR, the FPS limit and so on belong to the TV's own tools, unless Steam's settings are meant."""
+    from voicepilot.skills import steam_settings as catalog
+
+    said = set(catalog._words(text))
+    return bool(said & {"volume", "hdr", "fps", "vrr"}) and not said & {"steam", "setting", "microphone"} and not settings_named(text)
 
 
 def scores(text: str, tools: list, snap: dict, outcomes: list = ()) -> dict[str, float]:
@@ -189,6 +199,40 @@ def hint(text: str, tools: list, snap: dict, outcomes: list = ()) -> str:
             line += (" Steam itself has " + ", ".join(f'"{e["name"]}" ({e["tab"]} settings)' for e in own)
                      + ": steam_setting changes it, steam_setting_value tells it.")
     return line + "\n"
+
+
+_JUST_SETTINGS = re.compile(r"^\W*(?:\w+\W+){0,4}?(?:open|go(?: back)? to|show|bring up|take me to|pull up|into)\W+(?:(?:the|my|me|steam|steam's)\W+)*settings\W*$", re.I)
+
+
+def settle(steps: list, words: list[str], tools: list, snap: dict, request: str) -> list:
+    """Where the words leave no choice, the step follows them: a settings page that is asked for by its name gets
+    opened, and a value that is to be set gets set. Everything else stays the planner's decision."""
+    names = {t.name for t in tools}
+    if "steam_page" not in names or _place(request, snap) == "game" and _named(request, snap) != "steam":
+        return steps
+    out = []
+    for (name, args), text in zip(steps, words):
+        new = (name, args)
+        page = _catalog(text).get("steam_page") if text and re.search(r"\bsettings?\b", text, re.I) else None
+        if name.startswith("steam_setting"):
+            if name == "steam_setting_value" and (_SETS.search(text or "") or text and _SETS.search(request)) \
+                    and "steam_setting" in names and settings_named(text):
+                new = ("steam_setting", {"change": text})
+        elif name == "display_tune" and text and "steam_setting" in names and settings_named(text) \
+                and not set(str(args.get("setting")).split("_")) & set(re.findall(r"[a-z]+", text.lower())):
+            new = ("steam_setting", {"change": text})  # "turn on reduce motion" is not night mode
+        elif name in _ON_THE_WAY and page is not None and not _named(text, snap) == "game":
+            new = ("steam_page", page[1])
+        elif name in _ON_THE_WAY and _JUST_SETTINGS.search(text or ""):
+            new = ("steam_page", {"page": "settings"})
+        if new != (name, args):
+            log.info("priority: %s became %s for %r", name, new, text)
+        out.append(new)
+    return out
+
+
+# Tools a small model takes for "open the ... settings" although they do something else.
+_ON_THE_WAY = {"steam_side_menu", "ui_click", "ui_look", "screen_task", "display_option", "display_state", "window_focus", "app_open"}
 
 
 def objection(steps: list, words: list[str], tools: list, snap: dict, outcomes: list = (), kind: str = "") -> str:

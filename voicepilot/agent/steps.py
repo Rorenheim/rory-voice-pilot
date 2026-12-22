@@ -206,13 +206,18 @@ related, only said in passing ("I should do that more often"), or the opposite, 
 def _not_asked_for(request: str, steps: list, kind: str = "do") -> list:
     """The planned steps that may only run when they were asked for, and weren't. One question for all of them; none
     when no step has a condition, which is nearly always."""
-    doubts = []
+    doubts, wrong = [], []
     moved = {str(a.get("app") or "").strip().lower() for n, a in steps if n == "audio_output"} - {""}
     for step in steps:
         t = registry.get(step[0])
         if t is None or step[0] in CONTROL:
             continue
         rule = t.rule(step[1])
+        if rule and t.name == "steam_setting" and kind != "ask" and priority.settings_named(request):
+            continue  # it is named, letter for letter: nothing to ask a model about
+        if t.name == "steam_setting" and priority.is_ours(request):
+            wrong.append(step)
+            continue
         if not rule and kind == "ask" and not t.only_reads(step[1]) and not _has(t.name, "opens", "screen"):
             rule = f"wants this done, not only to know something: {E._doing(t, step[1])}"
         if not rule and t.name == "app_open" and str(step[1].get("name") or "").strip().lower() in moved:
@@ -220,7 +225,7 @@ def _not_asked_for(request: str, steps: list, kind: str = "do") -> list:
         if rule:
             doubts.append((step, rule))
     if not doubts:
-        return []
+        return wrong
     listed = "\n".join(f"{i}. The user {rule}." for i, (_step, rule) in enumerate(doubts, 1))
     n = len(doubts)
     try:
@@ -235,7 +240,7 @@ def _not_asked_for(request: str, steps: list, kind: str = "do") -> list:
         log.exception("could not check what was asked for")
         data = {}
     said = data.get("asked") if isinstance(data.get("asked"), list) else []
-    return [step for i, (step, _rule) in enumerate(doubts) if i >= len(said) or said[i] is not True]
+    return wrong + [step for i, (step, _rule) in enumerate(doubts) if i >= len(said) or said[i] is not True]
 
 
 def _without(t, arg: str, *choices: str):
@@ -642,8 +647,9 @@ def _carry_out(job: Run, tools: list, by_name: dict, background: str) -> tuple[b
                 garbled += 1
                 problem = f"Your last plan had a broken value for {made['garbled']}. Give each argument a short, plain value."
                 continue
+            words = [_step_words(rest or job.request, made, n) for n in range(len(made["steps"]))]
+            made["steps"] = priority.settle(made["steps"], words, offered, snap, job.request)
             if not questioned and made["steps"]:
-                words = [_step_words(rest or job.request, made, n) for n in range(len(made["steps"]))]
                 problem = priority.objection(made["steps"], words, offered, snap, job.outcomes, made["kind"])
                 if problem:  # asked once per task; the planner may keep its choice
                     questioned = True
@@ -742,7 +748,7 @@ def _carry_out(job: Run, tools: list, by_name: dict, background: str) -> tuple[b
         result = job.tool(step, t, args)
         if job.outcomes[-1]["ok"] or job.actions >= MAX_ACTIONS:
             continue
-        if _covered(job, job.outcomes[-1]):
+        if _covered(job, job.outcomes[-1]) or _screen_cannot(job, job.outcomes[-1]):
             continue
         if result["outcome"] == outcome.DECLINED:
             continue  # said no, or doesn't exist: the other parts still get done, nothing works around it

@@ -427,6 +427,7 @@ def read(name: str) -> dict:
             "message": f"{entry['name']} is {'' if value in ('on', 'off') else 'set to '}{value}."}
 
 
+_NEGATED = re.compile(r"\b(stop|don'?t|do not|no more|disable|off|without|never|get rid of)\b", re.I)
 _OPENS = re.compile(r"\W*(?:(?:please|can you|could you|just|uh+m?)\W+)*(?:open|show|go (?:back )?to|take me to|bring up|pull up)\b", re.I)
 
 
@@ -454,7 +455,10 @@ def change(goal: str) -> tuple[bool, str]:
         ok, message = open_page(entry["tab"], entry["nested"] or (entry["name"] if entry["kind"] == "submenu" else ""))
         return ok, f"{entry['name']} is open." if ok else message
     show(1, "Finding the setting…")
-    hits = [e for _s, e in lookup(goal, 14) if e["kind"] not in ("tab", "submenu")]
+    found = [(s, e) for s, e in lookup(goal, 14) if e["kind"] not in ("tab", "submenu")]
+    if len(found) > 1 and found[0][0] >= 0.9 and found[0][0] - found[1][0] >= 0.3:
+        found = found[:1]  # said by its name: nothing else to choose from
+    hits = [e for _s, e in found]
     extra = {"change": {"type": "string", "enum": CHANGES}, "value": {"type": "string"}}
     data = _choose(PICK, goal, hits, extra) if hits else {}
     entry = _picked(data, hits)
@@ -468,6 +472,8 @@ def change(goal: str) -> tuple[bool, str]:
     if entry is None:
         return False, "I couldn't find that in Steam's settings."
     how, value = str(data.get("change") or ""), str(data.get("value") or "").strip()
+    if entry["kind"] == "toggle" and how == "on" and _NEGATED.search(goal) and not _NEGATED.search(entry["name"]):
+        how = "off"  # "stop limiting my downloads", "don't include the Steam UI"
     log.info("steam setting: %r -> %s change=%s value=%r", goal, where(entry), how, value)
     show(2, f"Opening {entry['tab']}")
     ok, message = open_page(entry["tab"], entry["nested"])

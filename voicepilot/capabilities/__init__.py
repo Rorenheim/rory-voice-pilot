@@ -88,7 +88,8 @@ def _said_number(args, request, part=""):
     changed_mind = re.search(r"\d+\W+(?:(?:oh|uh+m?|no|nope|wait|actually|sorry|i mean|make (?:it|that)|rather)\W+)+(?:to )?(\d+)\D*$", words, re.I)
     if changed_mind:
         return {**args, "value": changed_mind.group(1)}
-    if len(said) == 1 and planned != said and value not in _ON | _OFF:
+    counts = args["setting"] in _TUNE and _TUNE[args["setting"]][2] is int  # "overlay on level 2" is 2, not on
+    if len(said) == 1 and planned != said and value not in (_OFF if counts else _ON | _OFF):
         return {**args, "value": said[0]}
     if not planned and value not in _ON | _OFF | _TUNE_WORDS and _SAID_OFF.search(words):  # "default", "back to normal"
         return {**args, "value": "off"}
@@ -112,6 +113,20 @@ def _setting_said(args, _request, part=""):
     return {**args, "change": part} if len(part.split()) > len(str(args.get("change") or "").split()) else args
 
 
+def _store_said(args, _request, part=""):
+    """"Open the store" is Steam's store, not the store page of the game that was just talked about."""
+    plain = re.fullmatch(r"\W*(?:(?:and|then|please)\W+)*(?:open|go to|show(?: me)?|take me to)\W+(?:the\W+)?(?:steam\W+)?store\W*", part, re.I)
+    return {**args, "game": ""} if plain else args
+
+
+def _about_said(args, _request, part=""):
+    """"Is VRR on" asks about the picture, not about effects."""
+    said = set(re.findall(r"[a-z]+", part.lower()))
+    if args.get("about") == "effects" and not said & {"effect", "effects", "reshade", "shader", "shaders"}:
+        return {**args, "about": "hdr" if "hdr" in said else "picture"}
+    return args
+
+
 def _value_said(args, _request, part=""):
     """The user's words, when they fit one of Steam's settings better than the plan's version of them."""
     from voicepilot.skills import steam_settings
@@ -131,7 +146,8 @@ def _named_choice(choices: tuple, words: str) -> str:
 
 
 def _menu_said(args, _request, part=""):
-    return args if args.get("tab") or args.get("menu") == "steam" else {**args, "tab": _named_choice(_MENU_TABS, part)}
+    tab = "" if args.get("tab") or args.get("menu") == "steam" else _named_choice(_MENU_TABS, part)
+    return {**args, "tab": tab} if tab else args
 
 
 def _collection_said(args, _request, part=""):
@@ -425,10 +441,13 @@ def _steam_collection(action, name="", game=""):
 
 @cap("steam_store", "steam", "Open a game's page in the Steam store, owned or not, and tell its price. It never buys.",
      {"game": S}, ["game"],
-     traits=("opens", "shows"))
+     traits=("opens", "shows"), tidy=_store_said)
 def _steam_store(game):
     from voicepilot.integrations import steam_store
 
+    if not str(game or "").strip():
+        opened = call("steam_open_page", page="store")
+        return {**opened, "message": "Steam's store is open."} if opened.get("ok") else opened
     found = steam_store.find(game)
     if not found.get("ok"):
         return found
@@ -473,7 +492,8 @@ def _steam_setting_value(setting):
 
 
 @cap("steam_setting", "steam", "Change one of Steam's own settings, in words: startup movie, Reduce Motion, UI sounds, screensaver, "
-     "sleep time, download limits, notifications, controller rumble, game recording, language... It opens the right page itself.",
+     "sleep time, download limits, notifications, controller rumble, game recording, language... It opens the right page itself. "
+     "(Volume: audio_volume. HDR, night mode, fps limit: display_tune.)",
      {"change": S}, ["change"], "reversible",
      if_asked="names a setting of Steam to change, and not only wants the settings opened", wish="change", tidy=_setting_said)
 def _steam_setting(change):
@@ -889,7 +909,7 @@ def _bluetooth(action, device=""):
 
 @cap("display_state", "display", "Read the screen: about = picture (resolution, refresh rate, HDR, VRR, FPS limit, night mode and every other "
      "picture option), modes (what the screen can do), hdr (brightness and support), performance (fps), effects (ReShade), app (what is in front).",
-     {"about": enum("picture", "modes", "hdr", "performance", "effects", "app")})
+     {"about": enum("picture", "modes", "hdr", "performance", "effects", "app")}, tidy=_about_said)
 def _display_state(about="picture"):
     if _session() != "gamescope":
         return call("display_get")
@@ -1065,7 +1085,7 @@ def _power(action, when="", watts=None):
 
 
 @cap("game_profile", "games", "Settings one game always gets while it runs: fps_limit (Game Mode), hdr, output (sound device). "
-     "Set when it starts, put back when it ends. No game = the running one.",
+     "Set when it starts, put back when it ends. No game = the running one. (What is set right now: display_state.)",
      {"action": enum("set", "list", "delete"), "game": S, "fps_limit": I, "hdr": B, "output": S}, ["action"], "reversible",
      reads=("list",), if_asked={"set": "wants a setting for one game every time it runs, not just now", "delete": "wants a game's own settings removed"})
 def _game_profile(action, game="", fps_limit=None, hdr=None, output=""):

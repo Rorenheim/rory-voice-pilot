@@ -190,15 +190,24 @@ def _compact(value, limit: int = 900) -> str:
 
 
 def _launched(task_id: int, name: str, args: dict) -> dict | None:
-    """The earlier successful result if this task already opened/started this exact target."""
+    """The earlier successful result if this task already opened/started this exact target. A page of Steam may be
+    opened again once another one is in front: that is going back."""
+    from voicepilot.agent import tools as registry
+
+    found = None
     want = json.dumps({k: str(v).strip().lower() for k, v in (args or {}).items()}, sort_keys=True)
     for row in store.rows("SELECT data FROM events WHERE task_id=? AND kind='tool'", task_id):
         data = store.loads(row["data"], {})
         result = data.get("result") or {}
         got = json.dumps({k: str(v).strip().lower() for k, v in (data.get("args") or {}).items()}, sort_keys=True)
-        if data.get("tool") == name and got == want and result.get("ok") and not result.get("repeat"):
-            return result
-    return None
+        if not result.get("ok") or result.get("repeat"):
+            continue
+        if data.get("tool") == name and got == want:
+            found = result
+        elif found is not None and name in ("steam_page", "steam_store"):
+            other = registry.get(str(data.get("tool")))
+            found = None if other is not None and "opens" in (other.traits or ()) else found
+    return found
 
 
 # A step that checks or confirms only looks: it gets read tools, never the action it is checking.
