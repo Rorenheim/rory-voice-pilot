@@ -78,6 +78,7 @@ class Pilot:
         self.wake.set_enabled(False)
         devices.close()
         stt.release()
+        tts.release()
         llm.release_all()
         from voicepilot.perceive import ocr
         ocr.release()
@@ -183,6 +184,7 @@ class Pilot:
         if not followup:
             sounds.play("start")
         llm.prewarm()  # loads during speech; a no-op if it is already warm
+        tts.warm()
         events.set_state("listening")
         events.emit("listening", "Listening for a follow-up…" if followup else "Listening…")
 

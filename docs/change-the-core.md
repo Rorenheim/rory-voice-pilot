@@ -34,5 +34,5 @@ The progress pill (`hud/`) listens on a unix socket for JSON lines like `{"stage
 
 - **Model.** Any Ollama model: `python3 -m voicepilot.cli models set agent_model NAME`. Any server with the OpenAI chat format: see [models](models.md#cloud-models). For another kind of server, add a module to `voicepilot/cloud/`; `compatible.py` is the shortest one.
 - **Wake word.** `voice/wake.py` has the phrases and a two-stage check. Pick a word that Vosk's small model can spell, or use sound-alikes, then let Whisper confirm.
-- **Language.** Everything is English today: the Whisper `.en` model, the Vosk model, the Piper voice, the prompts, and the regexes in the fast path. A different language means changing all of those. I haven't tried.
+- **Language.** Everything is English today: the Whisper `.en` model, the Vosk model, the Kokoro and Piper voices, the prompts, and the regexes in the fast path. A different language means changing all of those. I haven't tried.
 - **Voice out.** `voice/tts.py` runs Piper as a subprocess and plays the result. Replace `speak()` with anything that can say a sentence and be cancelled.

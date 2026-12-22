@@ -78,7 +78,7 @@ flowchart TD
     F --> G["Check the plan<br/>against the request"]
     G --> H["Run each step:<br/>validate, approve, execute, verify"]
     H -- "step failed, look-up finished,<br/>or a part is missing" --> F
-    H --> R["Reply built from tool results<br/>(Piper and on-screen pill)"]
+    H --> R["Reply built from tool results<br/>(Kokoro voice and on-screen pill)"]
 ```
 
 Typed requests from the panel or API skip the audio stages. The wake word has two stages: Vosk listens continuously with a small grammar, and Whisper then confirms the phrase before Rory reacts.
@@ -206,9 +206,11 @@ cp vendor/whisper.cpp/models/ggml-small.en-q5_1.bin vendor/whisper.cpp/models/gg
 - Vosk model `vosk-model-small-en-us-0.15` from <https://alphacephei.com/vosk/models>, unzipped into `models/`
 - Silero VAD `silero_vad.onnx` from <https://github.com/snakers4/silero-vad>, saved as `models/silero/silero_vad.onnx`
 
-**3. Speech out (Piper)**
+**3. Speech out (Kokoro, with Piper as fallback)**
 
-Piper's Linux release unpacked so that the binary is `models/piper/piper/piper`, and the voice `en_US-lessac-medium.onnx` (with its `.json`) in `models/piper/`. Both are from <https://github.com/rhasspy/piper>. Without them Rory just stays quiet and shows text.
+`./build.sh` puts both in place. By hand: from <https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX>, save `onnx/model.onnx` and `tokenizer.json` in `models/kokoro/`, and the voices you want (`voices/*.bin`) in `models/kokoro/voices/`. Kokoro also needs espeak-ng, either the copy in Piper's release or the one from your distribution. Choose the voice in the panel under Settings, Voice.
+
+Piper's Linux release unpacked so that the binary is `models/piper/piper/piper`, and the voice `en_US-lessac-medium.onnx` (with its `.json`) in `models/piper/`. Both are from <https://github.com/rhasspy/piper>. Without Kokoro and Piper, Rory just stays quiet and shows text.
 
 **4. Language models**
 
@@ -267,7 +269,7 @@ Short version of [docs/models.md](docs/models.md):
 | Speech to text, accurate | whisper.cpp `large-v3-turbo` q5_0 | About 3 to 4 s per command on CPU. |
 | Wake word | Vosk small English | Then Whisper confirms the phrase before Rory reacts. |
 | Voice activity | Silero VAD | Decides when you stopped talking. |
-| Speech out | Piper, `en_US-lessac-medium` | English only. |
+| Speech out | Kokoro-82M, nine voices | English only. Runs on the CPU, about 0.2 to 0.4 s before a typical answer starts. Piper is the fallback. |
 
 Everything is English only right now.
 
@@ -427,8 +429,9 @@ Only Preact is copied into this repository. Everything else is installed or down
 | [Qwen3.5](https://github.com/QwenLM) `4b`, `9b` | Planning and vision | Apache-2.0 |
 | [Vosk](https://github.com/alphacep/vosk-api) and `vosk-model-small-en-us-0.15` | Wake word | Apache-2.0 |
 | [Silero VAD](https://github.com/snakers4/silero-vad) | End-of-speech detection | MIT |
-| [Piper](https://github.com/rhasspy/piper) | Speech output, run as a separate program | MIT (repository archived) |
-| [espeak-ng](https://github.com/espeak-ng/espeak-ng) | Phonemes, bundled in Piper's release | GPL-3.0 |
+| [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M), [ONNX version](https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX) | Speech output and voices | Apache-2.0 |
+| [Piper](https://github.com/rhasspy/piper) | Fallback speech output, run as a separate program | MIT (repository archived) |
+| [espeak-ng](https://github.com/espeak-ng/espeak-ng) | Phonemes for Kokoro and Piper, bundled in Piper's release, run as a separate program | GPL-3.0 |
 | [Piper voice](https://huggingface.co/rhasspy/piper-voices) `en_US-lessac-medium` | Voice | Trained on data under a [research license](https://www.cstr.ed.ac.uk/projects/blizzard/2013/lessac_blizzard2013/license.html). Review it before commercial use |
 | [RapidOCR](https://github.com/RapidAI/RapidOCR) | OCR | Apache-2.0 |
 | [PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR) PP-OCR models | OCR models, bundled with RapidOCR | Apache-2.0 |
@@ -525,4 +528,4 @@ The software comes with no warranty. It controls your computer, and you run it a
 
 ## Acknowledgements
 
-Rory depends on the work of many open-source projects, in particular whisper.cpp, Ollama, Qwen, Vosk, Silero, Piper, RapidOCR, Gamescope, Decky Loader, kwin-mcp and the MCP SDK. Full credits are in [THIRD_PARTY.md](THIRD_PARTY.md).
+Rory depends on the work of many open-source projects, in particular whisper.cpp, Ollama, Qwen, Vosk, Silero, Kokoro, Piper, RapidOCR, Gamescope, Decky Loader, kwin-mcp and the MCP SDK. Full credits are in [THIRD_PARTY.md](THIRD_PARTY.md).

@@ -74,6 +74,11 @@ def _voice() -> list:
     for what, path in wanted:
         out.append((OK if os.path.isfile(path) else BAD, what, os.path.basename(path) if os.path.isfile(path)
                     else f"missing: {path}"))
+    from voicepilot.voice import tts
+
+    name = next((v["name"] for v in tts.voices() if v["id"] == tts.current()), "")
+    out.append((OK, "spoken answers", name) if name else
+               (NOTE, "spoken answers", "no voice installed, Rory answers with text (run ./build.sh)"))
     return out
 
 

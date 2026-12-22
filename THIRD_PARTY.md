@@ -26,18 +26,19 @@ The logo, `decky-plugin/assets/logo.png`, was made for this project with Claude 
 | Gemma (Google) | Tried as an alternative model | Apache-2.0 for the build I pulled (from `ollama show --license`) | <https://ai.google.dev/gemma> |
 | Vosk (Alpha Cephei) and `vosk-model-small-en-us-0.15` | Wake word | Apache-2.0 | <https://alphacephei.com/vosk/> |
 | Silero VAD | Finds the end of your sentence | MIT | <https://github.com/snakers4/silero-vad> |
-| Piper (Rhasspy, Open Home Foundation) | Speech out | MIT | <https://github.com/rhasspy/piper> |
+| Kokoro-82M (hexgrad), ONNX version by onnx-community | Speech out and its voices | Apache-2.0 | <https://huggingface.co/hexgrad/Kokoro-82M> |
+| Piper (Rhasspy, Open Home Foundation) | Fallback speech out | MIT | <https://github.com/rhasspy/piper> |
 | Piper voice `en_US-lessac-medium` | Voice | Check the voice's model card. It's trained on a dataset with its own terms | <https://huggingface.co/rhasspy/piper-voices> |
-| espeak-ng (shipped inside Piper's release) | Phonemes for Piper | GPL-3.0 | <https://github.com/espeak-ng/espeak-ng> |
+| espeak-ng (shipped inside Piper's release) | Phonemes for Kokoro and Piper | GPL-3.0 | <https://github.com/espeak-ng/espeak-ng> |
 | RapidOCR | OCR on screenshots | Apache-2.0 | <https://github.com/RapidAI/RapidOCR> |
-| ONNX Runtime | Runs Silero and OCR | MIT | <https://github.com/microsoft/onnxruntime> |
+| ONNX Runtime | Runs Silero, Kokoro and OCR | MIT | <https://github.com/microsoft/onnxruntime> |
 | kwin-mcp | Controls the KDE desktop | MIT | <https://pypi.org/project/kwin-mcp/> |
 | MCP Python SDK | The protocol Rory's Steam and Gamescope servers speak | MIT | <https://github.com/modelcontextprotocol/python-sdk> |
 | Anthropic Python SDK (optional) | Claude cloud agent | Apache-2.0 | <https://github.com/anthropics/anthropic-sdk-python> |
 | Codex CLI (optional, installed by the user) | ChatGPT-plan cloud agent | Apache-2.0 | <https://github.com/openai/codex> |
 | libei (freedesktop) | Mouse and keyboard in Game Mode | MIT | <https://gitlab.freedesktop.org/libinput/libei> |
 
-About espeak-ng: Piper's release bundles it under GPL-3.0. Rory doesn't link to it, it only runs Piper as a separate program, and this repo doesn't ship it. If you build something that redistributes Piper, you take on its license terms.
+About espeak-ng: Piper's release bundles it under GPL-3.0. Rory doesn't link to it, it only runs Piper and espeak-ng as separate programs, and this repo doesn't ship it. If you build something that redistributes Piper, you take on its license terms.
 
 ## Python packages
 
@@ -79,7 +80,7 @@ The comparison with NOCA (NVIDIA, Apache-2.0) and Skydive (OpenAI) is from their
 - Georgi Gerganov and the ggml contributors, for whisper.cpp. A real-time-capable speech model on a CPU is what makes this possible at all.
 - The Ollama maintainers, for making local models something you can just run.
 - The Qwen team, for small models that can call tools.
-- Alpha Cephei (Vosk), Silero, and the Piper authors, for small voice models that run in the background.
+- Alpha Cephei (Vosk), Silero, hexgrad (Kokoro), and the Piper authors, for small voice models that run in the background.
 - Valve, for Gamescope and for opening up enough of Steam to build on.
 - SteamDeckHomebrew and the Decky Loader contributors.
 - The authors of kwin-mcp and the MCP SDK.

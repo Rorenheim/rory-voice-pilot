@@ -4,6 +4,7 @@ import json
 import logging
 import os
 import secrets
+import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from voicepilot.hud import client as hud_client
@@ -18,10 +19,11 @@ _MAX_BODY = 64 * 1024
 _TOKEN = secrets.token_urlsafe(24)
 _CONFIG_KEYS = {
     "inference", "vision_gpu_in_game", "mic", "llm_model", "vision_model", "agent_model", "cpu_threads_in_game",
-    "whisper_threads", "max_record_s", "vision_max_steps", "ptt", "wake_word", "sound_cues", "voiceover",
+    "whisper_threads", "max_record_s", "vision_max_steps", "ptt", "wake_word", "sound_cues", "voiceover", "voice",
     "end_silence_s", "start_silence_s", "debug", "whisper_model", "stt_quality", "enabled", "llm_keep_alive", "hud",
     "hud_scale", "agent_model_desktop", "bigger_model", "steam_panel", "thread_idle_s",
 }
+_VOICE_SAMPLE = "Hi, I'm Rory. I turned on HDR and set the volume to 30 percent. What would you like to play?"
 pilot = None
 
 
@@ -38,6 +40,8 @@ def _status() -> dict:
         "wake_error": pilot.wake.error,
         "sound_cues": cfg["sound_cues"],
         "voiceover": cfg["voiceover"],
+        "voice": tts.current(),
+        "voices": tts.voices(),
         "debug": cfg["debug"],
         "stt_quality": cfg["stt_quality"],
         "hud_scale": float(cfg.get("hud_scale") or 1.0),
@@ -273,6 +277,8 @@ def _api(method: str, params: dict) -> dict:
         changes = {k: v for k, v in (params or {}).items() if k in _CONFIG_KEYS}
         if "stt_quality" in changes and changes["stt_quality"] not in ("accurate", "fast"):
             raise ValueError("stt_quality must be accurate or fast")
+        if "voice" in changes and changes["voice"] not in [v["id"] for v in tts.voices()]:
+            raise ValueError("that voice is not installed")
         if "inference" in changes and changes["inference"] not in ("auto", "gpu", "cpu"):
             raise ValueError("inference must be auto, gpu or cpu")
         if "steam_panel" in changes and changes["steam_panel"] not in ("auto", "on", "off"):
@@ -322,6 +328,13 @@ def _api(method: str, params: dict) -> dict:
         return watch.status()
     if method == "watch_clear":
         return watch.clear()
+    if method == "voice_try":
+        voice = str(params.get("voice") or tts.current())
+        if voice not in [v["id"] for v in tts.voices()]:
+            raise ValueError("that voice is not installed")
+        tts.stop()
+        threading.Thread(target=tts.speak, args=(_VOICE_SAMPLE,), kwargs={"voice": voice}, daemon=True).start()
+        return {"voice": voice}
     if method == "devices":
         return {"devices": pilot.listener.device_names()}
     if method == "games":

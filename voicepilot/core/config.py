@@ -88,8 +88,10 @@ DEFAULTS = {
     "vosk_model": os.path.join(ROOT, "models", "vosk-model-small-en-us-0.15"),
     # Chime when listening starts and stops.
     "sound_cues": True,
-    # Speak Answer me and game-info replies with the local English Piper voice.
+    # Say answers out loud.
     "voiceover": True,
+    # Who says them: a voice from voice/kokoro.py, or "piper".
+    "voice": "af_heart",
     # Progress pill over games and the desktop (hud/hud.py). Off: toasts and notifications.
     "hud": True,
     # Keep audio + transcript + intent of every request in ~/.local/share/voice-pilot/debug.

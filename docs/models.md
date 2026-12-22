@@ -110,7 +110,11 @@ With the vocabulary prompt (your game names and apps), `small.en` matched the la
 
 ## Speech out
 
-**Piper** with `en_US-lessac-medium`. English only. Without it Rory stays silent and shows text.
+**Kokoro-82M** (Apache-2.0) with nine American and British voices. Choose one in the panel under Settings, Voice. It runs on the CPU only and needs about 400 MB of RAM while loaded, and up to 700 MB for a moment while it speaks. It loads when Rory starts listening and leaves memory after 3 minutes without speech.
+
+More of Kokoro's English voices work too: put the `.bin` file in `models/kokoro/voices/` and add its name to `VOICES` in `voicepilot/voice/kokoro.py`.
+
+**Piper** with `en_US-lessac-medium` is the fallback, and a choice for PCs with little memory. Without either, Rory stays silent and shows text.
 
 ## If you train your own
 

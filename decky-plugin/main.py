@@ -248,6 +248,9 @@ class Plugin:
     async def note_delete(self, id: int = 0):  # noqa: A002
         return await _relay("note_delete", {"id": int(id or 0)})
 
+    async def voice_try(self, voice: str = ""):
+        return await _relay("voice_try", {"voice": str(voice or "")})
+
     async def note_show(self, id: int = 0):  # noqa: A002
         return await _relay("note_show", {"id": int(id or 0)})
 

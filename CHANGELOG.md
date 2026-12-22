@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Rory has a new, more natural voice: Kokoro-82M, an open-source model (Apache-2.0) that runs on the CPU
+- Choose between nine American and British voices in the panel under Settings, Voice, and hear a sample
+- Longer answers start sooner, because each sentence is spoken while the next one is being made
+- Piper stays as the fallback and as a lighter choice. If you built Rory before, run `./build.sh` again to get the new voices (about 330 MB)
+
 ## 7.0.0 (2026-12-22)
 
 First public release.

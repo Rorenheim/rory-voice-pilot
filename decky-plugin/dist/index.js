@@ -57,6 +57,7 @@ const rpc = {
   noteSave: callable("note_save"),
   noteDelete: callable("note_delete"),
   noteShow: callable("note_show"),
+  voiceTry: callable("voice_try"),
   noteHide: callable("note_hide"),
   cloudStatus: callable("cloud_status"),
   cloudSet: callable("cloud_set"),
@@ -610,8 +611,15 @@ function SettingsPage(props) {
       st.wake_error ? h(Text, null, st.wake_error) : null,
       h(Toggle, { label: "Sound cues", checked: st.sound_cues, description: "Chime when listening starts and stops.",
         onChange: (v) => set({ sound_cues: v }) }),
-      h(Toggle, { label: "Spoken answers", checked: st.voiceover, description: "Read answers aloud with the local Piper voice.",
+      h(Toggle, { label: "Spoken answers", checked: st.voiceover, description: "Read answers aloud. Made on this PC, without the graphics card.",
         onChange: (v) => set({ voiceover: v }) }),
+      (st.voices || []).length ? h(PanelSectionRow, null, h(DropdownItem, {
+        label: "Rory's voice", description: "Choosing one plays a short sample.",
+        rgOptions: st.voices.map((v) => ({ data: v.id, label: v.name })),
+        selectedOption: st.voice,
+        onChange: async (opt) => { await set({ voice: opt.data }); rpc.voiceTry(opt.data); },
+      })) : h(Text, { dim: true }, "No voice is installed, so Rory answers with text."),
+      (st.voices || []).length ? h(Button, { onClick: () => rpc.voiceTry(st.voice) }, "Play a sample") : null,
       h(PanelSectionRow, null, h(DropdownItem, {
         label: "Speech model",
         rgOptions: [
