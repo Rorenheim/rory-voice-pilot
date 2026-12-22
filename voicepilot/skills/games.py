@@ -4,7 +4,6 @@ import difflib
 import os
 import re
 import signal
-import subprocess
 import time
 
 _NOT_GAMES = {"228980"}  # Steamworks Common Redistributables

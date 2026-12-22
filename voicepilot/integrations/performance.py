@@ -6,11 +6,13 @@ pipe that serves one reader once, so looking would take it away from any other t
 
 from __future__ import annotations
 
+import glob
 import os
+import subprocess
 import time
 
 from voicepilot.agent.tools import tool
-from voicepilot.core import hardware, sensors
+from voicepilot.core import hardware, outcome, sensors
 
 SAMPLE_S = 2.0
 GPU_HOT_BELOW_LIMIT = 8   # degrees below the card's own critical temperature
@@ -138,7 +140,7 @@ def check() -> dict:
     try:
         s = sample()
     except ImportError:
-        return {"ok": False, "unsupported": True, "reason": "the Python package psutil is not installed"}
+        return {"ok": False, "outcome": "unavailable", "reason": "the Python package psutil is not installed"}
     found = causes(s)
     if found:
         message = " ".join(found[:2])
@@ -149,3 +151,39 @@ def check() -> dict:
         if s["gpu_percent"] is None:
             message = f"Nothing stands out, but I can't read this graphics card: {load[0]}, and memory looks fine."
     return {"ok": True, "message": message, "causes": found, "readings": s, "fps": "not readable"}
+
+
+# ---- the graphics card's power limit
+
+def _power_cap() -> dict | None:
+    """The limit in watts: now, lowest and highest. None if the driver doesn't report a range."""
+    for folder in sorted(glob.glob("/sys/class/drm/card[0-9]*/device/hwmon/hwmon*")):
+        try:
+            values = {}
+            for key, name in (("now", "power1_cap"), ("low", "power1_cap_min"), ("high", "power1_cap_max")):
+                with open(os.path.join(folder, name), encoding="ascii") as handle:
+                    values[key] = int(handle.read()) // 1_000_000
+            return values
+        except (OSError, ValueError):
+            continue
+    return None
+
+
+@tool("gpu_power", "system", "Read the graphics card's power limit, or set it (watts) through the LACT service, which has "
+      "the root rights this needs.", params={"watts": {"type": "integer"}}, permission="sensitive")
+def gpu_power(watts=None):
+    cap = _power_cap()
+    if cap is None:
+        return outcome.unavailable("this graphics card doesn't report a power limit")
+    if watts is None:
+        return {"ok": True, "watts": cap["now"], "lowest": cap["low"], "highest": cap["high"],
+                "message": f"The graphics card's power limit is {cap['now']} W."}
+    if not cap["low"] <= int(watts) <= cap["high"]:
+        return outcome.declined(f"the power limit has to be between {cap['low']} and {cap['high']} W; it is {cap['now']} W")
+    if subprocess.run(["systemctl", "is-active", "--quiet", "lactd"], timeout=4).returncode:
+        return outcome.unavailable(f"changing the power limit needs the LACT service, which isn't running; it is {cap['now']} W")
+    subprocess.run(["lact", "cli", "power-limit", "set", str(int(watts))], capture_output=True, text=True, timeout=8)
+    now = (_power_cap() or cap)["now"]
+    if now != int(watts):
+        return outcome.unverified(f"the power limit is still {now} W")
+    return {"ok": True, "before": cap["now"], "after": now, "verified": True, "message": f"GPU power limit set to {now} W."}

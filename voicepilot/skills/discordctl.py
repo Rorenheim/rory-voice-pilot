@@ -5,11 +5,9 @@ from __future__ import annotations
 import logging
 import os
 import shutil
-import subprocess
-import threading
 import time
 
-from voicepilot.skills import desktop, vision
+from voicepilot.skills import desktop
 from voicepilot.control import session
 
 log = logging.getLogger("voicepilot")
@@ -123,55 +121,22 @@ def start() -> tuple[bool, str]:
     return False, "Discord did not open."
 
 
-def _screen(goal: str, cancel: threading.Event, use_gpu: bool) -> tuple[bool, str]:
-    return vision.run(goal, None, use_gpu, cancel, pause_first=False)
+_VOICE = {
+    "leave": "Leave the current Discord voice room. Click Disconnect. Stay in Discord.",
+    "mute": "Mute the Discord microphone. If it is already muted, do nothing.",
+    "unmute": "Unmute the Discord microphone. If it is already unmuted, do nothing.",
+    "deafen": "Deafen Discord. If already deafened, do nothing.",
+    "undeafen": "Undeafen Discord so you can hear the voice room. If already undeafened, do nothing.",
+}
 
 
-def join_room(said: str, cancel: threading.Event, use_gpu: bool) -> tuple[bool, str]:
+def voice(action: str, room: str = "") -> tuple[bool, str]:
+    """Join, leave, mute, ... in Discord's window: started here, then worked by the screen agent."""
+    from voicepilot.skills import agent
+
     ok, message = start()
     if not ok:
         return False, message
-    room = room_query(said)
-    return _screen(
-        f"Join the Discord voice room that best matches '{room}'. "
-        "Open the server if needed, then click that voice channel. Stay in Discord.",
-        cancel,
-        use_gpu,
-    )
-
-
-def leave(cancel: threading.Event, use_gpu: bool) -> tuple[bool, str]:
-    ok, message = start()
-    if not ok:
-        return False, message
-    return _screen(
-        "Leave the current Discord voice room. Click Disconnect. Stay in Discord.",
-        cancel,
-        use_gpu,
-    )
-
-
-def mute(goal: str, cancel: threading.Event, use_gpu: bool) -> tuple[bool, str]:
-    ok, message = start()
-    if not ok:
-        return False, message
-    import re
-    unmute = bool(re.search(r"\b(unmute|unmuted|on)\b", (goal or "").lower()))
-    if unmute:
-        task = "Unmute the Discord microphone. If it is already unmuted, do nothing."
-    else:
-        task = "Mute the Discord microphone. If it is already muted, do nothing."
-    return _screen(task, cancel, use_gpu)
-
-
-def deafen(goal: str, cancel: threading.Event, use_gpu: bool) -> tuple[bool, str]:
-    ok, message = start()
-    if not ok:
-        return False, message
-    import re
-    undeafen = bool(re.search(r"\b(undeafen|undeafened|hear|on)\b", (goal or "").lower()))
-    if undeafen:
-        task = "Undeafen Discord so you can hear the voice room. If already undeafened, do nothing."
-    else:
-        task = "Deafen Discord. If already deafened, do nothing."
-    return _screen(task, cancel, use_gpu)
+    goal = _VOICE.get(action) or (f"Join the Discord voice room that best matches '{room_query(room)}'. Open the server "
+                                  "if needed, then click that voice channel. Stay in Discord.")
+    return agent.run(goal)

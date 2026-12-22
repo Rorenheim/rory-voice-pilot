@@ -10,7 +10,6 @@ import time
 import urllib.parse
 
 from voicepilot.control import session
-from voicepilot.router.registry import Context, skill
 
 SITES = {
     "linkedin": "https://www.linkedin.com/", "linked in": "https://www.linkedin.com/",
@@ -131,29 +130,3 @@ def open_site(said: str) -> tuple[bool, str]:
             return open_browser()
         url = lucky(name)
     return (open_url(url), f"Opening {label}.") if url else (False, "No website named.")
-
-
-# Bare "search for X" is not a web search: it may be Steam library, Steam store, or the page on screen.
-SEARCH = re.compile(r"^(?:please\s+)?(?:google|search\s+(?:the\s+web|online|google|the\s+internet)|"
-                    r"look\s+up\s+online|find\s+online)\s+(?:for\s+|about\s+)?(?P<query>.+?)[.!?]?$", re.I)
-WEB_SEARCH = SEARCH
-
-
-def web_query(said: str) -> str:
-    asked = SEARCH.match((said or "").strip())
-    query = (asked.group("query") if asked else "").strip(" .!?")
-    if query.lower() in {"", "for", "about", "something", "search"}:
-        return ""
-    return query
-
-
-@skill("open_website", 'open a website or the web browser, or search the web. "target" = the site as said '
-       '(LinkedIn, YouTube, reddit.com, "browser" for just the browser). "text" = the search query only when '
-       'the user asked to google or search the web/online. Steam library or store search is steam_search.')
-def open_website(ctx: Context):
-    query = web_query(ctx.text)
-    if not query and ctx.field("text") and SEARCH.match(ctx.text.strip()):
-        query = ctx.field("text")
-    if query:
-        return open_url(search_url(query)), f"Searching the web for {query}."
-    return open_site(ctx.field("target", "app") or ctx.text)

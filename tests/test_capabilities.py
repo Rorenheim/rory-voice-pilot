@@ -20,19 +20,19 @@ class CapabilityTests(unittest.TestCase):
         return Tool(name, "x", "", run)
 
     def test_minimize_dispatch_by_session(self):
-        with mock.patch.dict(registry.TOOLS, {"do_window": self.fake("do_window")}):
+        with mock.patch.dict(registry.TOOLS, {"window_action": self.fake("window_action")}):
             with mock.patch.object(capabilities, "_session", lambda: "gamescope"):
                 r = capabilities.CAPS["window_minimize"].run(name="all")
-            self.assertTrue(r.get("unsupported"))
+            self.assertEqual(r["outcome"], "unavailable")
             with mock.patch.object(capabilities, "_session", lambda: "desktop"):
                 capabilities.CAPS["window_minimize"].run(name="all")
-        self.assertEqual(self.ran, [("do_window", {"goal": "minimize", "app": ""})])
+        self.assertEqual(self.ran, [("window_action", {"action": "minimize", "name": ""})])
 
     def test_display_tune_parses_value_in_game_mode_only(self):
         with mock.patch.dict(registry.TOOLS, {"gamescope_set_fps_limit": self.fake("gamescope_set_fps_limit")}):
             with mock.patch.object(capabilities, "_session", lambda: "desktop"):
-                self.assertTrue(capabilities.CAPS["display_tune"].run(setting="fps_limit", value="60")
-                                .get("unsupported"))
+                self.assertEqual(capabilities.CAPS["display_tune"].run(setting="fps_limit", value="60")["outcome"],
+                                 "unavailable")
             with mock.patch.object(capabilities, "_session", lambda: "gamescope"):
                 capabilities.CAPS["display_tune"].run(setting="fps_limit", value="60 fps")
         self.assertEqual(self.ran, [("gamescope_set_fps_limit", {"fps": 60})])
@@ -43,7 +43,7 @@ class CapabilityTests(unittest.TestCase):
             with mock.patch.object(capabilities, "call", lambda name, **a: folders):
                 r = capabilities.CAPS["steam_storage"].run(action="move", game="Hades", folder=folder)
             self.assertFalse(r["ok"])
-            self.assertFalse(r.get("unsupported"))  # it can be planned again
+            self.assertEqual(r["outcome"], "failed")  # it can be planned again
             self.assertIn("1 = /mnt/games/Steam", r["reason"])
 
     def test_system_info_keeps_everything_that_was_found(self):
@@ -53,7 +53,7 @@ class CapabilityTests(unittest.TestCase):
 
     def test_only_capabilities_are_offered(self):
         names = {t.name for t in capabilities.for_groups(list(capabilities.GROUPS))}
-        self.assertFalse(any(n.startswith(("kwin_", "gamescope_", "do_")) for n in names))
+        self.assertFalse(any(n.startswith(("kwin_", "gamescope_")) for n in names))
         self.assertLessEqual(len(names), 80)
 
     def test_a_question_about_proton_never_clears_it(self):

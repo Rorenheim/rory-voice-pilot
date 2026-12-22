@@ -7,7 +7,7 @@ Gamescope is controlled through X properties on the root window of its own Xwayl
 proves that nobody overwrote it, so "verified" is True only when gamescope's own feedback (VRR, FSR,
 HDR output, refresh rate, focused app) shows the effect. Without such feedback it is None: accepted,
 effect not reported. It is False when the value did not stick. Outside a gamescope session every tool answers
-status "unsupported" with the reason; nothing pretends to succeed.
+outcome "unavailable" with the reason; nothing pretends to succeed.
 """
 
 from __future__ import annotations
@@ -41,7 +41,7 @@ BLUR_MODES = {"off": 0, "conditional": 1, "always": 2}
 
 
 def _unsupported(reason: str = "") -> dict:
-    return {"ok": False, "status": "unsupported",
+    return {"ok": False, "outcome": "unavailable",
             "reason": reason or "No gamescope session is running (this is the KDE desktop). Start Game Mode."}
 
 
@@ -113,11 +113,11 @@ def _change(atom: str, values: list, check, effect=None) -> dict:
     before = _atoms((atom,)).get(atom)
     error = _set_atom(atom, values)
     if error:
-        return {"ok": False, "retryable": True, "error": error, "before": before}
+        return {"ok": False, "retry": True, "error": error, "before": before}
     time.sleep(0.25)
     after = _atoms((atom,)).get(atom)
     if not check(after):
-        return {"ok": False, "retryable": True, "before": before, "after": after, "verified": False,
+        return {"ok": False, "retry": True, "before": before, "after": after, "verified": False,
                 "error": "the setting did not stick; Steam may have set its own value again"}
     seen, words = effect() if effect is not None else (None, "")
     return {"ok": seen is not False, "before": before, "after": after, "verified": seen,
@@ -218,7 +218,7 @@ def get_performance() -> dict:
     a = _atoms()
     return {"ok": True, "fps_limit": a.get("GAMESCOPE_FPS_LIMIT", 0) or "off", "vrr_in_use": a.get("GAMESCOPE_VRR_FEEDBACK"),
             "refresh_hz": a.get("GAMESCOPE_DISPLAY_REFRESH_RATE_FEEDBACK"),
-            "frame_times": "unsupported: gamescope does not publish frame times; enable the MangoHud overlay"}
+            "frame_times": "not available: gamescope does not publish frame times; enable the MangoHud overlay"}
 
 
 @server.tool(meta={"permission": "read"})
@@ -267,7 +267,7 @@ def set_scaling(filter: str = "", scaler: str = "", sharpness: int = -1) -> dict
         results["sharpness"] = _change("GAMESCOPE_FSR_SHARPNESS", [value], lambda a: a == value)
     if not results:
         return {"ok": False, "error": "give filter, scaler or sharpness"}
-    if any(r.get("status") == "unsupported" for r in results.values()):
+    if any(r.get("outcome") == "unavailable" for r in results.values()):
         return _unsupported()
     marks = [r.get("verified") for r in results.values()]
     return {"ok": all(r.get("ok") for r in results.values()),

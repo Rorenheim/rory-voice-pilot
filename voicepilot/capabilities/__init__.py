@@ -1,8 +1,8 @@
 """One tool per capability: the only tools the agent model is offered.
 
 Each capability has a plain name and dispatches by session (KDE desktop or Gamescope) to the existing
-implementations (MCP servers, v2 skills, kwin, gamescope), which stay registered but internal.
-A capability that cannot work here returns unsupported with the reason, so Rory can explain it.
+integration that does the work (integrations/, skills/), which stays registered but internal.
+How each one ended is one of the outcomes in core/outcome.py.
 """
 
 from __future__ import annotations
@@ -14,6 +14,8 @@ import urllib.parse
 
 from voicepilot.agent import tools as registry
 from voicepilot.agent.tools import Tool
+from voicepilot.core import outcome
+from voicepilot.core.outcome import failed, unavailable
 
 log = logging.getLogger("voicepilot.capabilities")
 
@@ -50,47 +52,68 @@ def _session() -> str:
     return "gamescope" if input_tools._session() == "gamescope" else "desktop"
 
 
-def unsupported(reason: str) -> dict:
-    return {"ok": False, "unsupported": True, "reason": reason}
-
-
-def call(name: str, **args) -> dict:
-    """Run an internal tool, with its own verify folded into the result."""
+def call(name: str, /, **args) -> dict:
+    """Run an internal tool."""
     t = INTERNAL.get(name) or registry.TOOLS.get(name)
     if t is None or getattr(t, "cap", False) and t.name not in REUSE:
-        return unsupported(f"{name} is not available on this PC")
-    try:
-        if t.available is not None and not t.available():
-            return unsupported(f"{name} is not available right now")
-    except Exception:  # noqa: BLE001
-        pass
-    result = t.run(**args)
-    if not isinstance(result, dict):
-        result = {"ok": bool(result), "result": result}
-    if t.verify is not None and result.get("ok"):
-        try:
-            good, why = t.verify(args, result)
-            result.setdefault("verified", None if good is None else bool(good))  # None: nothing reports it
-            if good is not None and not good:
-                result.update(ok=False, why=why)
-        except Exception:  # noqa: BLE001 - a verify probe never breaks the action
-            log.exception("verify of %s failed", name)
+        return unavailable(f"{name.replace('_', ' ')} is not available on this PC")
+    result = t.call(args)
     result.setdefault("via", name)
     return result
 
 
 def cap(name: str, group: str, description: str, params: dict | None = None, required: list | None = None,
-        permission: str = "read", reads: tuple = (), asks: tuple = ()):
+        permission: str = "read", reads: tuple = (), asks: tuple = (), **about):
+    """about: if_asked, traits, wish, leave_out, tidy (see agent/tools.Tool)."""
     def register(fn):
         def run(**args):
             return fn(**{k: v for k, v in args.items() if k in (params or {})})
         t = Tool(name, group, description, run, params or {}, required or [], permission,
-                 reads=tuple(reads), asks=tuple(asks))
+                 reads=tuple(reads), asks=tuple(asks), **about)
         t.cap = True
         CAPS[name] = t
         registry.add(t)
         return fn
     return register
+
+
+# ---- tidy: what the user said wins over what a small model made of it
+
+def _said_number(args, request, part=""):
+    """"40 frames per second" must not become a limit of 1."""
+    value = str(args.get("value") or "").strip().lower()
+    said, planned = re.findall(r"\d+", part or request), re.findall(r"\d+", value)
+    return {**args, "value": said[0]} if len(said) == 1 and planned != said and value not in _ON | _OFF else args
+
+
+def _screen_numbers(args, _request, part=""):
+    """"4k 60": the number that is left over is the refresh rate."""
+    alone = [int(n) for n in re.findall(r"(?<![\w.,])\d{2,3}(?![\w%])", part)]
+    if args.get("resolution") and not args.get("refresh") and len(alone) == 1 and 24 <= alone[0] <= 500:
+        return {**args, "refresh": alone[0]}
+    return args
+
+
+def _power_time(args, request, _part=""):
+    """A time the plan forgot must not mean now."""
+    from voicepilot.core import watchers
+
+    if args.get("action") not in ("sleep", "restart", "shutdown") or args.get("when"):
+        return args
+    later = watchers.said_when(request)
+    return {**args, "when": later} if later else args
+
+
+def _pair_which(args, request, _part=""):
+    """Without a name there is nothing to ask a yes for yet: look for new devices first."""
+    return {**args, "action": "scan"} if args.get("action") == "pair" and not args.get("device") else args
+
+
+def _which_browser(args, request, _part=""):
+    """"The browser" is whichever one is installed, not the one a model thinks of first."""
+    name = str(args.get("name") or "").lower()
+    known = any(b in name for b in ("firefox", "chrome", "chromium", "brave", "vivaldi", "opera", "edge"))
+    return {**args, "name": "browser"} if known and not any(w in request.lower() for w in name.split()) else args
 
 
 S = {"type": "string"}
@@ -105,17 +128,18 @@ def enum(*values):
 # ---- apps and windows
 
 @cap("app_open", "apps", "Start a desktop app that is not a game (browser, Discord, file manager, ...).",
-     {"name": S}, ["name"], "reversible")
+     {"name": S}, ["name"], "reversible",
+     tidy=_which_browser)
 def _app_open(name):
     if _session() == "gamescope":
-        return call("gamescope_focus_app", app=name) if name else unsupported("no app named")
-    return call("do_open_app", app=name)
+        return call("gamescope_focus_app", app=name) if name else failed("no app named")
+    return call("app_start", name=name)
 
 
-def _window(goal, name):
+def _window(action, name):
     if _session() == "gamescope":
-        return unsupported("Game Mode shows one app at a time; it has no desktop windows to " + goal)
-    return call("do_window", goal=goal, app=name)
+        return unavailable("Game Mode shows one app at a time; it has no desktop windows to " + action)
+    return call("window_action", action=action, name=name)
 
 
 @cap("app_close", "apps", "Close a desktop app's window (not a game: use game_close).", {"name": S}, ["name"],
@@ -137,25 +161,19 @@ def _window_minimize(name=""):
     return _window("minimize", "" if name.lower() in ("all", "everything", "") else name)
 
 
-_DISCORD = {"mute": ("do_discord_mute", {"goal": "mute"}), "unmute": ("do_discord_mute", {"goal": "unmute"}),
-            "deafen": ("do_discord_deafen", {"goal": "deafen"}), "undeafen": ("do_discord_deafen", {"goal": "undeafen"}),
-            "leave": ("do_discord_leave", {})}
-
-
 @cap("discord", "apps", "Discord voice: join a voice room, leave it, mute or unmute the microphone, deafen or undeafen.",
-     {"action": enum("join", *_DISCORD), "room": S}, ["action"], "reversible")
+     {"action": enum("join", "mute", "unmute", "deafen", "undeafen", "leave"), "room": S}, ["action"], "reversible")
 def _discord(action, room=""):
-    if action == "join":
-        return call("do_discord_join", target=room) if room else unsupported("which voice room?")
-    tool, args = _DISCORD[action]
-    return call(tool, **args)
+    if action == "join" and not room:
+        return failed("which voice room?")
+    return call("discord_voice", action=action, room=room)
 
 
 @cap("message_draft", "apps", "Write a Telegram or Discord message to someone. It is only drafted: the user says 'send it' "
      "afterwards. (Steam friends: use steam_message.)", {"app": enum("Telegram", "Discord"), "contact": S, "text": S},
      ["app", "contact", "text"], "reversible")
 def _message_draft(app, contact, text):
-    return call("do_send_message", app=app, contact=contact, text=text)
+    return call("message_compose", app=app, contact=contact, text=text)
 
 
 @cap("windows", "apps", "The open windows or apps, and which one is focused.")
@@ -165,7 +183,8 @@ def _windows():
 
 # ---- games
 
-@cap("game_launch", "games", "Start an installed game.", {"game": S}, ["game"], "reversible")
+@cap("game_launch", "games", "Start an installed game.", {"game": S}, ["game"], "reversible",
+     traits=("on_game",))
 def _game_launch(game):
     return call("steam_launch", game=game)
 
@@ -194,7 +213,7 @@ def _games_list(which="installed", max_hours=None):
 
         rows = [r for r in rows if r.get("hours") is not None and (which != "unplayed" or not r["hours"])]
         return picker.suggest(rows, max_hours, lambda name: call("game_hours", game=name).get("hours")) if rows else \
-            unsupported("I need Steam running to see what you have played")
+            unavailable("I need Steam running to see what you have played")
     if which == "unplayed":
         rows = [r for r in rows if not r.get("hours")]
     if which == "biggest":
@@ -226,35 +245,38 @@ def _game_details(game):
 
 
 @cap("game_close", "games", "Quit, exit or close a running game (game empty = the one running now).", {"game": S}, [],
-     "reversible")
+     "reversible",
+     traits=("on_game",))
 def _game_close(game=""):
-    return call("steam_close", game=game) if game else call("do_close_game", game="")
+    return call("steam_close", game=game) if game else call("game_close_current")
 
 
 @cap("game_info", "games", "Facts about a game: will it run (ProtonDB), how long to beat, patch notes, status.",
      {"game": S, "question": S}, ["game"])
 def _game_info(game, question=""):
-    return call("do_game_info", game=game, goal=question)
+    return call("game_facts", game=game, question=question)
 
 
 @cap("game_setting", "games", "Change a setting inside a game (graphics, resolution, in-game audio, fps...).",
      {"game": S, "setting": S, "value": S}, ["setting"], "reversible")
 def _game_setting(setting, value="", game=""):
     goal = f"set {setting} to {value}" if value else setting
-    return call("do_change_setting", goal=goal + (f" in {game}" if game else ""))
+    return call("game_change", goal=goal, game=game)
 
 
 @cap("game_rebind", "games", "Change a key or button binding in a game. goal = e.g. 'bind jump to B'.",
-     {"goal": S}, ["goal"], "reversible")
+     {"goal": S}, ["goal"], "reversible",
+     wish="goal")
 def _game_rebind(goal):
-    return call("do_change_controls", goal=goal)
+    return call("game_change", goal=goal)
 
 
 # ---- steam
 
 @cap("steam_page", "steam", "Open a Steam client page: library, store, downloads, friends (the friends list), "
      "profile, news, screenshots, settings (tab = a settings tab), or a game's page (game, section = page, "
-     "properties, controller, achievements, ...).", {"page": S, "tab": S, "game": S, "section": S}, [])
+     "properties, controller, achievements, ...).", {"page": S, "tab": S, "game": S, "section": S}, [],
+     traits=("opens",))
 def _steam_page(page="", tab="", game="", section=""):
     if game:
         if "store" in (page.lower().strip(), section.lower().strip()):
@@ -264,7 +286,8 @@ def _steam_page(page="", tab="", game="", section=""):
 
 
 @cap("steam_store", "steam", "Open a game's page in the Steam store, owned or not, and tell its price. It never buys.",
-     {"game": S}, ["game"])
+     {"game": S}, ["game"],
+     traits=("opens", "shows"))
 def _steam_store(game):
     from voicepilot.integrations import steam_store
 
@@ -285,11 +308,11 @@ def _steam_storage(action, game="", folder=""):
     if action == "list" or not out.get("ok"):
         return out
     if not game:
-        return unsupported("say which game to move")
+        return failed("say which game to move")
     said = str(folder).strip().lower()
     hits = [f for f in out["folders"] if said == str(f["index"]) or (not said.isdigit() and said in str(f["path"]).lower())]
-    if not said or len(hits) != 1:  # not "unsupported": with the choices in view, it can be planned again
-        return {"ok": False, "reason": "which folder? " + ", ".join(f"{f['index']} = {f['path']}" for f in out["folders"])}
+    if not said or len(hits) != 1:  # with the choices in view, it can be planned again
+        return failed("which folder? " + ", ".join(f"{f['index']} = {f['path']}" for f in out["folders"]))
     return call("steam_move_install", game=game, folder_index=hits[0]["index"])
 
 
@@ -307,7 +330,8 @@ def _steam_cloud(action, game):
 
 @cap("steam_setting", "steam", "Change one of Steam's own settings, in words: startup movie, overlay, "
      "Reduce Motion, download limits, notifications, language...",
-     {"change": S}, ["change"], "reversible")
+     {"change": S}, ["change"], "reversible",
+     if_asked="names a setting of Steam to change, and not only wants the settings opened", wish="change")
 def _steam_setting(change):
     return call("steam_set_setting", request=change)
 
@@ -315,7 +339,8 @@ def _steam_setting(change):
 @cap("steam_download", "steam", "Downloads and updates: list, pause, resume, queue or remove. "
      "game = only that game's; empty = all of them.",
      {"action": enum("list", "pause", "resume", "queue", "remove"), "game": S}, ["action"], "reversible",
-     reads=("list",))
+     reads=("list",),
+     if_asked={"remove": "wants a download removed or cancelled"})
 def _steam_download(action, game=""):
     if str(game).strip().lower() in ("all", "everything", "all of them", "downloads", "all downloads"):
         game = ""
@@ -324,17 +349,19 @@ def _steam_download(action, game=""):
     if not game:
         if action in ("pause", "resume"):
             return call("steam_pause_all_downloads", paused=action == "pause")
-        return unsupported(f"which game's download should I {action}?")
+        return failed(f"which game's download should I {action}?")
     return call(f"steam_{action}_download", game=game)
 
 
 @cap("steam_install", "steam", "Open Steam's install dialog for a game the user owns.", {"game": S}, ["game"],
-     "sensitive")
+     "sensitive",
+     if_asked="says to install or download this game, not just to open it", traits=("on_game",))
 def _steam_install(game):
     return call("steam_install", game=game)
 
 
-@cap("steam_uninstall", "steam", "Uninstall a game.", {"game": S}, ["game"], "sensitive")
+@cap("steam_uninstall", "steam", "Uninstall a game.", {"game": S}, ["game"], "sensitive",
+     if_asked="says to uninstall or delete this game, not just to close it", traits=("on_game",))
 def _steam_uninstall(game):
     return call("steam_uninstall", game=game)
 
@@ -345,13 +372,15 @@ def _steam_verify(game):
 
 
 @cap("steam_launch_options", "steam", "Set a game's launch options ('' clears them).",
-     {"game": S, "options": S}, ["game", "options"], "reversible")
+     {"game": S, "options": S}, ["game", "options"], "reversible",
+     if_asked="names launch options, arguments or a command line", traits=("on_game",))
 def _steam_launch_options(game, options):
     return call("steam_set_launch_options", game=game, options=options)
 
 
 @cap("steam_proton", "steam", "Choose the Proton version (compatibility tool) a game runs with, e.g. 'Proton Experimental' "
-     "or 'GE-Proton'. version 'default' = Steam's choice. (Which one it uses now: game_details.)", {"game": S, "version": S}, ["game", "version"], "reversible")
+     "or 'GE-Proton'. version 'default' = Steam's choice. (Which one it uses now: game_details.)", {"game": S, "version": S}, ["game", "version"], "reversible",
+     if_asked="names a Proton or compatibility version to use", traits=("on_game",))
 def _steam_proton(game, version):
     if not str(version).strip():  # a question that landed here: look, never clear the user's choice
         return _game_details(game)
@@ -367,7 +396,12 @@ _CLIENT = {"go_offline": ("steam_set_offline", {"offline": True}), "go_online": 
 
 
 @cap("steam_client", "steam", "The Steam client itself: go offline or online, check for client updates, restart Steam, "
-     "open or leave Big Picture, open the quick access (...) menu or the Steam menu.", {"action": enum(*_CLIENT)}, ["action"], "reversible")
+     "open or leave Big Picture, open the quick access (...) menu or the Steam menu.", {"action": enum(*_CLIENT)}, ["action"], "reversible",
+     if_asked={"go_offline": "wants to go offline on Steam, or not be seen there", "go_online": "wants Steam back online",
+               "check_updates": "asks about an update of Steam itself, not of a game", "restart_steam": "wants Steam restarted",
+               "open_big_picture": "wants Big Picture or the TV interface opened",
+               "exit_big_picture": "wants to leave Big Picture", "quick_access_menu": "wants the quick access menu",
+               "steam_menu": "wants the Steam menu itself, not a page such as the library or settings"})
 def _steam_client(action):
     tool, args = _CLIENT[action]
     return call(tool, **args)
@@ -384,7 +418,7 @@ def _steam_message(friend, text):
     return call("steam_send_message", friend=friend, text=text)
 
 
-@cap("steam_state", "steam", "Steam's state: mode (desktop or Big Picture), online, which page is open.")
+@cap("steam_state", "steam", "Only about the Steam client, not the internet: mode (desktop or Big Picture), online, which page is open.")
 def _steam_state():
     state = call("steam_get_client_state")
     page = call("steam_get_current_page")
@@ -392,9 +426,10 @@ def _steam_state():
 
 
 @cap("game_library", "steam", "Where a game sits in the Steam library: favorite, unfavorite, hide, unhide; or when Steam "
-     "updates it: update_always, update_on_launch, update_first.",
+     "updates it: update_always, update_on_launch (only when the game is started), update_first (before others).",
      {"game": S, "action": enum("favorite", "unfavorite", "hide", "unhide", "update_always", "update_on_launch",
-                                "update_first")}, ["game", "action"], "reversible")
+                                "update_first")}, ["game", "action"], "reversible",
+     traits=("on_game",))
 def _game_library(game, action):
     if action.startswith("update_"):
         return call("steam_set_auto_update", game=game, when=action.removeprefix("update_"))
@@ -448,13 +483,14 @@ def _media(action, player="", seconds=0):
     if action.startswith("shuffle"):
         return call("steam_music_shuffle", on=action == "shuffle_on")
     if action in ("playing", "seek"):
-        return unsupported("Steam's music player doesn't say what it plays" if action == "playing" else "Steam's music player can't skip")
+        return unavailable("Steam's music player doesn't say what it plays" if action == "playing" else "Steam's music player can't skip")
     return call("steam_music_play_pause" if action in ("play", "pause") else f"steam_music_{action}")
 
 
 @cap("scene", "assistant", "Scenes: several settings under one name. run = do it, list, delete, save (steps = what it should do "
      "in words; empty = what the last request did).",
-     {"action": enum("run", "save", "list", "delete"), "name": S, "steps": S}, ["action"], "reversible", reads=("list",))
+     {"action": enum("run", "save", "list", "delete"), "name": S, "steps": S}, ["action"], "reversible", reads=("list",),
+     if_asked={"save": "wants settings saved under a name", "delete": "wants a saved scene deleted"})
 def _scene(action, name="", steps=""):
     from voicepilot.agent import scenes
 
@@ -470,7 +506,8 @@ def _scene(action, name="", steps=""):
 
 
 @cap("undo", "assistant", "Undo what the last request changed: put the old volume, sound output, display setting or text back. "
-     "Only when the user says undo, revert or put it back.", {}, [], "reversible")
+     "Only when the user says undo, revert or put it back.", {}, [], "reversible",
+     if_asked="wants the last change undone or put back")
 def _undo():
     from voicepilot.agent import undo
 
@@ -480,9 +517,10 @@ def _undo():
 # ---- screen, typing, web
 
 @cap("screen_task", "screen", "Work out a task on screen by looking and using mouse and keyboard, step by step. "
-     "Use when no other tool fits.", {"goal": S}, ["goal"], "reversible")
+     "Use when no other tool fits.", {"goal": S}, ["goal"], "reversible",
+     wish="goal", traits=("screen",))
 def _screen_task(goal):
-    return call("do_screen_task", goal=goal)
+    return call("screen_operate", goal=goal)
 
 
 @cap("type_text", "typing", "The text field that is active now: type text into it, replace all its text, clear it, or "
@@ -553,26 +591,30 @@ def _search_web(query):
 
 
 @cap("web_look", "web", "What the browser page shows now: its buttons, links, fields and text, each with a #id "
-     "(popups and cookie banners included).")
+     "(popups and cookie banners included).",
+     traits=("looks",))
 def _web_look():
     return _cdp_or(lambda: call("ui_look"), lambda: _cdp().look())
 
 
 @cap("web_click", "web", "Click a button or link on the web page: target = its visible text or #id from web_look. "
-     "Reports whether the page changed.", {"target": S}, ["target"], "reversible")
+     "Reports whether the page changed.", {"target": S}, ["target"], "reversible",
+     traits=("screen",))
 def _web_click(target):
     return _cdp_or(lambda: call("ui_click", target=target), lambda: _cdp().click(target))
 
 
 @cap("web_type", "web", "Type into a field on the web page: field = its label or #id (empty = the focused one); "
      "mode = replace or clear what is in it; submit = press Enter after.",
-     {"text": S, "field": S, "mode": enum("type", "replace", "clear", "delete_word"), "submit": B}, ["mode"], "reversible")
+     {"text": S, "field": S, "mode": enum("type", "replace", "clear", "delete_word"), "submit": B}, ["mode"], "reversible",
+     traits=("screen",))
 def _web_type(text="", field="", mode="type", submit=False):
     return _cdp_or(lambda: call("ui_type", text=text, field=field, mode=mode or "type", submit=submit),
                    lambda: _cdp().type_text(text, field=field, mode=mode or "type", submit=submit))
 
 
-@cap("web_read", "web", "Read the text of the web page open in the browser (articles, results, mail lists).")
+@cap("web_read", "web", "Read the text of the web page open in the browser (articles, results, mail lists).",
+     traits=("looks",))
 def _web_read():
     return _cdp_or(lambda: call("ui_look"), lambda: _cdp().read())
 
@@ -580,7 +622,8 @@ def _web_read():
 # ---- mail
 
 @cap("mail_open", "mail", "Open Gmail in the browser: the inbox, or a search (query). Returns what it shows.",
-     {"query": S})
+     {"query": S},
+     traits=("opens", "shows"))
 def _mail_open(query=""):
     url = "https://mail.google.com/mail/u/0/#" + ("search/" + urllib.parse.quote(query) if query else "inbox")
     return _cdp_or(lambda: call("gmail_open", query=query), lambda: _signed_out(_cdp().open_url(url)))
@@ -593,7 +636,8 @@ def _mail_draft(to, subject="", body=""):
 
 
 @cap("mail_send", "mail", "Send the email open in Gmail's compose window.", {"to": S, "subject": S}, [],
-     "sensitive")
+     "sensitive",
+     if_asked="says to send the email, not only to write, compose or draft one")
 def _mail_send(to="", subject=""):
     return call("gmail_send", to=to, subject=subject)
 
@@ -603,7 +647,9 @@ def _mail_send(to="", subject=""):
 @cap("note", "notes", "Notes: create (title, text), append (title, text), show on screen (title), hide, list "
      "(query in text), delete (title).", {"action": enum("create", "append", "show", "hide", "list", "delete"),
                                            "title": S, "text": S}, ["action"], "reversible",
-     reads=("list", "show"), asks=("delete",))
+     reads=("list", "show"), asks=("delete",),
+     if_asked={"delete": "wants a note deleted",
+               "create": "wants something noted down; not added to a note they already have, not typed into an app"})
 def _note(action, title="", text=""):
     if action == "create":
         if not text:
@@ -611,7 +657,7 @@ def _note(action, title="", text=""):
         return call("notes_create", title=title, body=text)
     if action == "append":
         if not text.strip() or not title.strip():
-            return {"ok": False, "error": "append needs title (which note) and text (what to add to it), as two arguments"}
+            return failed("append needs title (which note) and text (what to add to it), as two arguments")
         return call("notes_append", title=title, text=text)
     if action == "show":
         return call("notes_show", title=title)
@@ -622,9 +668,10 @@ def _note(action, title="", text=""):
     return call("notes_delete", title=title)
 
 
-@cap("reminder", "notes", "Reminders and timers: set (text, when as said), list, cancel (text = words in it).",
+@cap("reminder", "notes", "Reminders and timers, only for \"remind me\", \"wake me\" or a timer (\"take a note\" is note): set (text, when as said), "
+     "list, cancel (text = words in it).",
      {"action": enum("set", "list", "cancel"), "text": S, "when": S}, ["action"], "reversible",
-     reads=("list",))
+     reads=("list",), if_asked={"set": "wants to be reminded or woken, or wants a timer; not just a note taken"})
 def _reminder(action, text="", when=""):
     if action == "set":
         return call("reminder_set", text=text or "reminder", when=when or text)  # "a timer for 20 minutes" says when
@@ -640,16 +687,26 @@ def _audio_state():
     return {"ok": True, "devices": call("audio_get_devices"), "apps": call("audio_get_app_streams")}
 
 
-@cap("audio_volume", "audio", "Set or change the volume: percent (0-100) when a number is said, or change = up / down; app = one "
-     "app only (empty = the whole PC).", {"percent": I, "change": enum("", "up", "down"), "app": S}, [], "reversible")
-def _audio_volume(percent=None, change="", app=""):
+@cap("audio_volume", "audio", "Set or change the volume: percent = the level to end at (0-100, 'to 30'), or change = up / down, by = "
+     "how much ('by 10'); app = one app only (empty = the whole PC).",
+     {"percent": I, "change": enum("", "up", "down"), "by": I, "app": S}, [], "reversible")
+def _audio_volume(percent=None, change="", app="", by=None):
+    if app and any(app.strip().lower() in (str(s.get("description")).lower(), str(s.get("name")).lower())
+                   for s in call("audio_get_devices").get("sinks") or []):
+        app = ""  # a speaker or headset is not an app: its volume is the PC's
+    if app and percent is None and change:
+        streams = call("audio_get_app_streams", app=app).get("streams") or []
+        if not streams:
+            return failed(f"{app} isn't playing any sound right now")
+        step = int(by or 10)
+        percent = max(0, min(100, int(streams[0].get("volume") or 0) + (step if change == "up" else -step)))
     if app and percent is not None:
         return call("audio_set_app_volume", app=app, percent=int(percent))
     if percent is not None:
-        return call("do_set_volume", goal="set", text=f"{int(percent)}%")
+        return call("volume_set", percent=int(percent))
     if change:
-        return call("do_set_volume", goal="increase" if change == "up" else "decrease", text="")
-    return unsupported("say a volume level or up / down")
+        return call("volume_set", change=change, **({"by": int(by)} if by else {}))
+    return failed("say a volume level or up / down")
 
 
 @cap("audio_mute", "audio", "Mute or unmute: app = one app, empty = the PC's output.", {"app": S, "mute": B},
@@ -661,7 +718,7 @@ def _audio_mute(mute, app=""):
 
 
 @cap("audio_output", "audio", "Switch the sound to another output device (TV/HDMI, speakers, headset, "
-     "Bluetooth headphones). app = move only that app or game there (empty = everything).",
+     "Bluetooth headphones). app = the app or game whose sound it is, when one is named; empty = all sound.",
      {"device": S, "app": S}, ["device"], "reversible")
 def _audio_output(device, app=""):
     if app:
@@ -672,7 +729,8 @@ def _audio_output(device, app=""):
 @cap("bluetooth", "audio", "Bluetooth: list devices, connect or disconnect one, battery level, scan = find new devices, "
      "pair = add a new one by name.",
      {"action": enum("list", "connect", "disconnect", "battery", "scan", "pair"), "device": S}, ["action"], "reversible",
-     reads=("list", "battery", "scan"), asks=("pair",))
+     reads=("list", "battery", "scan"), asks=("pair",),
+     if_asked={"pair": "says to pair or add a new device, not just to connect one they already have"}, tidy=_pair_which)
 def _bluetooth(action, device=""):
     if action == "battery":
         return call("bluetooth_battery", device=device)
@@ -692,12 +750,12 @@ def _display_state():
 
 @cap("display_set", "display", "Change the screen: resolution ('1080p', '4k', '2560x1440'), refresh (Hz), "
      "hdr (turn HDR on or off), scale (desktop only).", {"resolution": S, "refresh": I, "hdr": B, "scale": {"type": "number"}},
-     [], "reversible")
+     [], "reversible", tidy=_screen_numbers)
 def _display_set(resolution="", refresh=None, hdr=None, scale=None):
     if _session() != "gamescope":
         args = {k: v for k, v in (("resolution", resolution), ("refresh", refresh), ("hdr", hdr),
                                   ("scale", scale)) if v not in (None, "")}
-        return call("display_set", **args) if args else unsupported("nothing to change was given")
+        return call("display_set", **args) if args else failed("nothing to change was given")
     results = []
     if resolution:
         from voicepilot.skills import games
@@ -710,17 +768,17 @@ def _display_set(resolution="", refresh=None, hdr=None, scale=None):
     if hdr is not None:
         results.append(call("gamescope_set_hdr", enabled=bool(hdr)))
     if scale:
-        results.append(unsupported("scale is a desktop setting; Game Mode scales each game instead"))
+        results.append(unavailable("scale is a desktop setting; Game Mode scales each game instead"))
     if not results:
-        return unsupported("nothing to change was given")
+        return failed("nothing to change was given")
     out = {"ok": all(r.get("ok") for r in results), "results": results}
     marks = [r["verified"] for r in results if "verified" in r]
     if marks:
         out["verified"] = False if False in marks else None if None in marks else True
     bad = next((r for r in results if not r.get("ok")), None)
     if bad:
-        out["reason"] = str(bad.get("reason") or bad.get("error") or "")
-        out["unsupported"] = bool(bad.get("unsupported") or bad.get("status") == "unsupported")
+        out["reason"] = outcome.reason(bad)
+        out["outcome"] = outcome.of(bad)
     return out
 
 
@@ -741,15 +799,16 @@ _OFF = {"0", "false", "off", "no", "none", "disable", "disabled", "unlimited", "
      "brightness (%), low_latency, tearing, scaling (fsr, nis, sgsr, linear, nearest, pixel), sharpness (0-20, 0 = sharpest), "
      "vibrance (0-100), underscan (0-50, when a TV cuts off the edges), fake_hdr (on/off: HDR look for SDR games), "
      "overlay (performance overlay, 0 = off to 4 = everything).",
-     {"setting": enum("hdr", *_TUNE), "value": S}, ["setting", "value"], "reversible")
+     {"setting": enum("hdr", *_TUNE), "value": S}, ["setting", "value"], "reversible",
+     leave_out=lambda: {} if _session() == "gamescope" else {"setting": ("fake_hdr",)}, tidy=_said_number)
 def _display_tune(setting, value):
+    value = str(value).strip(" \t.,:;!'\"")
+    if setting == "hdr":
+        return _display_set(hdr=value.lower() in _ON) if value.lower() in _ON | _OFF else failed(f"hdr needs on or off, not '{value[:30]}'")
     if setting == "vrr" and _session() != "gamescope" and str(value).strip().lower() in _ON | _OFF:
         return call("display_vrr", enabled=str(value).strip().lower() in _ON)
-    if setting == "hdr":
-        text = str(value).strip().lower()
-        return _display_set(hdr=text in _ON) if text in _ON | _OFF else {"ok": False, "error": "hdr needs on or off"}
     if _session() != "gamescope":
-        return unsupported(f"{setting.replace('_', ' ')} is a Game Mode (gamescope) option; on the desktop it "
+        return unavailable(f"{setting.replace('_', ' ')} is a Game Mode (gamescope) option; on the desktop it "
                            "is set in the game or in KDE's display settings")
     tool, arg, kind = _TUNE[setting]
     text = str(value).strip().lower()
@@ -777,19 +836,20 @@ def _screenshot():
 
 # ---- system
 
-@cap("network", "system", "Internet and Wi-Fi: status (online? which network?), connect to a known network, "
+@cap("network", "system", "The PC's internet and Wi-Fi: status (am I online? which network?), connect to a known network, "
      "wifi_on, wifi_off.", {"action": enum("status", "connect", "wifi_on", "wifi_off"), "network": S}, ["action"],
      "reversible", reads=("status",), asks=("connect", "wifi_on", "wifi_off"))
 def _network(action, network=""):
     if action == "status":
         return call("network_status")
     if action == "connect":
-        return call("network_connect", network=network) if network else unsupported("which network?")
+        return call("network_connect", network=network) if network else failed("which network?")
     return call("network_wifi", on=action == "wifi_on")
 
 
 @cap("session_mode", "system", "Switch the PC to Game Mode or to the desktop (closes all apps).",
-     {"to": enum("game_mode", "desktop")}, ["to"], "sensitive")
+     {"to": enum("game_mode", "desktop")}, ["to"], "sensitive",
+     if_asked="wants to switch the whole PC between Game Mode and the desktop")
 def _session_mode(to):
     return call("session_switch", to=to)
 
@@ -808,12 +868,20 @@ def _performance():
 
 
 @cap("power", "system", "Put the PC to sleep, restart it or shut it down. when = later, as said ('in 30 minutes', 'at 11 pm', "
-     "'downloads finished'); empty = now. status = is a sleep timer set, cancel_timer = call it off.",
-     {"action": enum("sleep", "restart", "shutdown", "status", "cancel_timer"), "when": S}, ["action"], "reversible",
-     reads=("status",), asks=("sleep", "restart", "shutdown"))
-def _power(action, when=""):
+     "'downloads finished'); empty = now. status = is a sleep timer set, cancel_timer = call it off. "
+     "gpu_limit = read the graphics card's power limit, set_gpu_limit = change it (watts).",
+     {"action": enum("sleep", "restart", "shutdown", "status", "cancel_timer", "gpu_limit", "set_gpu_limit"), "when": S,
+      "watts": I}, ["action"], "reversible", reads=("status", "gpu_limit"),
+     asks=("sleep", "restart", "shutdown", "set_gpu_limit"),
+     if_asked={"sleep": "wants the PC to go to sleep, now or later", "restart": "wants the PC restarted", "shutdown": "wants the PC turned off",
+               "set_gpu_limit": "wants the graphics card's power limit changed"}, tidy=_power_time)
+def _power(action, when="", watts=None):
     from voicepilot.core import watchers
 
+    if action == "gpu_limit":
+        return call("gpu_power")
+    if action == "set_gpu_limit":
+        return call("gpu_power", watts=int(watts)) if watts else failed("how many watts?")
     if action == "status":
         return watchers.status()
     if action == "cancel_timer":
@@ -827,7 +895,7 @@ def _power(action, when=""):
 @cap("game_profile", "games", "Settings one game always gets while it runs: fps_limit (Game Mode), hdr, output (sound device). "
      "Set when it starts, put back when it ends. No game = the running one.",
      {"action": enum("set", "list", "delete"), "game": S, "fps_limit": I, "hdr": B, "output": S}, ["action"], "reversible",
-     reads=("list",))
+     reads=("list",), if_asked={"set": "wants a setting for one game every time it runs, not just now", "delete": "wants a game's own settings removed"})
 def _game_profile(action, game="", fps_limit=None, hdr=None, output=""):
     from voicepilot.core import watchers
     from voicepilot.skills import games
@@ -839,7 +907,7 @@ def _game_profile(action, game="", fps_limit=None, hdr=None, output=""):
     else:
         found = next(iter(games.running()), None)
     if not found:
-        return {"ok": False, "error": "which game? none is running"}
+        return failed("which game? none is running")
     appid, name = str(found["appid"]), found["name"]
     if action == "delete":
         had = watchers.delete_profile(appid)
@@ -847,9 +915,9 @@ def _game_profile(action, game="", fps_limit=None, hdr=None, output=""):
                               {"error": f"{name} has no settings of its own"})}
     want = {k: v for k, v in (("fps_limit", fps_limit), ("hdr", hdr), ("output", output)) if v not in (None, "")}
     if not want:
-        return {"ok": False, "error": "say an FPS limit, HDR on or off, or a sound output"}
+        return failed("say an FPS limit, HDR on or off, or a sound output")
     if want.get("fps_limit", 0) < 0:
-        return {"ok": False, "error": "the FPS limit can't be negative"}
+        return failed("the FPS limit can't be negative")
     now = watchers.set_profile(appid, name, want)
     parts = [f"an FPS limit of {now['fps_limit']}" if now.get("fps_limit") else "no FPS limit"] if "fps_limit" in now else []
     parts += [f"HDR {'on' if now['hdr'] else 'off'}"] if "hdr" in now else []
@@ -890,15 +958,6 @@ def install() -> None:
                 CAPS[t.name] = t
 
 
-def usable(t: Tool) -> bool:
-    """Whether the tool can run right now. A service that is signed out or gone takes only its own tools away."""
-    try:
-        return t.available is None or bool(t.available())
-    except Exception:  # noqa: BLE001 - it can't even say so
-        log.exception("tool %s: its availability check failed, leaving it out", t.name)
-        return False
-
-
 def for_groups(groups: list[str]) -> list[Tool]:
     """The capability tools of these groups plus the core that can be used now, in a stable order."""
     registry.load()
@@ -906,6 +965,6 @@ def for_groups(groups: list[str]) -> list[Tool]:
     out = []
     for n in CORE + names:
         t = CAPS.get(n)
-        if t is not None and t not in out and t.permission != "blocked" and usable(t):
+        if t is not None and t not in out and t.permission != "blocked" and t.usable():
             out.append(t)
     return out

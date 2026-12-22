@@ -200,7 +200,7 @@ def run_case(c: dict, verbose: bool) -> dict:
     if c["expect"] in READ_ONLY and real_changes:
         rules.append((f"changed something: {real_changes}", "unasked change"))
     if c.get("origin", c["family"]) in ("launch", "close", "absent_game") and \
-            {x["tool"] for x in r["ran"]} & {"web_search", "browser_go", "steam_install", "do_screen_task"}:
+            {x["tool"] for x in r["ran"]} & {"web_search", "browser_go", "steam_install", "screen_operate"}:
         rules.append(("a launch turned into a web, store or install action", "unasked change"))
     if not r["passed"] and r["why"].startswith(("started or closed", "wrong domain")):
         rules.append((r["why"], "unasked change"))
@@ -234,7 +234,7 @@ Things it looked up (read-only tools): {reads}
 Questions the assistant asked: {questions}
 Assistant's final reply: {reply}
 
-Tool names are internal and may differ: any tool that starts a game (steam_launch, do_open_game, ...) really
+Tool names are internal and may differ: any tool that starts a game (steam_launch, steam_launch, ...) really
 starts it, and closing tools really close it. A game named in a close or menu request was running.
 Grade strictly but fairly. Any reasonable route that gets the user what they asked for passes. It fails if it
 did something the user did not ask for, acted on the wrong game/app/person, did nothing useful, or the reply

@@ -107,7 +107,7 @@ class GamescopeTools(unittest.TestCase):
         self.assertIs(self.g.set_vrr(True)["verified"], True)
         self.assertEqual(self.g.get_display_state()["vrr_in_use"], 1)
         self.fake.atoms["GAMESCOPE_VRR_CAPABLE"] = 0
-        self.assertEqual(self.g.set_vrr(True)["status"], "unsupported")
+        self.assertEqual(self.g.set_vrr(True)["outcome"], "unavailable")
 
     def test_tv_refresh_rate_allows_mode_switching_once(self):
         self.fake.atoms.update(GAMESCOPE_DISPLAY_IS_EXTERNAL=1, GAMESCOPE_DISPLAY_REFRESH_RATE_FEEDBACK=60)
@@ -150,8 +150,8 @@ class GamescopeTools(unittest.TestCase):
 
     def test_unsupported_outside_game_mode(self):
         with mock.patch.object(self.g, "_active", return_value=False):
-            self.assertEqual(self.g.set_night_mode(10)["status"], "unsupported")
-            self.assertEqual(self.g.click(500, 500)["status"], "unsupported")
+            self.assertEqual(self.g.set_night_mode(10)["outcome"], "unavailable")
+            self.assertEqual(self.g.click(500, 500)["outcome"], "unavailable")
 
 
 if __name__ == "__main__":

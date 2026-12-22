@@ -9,6 +9,7 @@ from __future__ import annotations
 import logging
 
 from voicepilot.agent import store
+from voicepilot.core import outcome
 
 log = logging.getLogger("voicepilot")
 
@@ -138,7 +139,7 @@ def undo() -> dict:
 
     rows = last()
     if not rows:
-        return {"ok": False, "unsupported": True, "reason": "there is nothing recent to undo"}
+        return {"ok": False, "outcome": "declined", "reason": "there is nothing recent to undo"}
     done, cannot, failed = [], [], []
     for row in rows:
         label = row["tool"].replace("_", " ")
@@ -147,20 +148,20 @@ def undo() -> dict:
             result = capabilities.call("text_edit", text=old, mode="replace" if old.strip() else "clear")
             said = "The text is back as it was."
         elif row["back"]:
-            result = capabilities.CAPS[row["tool"]].run(**row["back"])
+            result = capabilities.CAPS[row["tool"]].call(row["back"])
             said = say.done(row["tool"], row["back"], result)
         else:
             cannot.append(label)
             store.execute("UPDATE undo_log SET undone=? WHERE id=?", store.now(), row["id"])
             continue
-        if result.get("ok") and result.get("verified") is not False:
+        if result["ok"]:
             done.append(said)
             store.execute("UPDATE undo_log SET undone=? WHERE id=?", store.now(), row["id"])
         else:
-            failed.append(f"{label} ({say.why(result) or 'it did not change back'})")
+            failed.append(f"{label} ({outcome.reason(result) or 'it did not change back'})")
     if not done:
         what = ", ".join(cannot + failed)
-        return {"ok": False, "unsupported": not failed, "reason": f"I can't undo that: {what}"}
+        return {"ok": False, "outcome": "failed" if failed else "declined", "reason": f"I can't undo that: {what}"}
     message = "Undone. " + " ".join(done)
     if cannot:
         message += f" I can't undo: {', '.join(cannot)}."

@@ -52,7 +52,7 @@ class ReplayTest(unittest.TestCase):
              mock.patch.object(macros, "_locate", return_value=(0.4, 0.3)) as locate:
             import time
             started = time.monotonic()
-            ok, _msg = macros.replay(entry, use_gpu=False)
+            ok, _msg = macros.replay(entry)
             elapsed = time.monotonic() - started
         self.assertTrue(ok)
         locate.assert_called_once()

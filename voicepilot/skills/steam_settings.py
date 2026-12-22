@@ -60,44 +60,6 @@ def _page_navigation(blob: str) -> bool:
     return "setting" not in blob and bool(_PAGE_NAV.search(blob or ""))
 
 
-def looks_like_setting(goal: str) -> bool:
-    """True when the request names a catalog tab, control, or known Steam setting."""
-    blob = _norm(goal)
-    if not blob:
-        return False
-    if _page_navigation(blob):
-        return False
-    matched = match_request(goal)
-    if matched:
-        tab = (matched.get("tab") or "").lower()
-        page_tab = tab in ("home", "library", "store", "downloads", "friends", "friends & chat")
-        if not (matched.get("kind") == "open" and page_tab and "setting" not in blob):
-            return True
-    if re.search(r"\b(customization|startup movie|wake movie|screensaver|bluetooth|steam cloud|"
-                 r"game recording|remote play|notification)\b", blob):
-        return True
-    catalog = steamdom.load_catalog().get("tabs") or []
-    for tab in catalog:
-        label = _norm(tab.get("label") or "")
-        if label and len(label) >= 4 and re.search(rf"\b{re.escape(label)}\b", blob):
-            if label in ("home", "library", "store", "downloads", "friends") and "setting" not in blob:
-                continue
-            return True
-        for control in tab.get("controls") or []:
-            name = _norm(control.get("label") or "")
-            if not name or name in _GENERIC:
-                continue
-            if name in _PAGE_TAB_NAMES and "setting" not in blob:
-                continue
-            if control.get("role") != "radio" and len(name) < 8:
-                continue
-            if len(name) < 4:
-                continue
-            if re.search(rf"\b{re.escape(name)}\b", blob):
-                return True
-    return False
-
-
 def match_request(goal: str) -> dict | None:
     """Pick tab/control/value from catalog labels. None if the match is not unique."""
     blob = _norm(goal)
@@ -298,24 +260,23 @@ def _wanted(goal: str) -> tuple[str, str]:
     return ("set" if value else "flip"), value
 
 
-def _pick_tab(goal: str, use_gpu: bool) -> str:
+def _pick_tab(goal: str) -> str:
     catalog = steamdom.load_catalog().get("tabs") or []
     names = [t["label"] for t in catalog]
-    data = llm.chat(llm.action_model(), [
+    data = llm.json_call([
         {"role": "system", "content":
          "Pick the Steam settings tab where the user's request is done. Each line is "
          "'Tab: sections | controls'. Think about meaning, not exact words (e.g. boot screen = startup "
          "movie, screen saver, sleep). JSON only."},
         {"role": "user", "content": f"Request: {goal}\n\nTabs:\n{steamdom.catalog_summary()}"},
-    ], {"type": "object", "properties": {"tab": {"type": "string", "enum": names}}, "required": ["tab"]},
-        use_gpu, timeout=40, num_predict=30)
+    ], {"type": "object", "properties": {"tab": {"type": "string", "enum": names}}, "required": ["tab"]}, timeout=40, num_predict=30, role="quick")
     return str(data.get("tab") or "")
 
 
-def _pick_control(goal: str, tab: str, use_gpu: bool) -> tuple[str, str, str]:
+def _pick_control(goal: str, tab: str) -> tuple[str, str, str]:
     lines = [line for line in steamdom.catalog_lines() if line.split(" | ", 1)[0] == tab]
     numbered = "\n".join(f"{i}: {line.split(' | ', 1)[1]}" for i, line in enumerate(lines))
-    data = llm.chat(llm.action_model(), [
+    data = llm.json_call([
         {"role": "system", "content":
          "Pick the control for the user's request on this Steam settings tab and how to change it. "
          "Lines are 'section | kind label' or 'section | choice of: options'. "
@@ -325,7 +286,7 @@ def _pick_control(goal: str, tab: str, use_gpu: bool) -> tuple[str, str, str]:
         {"role": "user", "content": f"Request: {goal}\nTab: {tab}\n{numbered}"},
     ], {"type": "object", "properties": {
         "line": {"type": "integer"}, "change": {"type": "string", "enum": CHANGES}, "value": {"type": "string"}},
-        "required": ["line", "change", "value"]}, use_gpu, timeout=40, num_predict=60)
+        "required": ["line", "change", "value"]}, timeout=40, num_predict=60, role="quick")
     try:
         index = int(data.get("line", -1))
     except (TypeError, ValueError):
@@ -378,7 +339,7 @@ def _radio_on(snap: dict, label: str) -> dict | None:
     return None
 
 
-def _pick_radio(goal: str, radios: list[dict], value: str, use_gpu: bool) -> dict | None:
+def _pick_radio(goal: str, radios: list[dict], value: str) -> dict | None:
     target = _best(radios, value)
     if target is not None:
         return target
@@ -386,13 +347,12 @@ def _pick_radio(goal: str, radios: list[dict], value: str, use_gpu: bool) -> dic
     if not names or not value:
         return None
     try:
-        data = llm.chat(llm.action_model(), [
+        data = llm.json_call([
             {"role": "system", "content":
              "Pick the Steam settings choice the user meant. Speech recognition may have misheard the name. "
              "JSON only."},
             {"role": "user", "content": f"Request: {goal}\nWanted: {value}\nOptions: {names}"},
-        ], {"type": "object", "properties": {"option": {"type": "string", "enum": names}}, "required": ["option"]},
-            use_gpu, timeout=30, num_predict=30)
+        ], {"type": "object", "properties": {"option": {"type": "string", "enum": names}}, "required": ["option"]}, timeout=30, num_predict=30, role="quick")
     except Exception:  # noqa: BLE001
         log.exception("steam setting: choice pick failed")
         return None
@@ -406,7 +366,7 @@ def _state(item: dict) -> str:
 
 
 def _apply_choice(snap: dict, section: str, change: str, value: str, goal: str = "",
-                  tab: str = "", nested: str = "", use_gpu: bool = False) -> tuple[bool, str]:
+                  tab: str = "", nested: str = "") -> tuple[bool, str]:
     token = current_token()
     radios = [i for i in snap["items"] if i["role"] == "radio"]
     current = next((i for i in radios if i.get("on")), None)
@@ -414,7 +374,7 @@ def _apply_choice(snap: dict, section: str, change: str, value: str, goal: str =
         same = [i for i in radios if not i.get("on") and i.get("section") == (current or {}).get("section")]
         target = (same or [i for i in radios if not i.get("on")] or [None])[0]
     else:
-        target = _pick_radio(goal or value, radios, value, use_gpu)
+        target = _pick_radio(goal or value, radios, value)
     if target is None:
         return False, f"I couldn't find “{value}” there."
     label = target.get("label") or value
@@ -454,7 +414,7 @@ def _apply_choice(snap: dict, section: str, change: str, value: str, goal: str =
     return False, f"Steam didn't accept “{label}”."
 
 
-def _apply_dropdown(item: dict, change: str, value: str, goal: str, use_gpu: bool) -> tuple[bool, str]:
+def _apply_dropdown(item: dict, change: str, value: str, goal: str) -> tuple[bool, str]:
     before = item.get("value") or ""
     steamdom.act(item["id"])
     time.sleep(0.5)
@@ -468,11 +428,10 @@ def _apply_dropdown(item: dict, change: str, value: str, goal: str, use_gpu: boo
         target = _best(options, value)
         if target is None:
             names = [o["label"] for o in options if o["label"].lower() != "cancel"]
-            data = llm.chat(llm.action_model(), [
+            data = llm.json_call([
                 {"role": "system", "content": "Pick the option that matches the request. JSON only."},
                 {"role": "user", "content": f"Request: {goal}\nOptions: {names}"},
-            ], {"type": "object", "properties": {"option": {"type": "string", "enum": names}}, "required": ["option"]},
-                use_gpu, timeout=30, num_predict=30)
+            ], {"type": "object", "properties": {"option": {"type": "string", "enum": names}}, "required": ["option"]}, timeout=30, num_predict=30, role="quick")
             target = next((o for o in options if o["label"] == data.get("option")), None)
     if target is None:
         steamdom.choose("Cancel")
@@ -506,12 +465,7 @@ def _apply_slider(item: dict, value: str) -> tuple[bool, str]:
     return True, f"{item['label']}: {item.get('value')} → {after.get('value') or target:g}." if isinstance(target, float) else "Done."
 
 
-def apply_resolved(goal: str, matched: dict, use_gpu: bool) -> tuple[bool, str]:
-    """Apply a catalog match that was already resolved (cache replay or string match)."""
-    return change(goal, use_gpu, matched=matched)
-
-
-def change(goal: str, use_gpu: bool, matched: dict | None = None) -> tuple[bool, str]:
+def change(goal: str, matched: dict | None = None) -> tuple[bool, str]:
     token = current_token()
     progress = current_progress()
     if not steamdom.available():
@@ -533,9 +487,9 @@ def change(goal: str, use_gpu: bool, matched: dict | None = None) -> tuple[bool,
         line = ""
         log.info("steam setting match: %r -> %s", goal, matched)
     else:
-        tab = _pick_tab(goal, use_gpu)
+        tab = _pick_tab(goal)
         token.check()
-        line, how, value = _pick_control(goal, tab, use_gpu)
+        line, how, value = _pick_control(goal, tab)
         matched = None
         log.info("steam setting: %r -> tab=%s line=%r change=%s value=%r", goal, tab, line, how, value)
     token.check()
@@ -550,11 +504,11 @@ def change(goal: str, use_gpu: bool, matched: dict | None = None) -> tuple[bool,
     snap = steamdom.snapshot()
     if matched:
         show(3, f"Changing {(matched.get('label') or matched.get('value') or tab)[:40]}")
-        ok, message = _apply_matched(snap, matched, goal, use_gpu)
+        ok, message = _apply_matched(snap, matched, goal)
         if not ok:
             steamdom.restore_settings(tab, nested)
             snap = steamdom.snapshot()
-            ok, message = _apply_matched(snap, matched, goal, use_gpu)
+            ok, message = _apply_matched(snap, matched, goal)
         if ok and matched.get("wake"):
             wake = _ensure_wake_movie()
             if wake:
@@ -569,7 +523,7 @@ def change(goal: str, use_gpu: bool, matched: dict | None = None) -> tuple[bool,
         snap = steamdom.snapshot()
     show(3, f"Changing {what.split(' ', 1)[-1][:40]}")
     if what.startswith("choice of:"):
-        return _apply_choice(snap, section, how, value, goal, tab, nest, use_gpu)
+        return _apply_choice(snap, section, how, value, goal, tab, nest)
     kind, label = what.split(" ", 1)
     item = _best([i for i in snap["items"] if (i.get("section") or "") == section] or snap["items"], label)
     if item is None:
@@ -578,22 +532,22 @@ def change(goal: str, use_gpu: bool, matched: dict | None = None) -> tuple[bool,
         item = _best([i for i in snap["items"] if (i.get("section") or "") == section] or snap["items"], label)
     if item is None:
         return False, f"I couldn't find “{label}” on the {tab} page."
-    ok, message = _apply_item(item, kind, how, value, goal, use_gpu)
+    ok, message = _apply_item(item, kind, how, value, goal)
     if not ok:
         steamdom.restore_settings(tab, nest)
         snap = steamdom.snapshot()
         item = _best(snap["items"], label)
         if item is not None:
-            ok, message = _apply_item(item, kind, how, value, goal, use_gpu)
+            ok, message = _apply_item(item, kind, how, value, goal)
     return ok, message
 
 
-def _apply_matched(snap: dict, matched: dict, goal: str, use_gpu: bool) -> tuple[bool, str]:
+def _apply_matched(snap: dict, matched: dict, goal: str) -> tuple[bool, str]:
     kind, label, how, value = matched["kind"], matched["label"], matched["change"], matched["value"]
     section = matched.get("section") or ""
     tab, nested = matched.get("tab") or "", matched.get("nested") or ""
     if kind == "choice":
-        return _apply_choice(snap, section, how, value or label, goal, tab, nested, use_gpu)
+        return _apply_choice(snap, section, how, value or label, goal, tab, nested)
     item = _best([i for i in snap["items"] if (i.get("section") or "") == section] or snap["items"], label)
     if item is None:
         item = _best(snap["items"], label)
@@ -604,7 +558,7 @@ def _apply_matched(snap: dict, matched: dict, goal: str, use_gpu: bool) -> tuple
             item = _best(snap["items"], label)
     if item is None:
         return False, f"I couldn't find “{label}” on the {matched['tab']} page."
-    ok, message = _apply_item(item, kind, how, value, goal, use_gpu)
+    ok, message = _apply_item(item, kind, how, value, goal)
     if ok:
         return ok, message
     if tab:
@@ -612,11 +566,11 @@ def _apply_matched(snap: dict, matched: dict, goal: str, use_gpu: bool) -> tuple
         snap = steamdom.snapshot()
         item = _best(snap["items"], label)
         if item is not None:
-            return _apply_item(item, kind, how, value, goal, use_gpu)
+            return _apply_item(item, kind, how, value, goal)
     return ok, message
 
 
-def _apply_item(item: dict, kind: str, how: str, value: str, goal: str, use_gpu: bool) -> tuple[bool, str]:
+def _apply_item(item: dict, kind: str, how: str, value: str, goal: str) -> tuple[bool, str]:
     label = item.get("label") or ""
     if _FORBIDDEN.search(label):
         return False, f"I won't press “{label}” by voice; please do that one yourself."
@@ -642,7 +596,7 @@ def _apply_item(item: dict, kind: str, how: str, value: str, goal: str, use_gpu:
                 ok = bool(after.get("on")) == want
         return ok, (f"{label}: {'on' if want else 'off'}." if ok else f"Steam didn't change {label}.")
     if kind == "dropdown":
-        return _apply_dropdown(item, how, value, goal, use_gpu)
+        return _apply_dropdown(item, how, value, goal)
     if kind == "slider":
         return _apply_slider(item, value)
     steamdom.act(item["id"])

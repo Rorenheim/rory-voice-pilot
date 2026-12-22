@@ -1,207 +1,111 @@
-"""Ollama client. Streams every answer so a cancelled task stops generation at once.
+"""The one gateway to language models: which model answers, on this PC or in the cloud, and what happens when it can't.
 
-Memory policy: the text model stays loaded for config "llm_keep_alive" (3 min) after the
-last call, so follow-up commands skip the load. The vision model is loaded only by the
-screen agent and unloaded when its task ends. release_all() drops everything."""
+Callers name a role, not a model:
+  agent   planning, checking and wording answers; the user's agent model, or the larger desktop one when it fits
+  quick   small text jobs (picking a name from a list); the quick-commands model
+  eyes    looking at a screenshot; the agent's model when it can see, else the vision model
+A cloud provider takes a call when the user's cloud settings allow that role (see in_cloud). When it fails and
+"fall back to the local model" is on, the same call runs here, and so do the next ones until it is worth another try.
 
+Every local answer is streamed, so cancelling a task stops the generation at once. Models stay loaded for
+"llm_keep_alive" after the last call; release_all() drops them.
+"""
+
+from __future__ import annotations
+
+import copy
 import json
 import logging
 import re
+import threading
+import urllib.error
 import urllib.request
 
-from voicepilot.core import config
-from voicepilot.skills import games
 from voicepilot.control import session
+from voicepilot.core import config, health
+from voicepilot.core.tasks import abandonable, current_token
+from voicepilot.skills import games
 
 log = logging.getLogger("voicepilot")
+DEFAULT = "qwen3.5:4b"
+CLOUD = "cloud model"  # its name in core/health.py
+CTX = 8192        # one context size for everything the agent's model does: Ollama reloads a model when this changes
+QUICK_CTX = 4096  # the quick model, when it is a different one
+_task_model: str | None = None  # set per task by choose(): a bigger model on the desktop when no game runs
 
-def _post(path: str, body: dict, timeout: float) -> dict:
+
+class ModelError(RuntimeError):
+    """No model could answer; the text says why, in words for the user."""
+
+
+# ---- which model -------------------------------------------------------------------------------------------
+def _setting(name: str) -> str:
+    return str(config.load().get(name) or "").strip()
+
+
+def action_model() -> str:
+    return _setting("llm_model") or DEFAULT
+
+
+def vision_model() -> str:
+    return _setting("vision_model") or DEFAULT
+
+
+def agent_model() -> str:
+    return _setting("agent_model") or vision_model()
+
+
+def current() -> str:
+    """The agent's model for the task that is running."""
+    return _task_model or agent_model()
+
+
+def use(name: str | None) -> None:
+    global _task_model
+    _task_model = name
+
+
+def choose(snap: dict) -> None:
+    """Per task: the bigger model on the desktop when it fits, the small one next to a game."""
+    big = _setting("agent_model_desktop")
+    if big and not snap.get("running_game") and snap.get("session") != "gamescope":
+        from voicepilot.core import hardware
+
+        use(big if hardware.fits(big) else None)
+    else:
+        use(None)
+
+
+def for_role(role: str) -> str:
+    if role == "quick":
+        return action_model()
+    if role == "eyes" and not can_see(current()):
+        return vision_model()
+    return current()
+
+
+def _on_gpu(name: str, pictures: bool = False) -> bool:
     cfg = config.load()
-    request = urllib.request.Request(
-        cfg["ollama_url"].rstrip("/") + path,
-        data=json.dumps(body).encode("utf-8"),
-        headers={"Content-Type": "application/json"},
-        method="POST",
-    )
-    with urllib.request.urlopen(request, timeout=timeout) as response:
-        return json.loads(response.read().decode("utf-8"))
+    mode = str(cfg.get("inference") or "auto")
+    if mode != "auto":
+        return mode != "cpu"
+    try:  # auto: next to a game only if there is enough memory for both
+        from voicepilot.core import hardware
+
+        if not games.running():
+            return True
+        # Looking at a menu happens while the game waits, so the user may lend the card to it for a moment.
+        return bool(pictures and cfg.get("vision_gpu_in_game")) or hardware.fits(name, in_game=True)
+    except Exception:  # noqa: BLE001
+        return True
 
 
-def _json_from_text(text: str) -> str:
-    """Pull the last JSON object out of leftover thinking, if the model hid the answer there."""
-    blob = re.sub(r"</?think>", "", text or "", flags=re.I)
-    start = blob.rfind("{")
-    end = blob.rfind("}")
-    if start < 0 or end <= start:
-        return ""
-    candidate = blob[start:end + 1].strip()
-    try:
-        data = json.loads(candidate)
-    except json.JSONDecodeError:
-        return ""
-    return candidate if isinstance(data, dict) else ""
-
-
-def _stream(body: dict, timeout: float) -> tuple[str, str, str]:
-    """POST /api/chat with stream=true. Returns (content, thinking, done_reason).
-    Closing the response (on cancel) makes Ollama stop generating."""
-    from voicepilot.core.tasks import current_token
-
-    token = current_token()
-    token.check()
-    cfg = config.load()
-    request = urllib.request.Request(
-        cfg["ollama_url"].rstrip("/") + "/api/chat",
-        data=json.dumps(dict(body, stream=True)).encode("utf-8"),
-        headers={"Content-Type": "application/json"},
-        method="POST",
-    )
-    content, thinking, reason = [], [], ""
-    response = urllib.request.urlopen(request, timeout=timeout)
-    remove = token.on_cancel(response.close)
-    try:
-        for line in response:
-            token.check()
-            if not line.strip():
-                continue
-            part = json.loads(line)
-            message = part.get("message") or {}
-            content.append(message.get("content") or "")
-            thinking.append(message.get("thinking") or "")
-            if part.get("done"):
-                reason = part.get("done_reason") or ""
-                break
-    except (OSError, ValueError):
-        token.check()  # a cancel closed the stream: raise Cancelled, not a network error
-        raise
-    finally:
-        remove()
-        response.close()
-    return "".join(content), "".join(thinking), reason
-
-
-def keep_alive_for(model: str) -> str | int:
-    cfg = config.load()
-    if model and model == str(cfg.get("vision_model") or "") and model not in (action_model(), agent_model()):
-        return "2m"  # between screen-agent steps; the agent unloads it when the task ends
-    return cfg.get("llm_keep_alive", "3m")
-
-
-TEXT_CTX = 4096  # one context size for the text model: Ollama reloads it if this changes
-
-
-def _options(model: str, use_gpu: bool, num_ctx: int) -> dict:
-    """Load-relevant options. They must match between calls or Ollama reloads the model."""
-    if model == agent_model():
-        from voicepilot.agent.model import CTX
-
-        num_ctx = CTX  # one size for every role sharing this model, so it loads once
-    elif model == action_model():
-        num_ctx = TEXT_CTX
-    options = {"temperature": 0, "num_ctx": int(num_ctx)}
-    if not use_gpu:
-        options["num_gpu"] = 0  # every layer on the CPU; VRAM untouched
-        options["num_thread"] = int(config.load()["cpu_threads_in_game"])
+def _options(name: str, pictures: bool = False) -> dict:
+    """What decides how a model is loaded. The same for every call to it, or Ollama loads it again."""
+    options = {"temperature": 0, "num_ctx": CTX if name in (current(), agent_model(), vision_model()) else QUICK_CTX}
+    if not _on_gpu(name, pictures):
+        options.update(num_gpu=0, num_thread=int(config.load().get("cpu_threads_in_game") or 6))
     return options
-
-
-def prewarm(use_gpu: bool) -> None:
-    """Load the text model in the background while the user is still speaking."""
-    import threading
-
-    model = action_model()
-    body = {"model": model, "keep_alive": keep_alive_for(model),
-            "options": _options(model, use_gpu, TEXT_CTX)}
-
-    def run():
-        try:
-            _post("/api/generate", body, 60)
-        except Exception as exc:  # warming is best effort
-            log.debug("llm prewarm failed: %s", exc)
-
-    threading.Thread(target=run, daemon=True, name="llm-prewarm").start()
-
-
-def chat(model: str, messages: list[dict], schema: dict, use_gpu: bool, timeout: float = 120,
-         keep_alive: int | str | None = None, num_ctx: int = 2048, num_predict: int = 1536,
-         attempts: int = 2) -> dict:
-    from voicepilot import cloud
-
-    if cloud.takes(images=any(m.get("images") for m in messages)):
-        try:
-            return cloud.json_call(messages, schema, num_predict=num_predict, timeout=timeout)
-        except cloud.CloudError as error:
-            if not cloud.fallback_local():
-                raise RuntimeError(str(error)) from error
-            log.warning("cloud call failed, using the local model: %s", error)
-    body = {
-        "model": model,
-        "messages": messages,
-        "format": schema,
-        "think": False,
-        "keep_alive": keep_alive_for(model) if keep_alive is None else keep_alive,
-        "options": _options(model, use_gpu, num_ctx),
-    }
-    if model != action_model():
-        num_predict = max(int(num_predict), 1024)  # some vision models think first even with think=false
-    body["options"]["num_predict"] = int(num_predict)  # some models still "think" first; keep that bounded
-    log.info("llm: model=%s gpu=%s keep_alive=%s", model, use_gpu, body["keep_alive"])
-    content = ""
-    for _attempt in range(max(1, int(attempts))):
-        raw, thinking, reason = _stream(body, timeout)
-        raw, thinking = raw.strip(), thinking.strip()
-        content = re.sub(r"<think>.*?</think>", "", raw, flags=re.S | re.I).strip()
-        if not content or content == "{}":
-            content = _json_from_text(raw) or _json_from_text(thinking) or _json_from_text(raw + "\n" + thinking)
-        if content and content != "{}":
-            break
-        log.warning("llm gave an empty answer (%s); retrying", reason)
-    if not content or content == "{}":
-        raise RuntimeError("the language model gave an empty answer")
-    try:
-        data = json.loads(content)
-    except json.JSONDecodeError:
-        log.warning("llm returned bad JSON: %s", content[:300])
-        recovered = {}
-        for key in ("action", "game", "text", "goal", "app", "target", "contact", "key", "scene", "reason"):
-            found = re.search(rf'"{key}"\s*:\s*"([^"]*)"', content)
-            if found:
-                recovered[key] = found.group(1)
-        for key in ("x", "y", "x2", "y2", "amount"):
-            found = re.search(rf'"{key}"\s*:\s*(-?\d+)', content)
-            if found:
-                recovered[key] = int(found.group(1))
-        if recovered.get("action"):
-            return recovered
-        summary = re.search(r'"summary"\s*:\s*"(.*)', content, re.S)
-        if summary:
-            text = summary.group(1)
-            text = text.rsplit('"', 1)[0] if text.endswith('"') or '",' in text[-4:] else text
-            text = text.replace('\\"', '"').replace("\\n", " ").strip()
-            if text:
-                return {"summary": text}
-        raise RuntimeError("the language model gave an unreadable answer")
-    return data if isinstance(data, dict) else {}
-
-
-def unload(model: str) -> None:
-    """Make sure a model is out of memory (used when a run is cancelled mid-way)."""
-    if not model:
-        return
-    try:
-        _post("/api/generate", {"model": model, "keep_alive": 0}, 10)
-    except Exception:
-        pass
-
-
-def release_all() -> None:
-    """Drop every model Rory uses (Rory switched off, or a game needs the memory)."""
-    cfg = config.load()
-    for model in {str(cfg.get(k) or "").strip() for k in ("llm_model", "vision_model", "agent_model")}:
-        unload(model)
-
-
-unload_all = release_all
 
 
 def constrained() -> bool:
@@ -210,120 +114,260 @@ def constrained() -> bool:
         return True
     try:
         return session.session() == "gamescope"
-    except Exception:
+    except Exception:  # noqa: BLE001
         return False
 
 
-def agent_model() -> str:
-    """Multi-step, screen and repair work: the stronger (vision) model the user picked."""
-    cfg = config.load()
-    return str(cfg.get("agent_model") or cfg.get("vision_model") or action_model())
+# ---- asking ------------------------------------------------------------------------------------------------
+_cloud_settings: dict = {}
 
 
-def vision_model() -> str:
-    """Screenshot looks only. Kept off the 4B action path."""
-    cfg = config.load()
-    return str(cfg.get("vision_model") or "qwen3.5:4b")
+def in_cloud(messages: list[dict], tools: list[dict] | None = None, schema: dict | None = None, num_predict: int = 700,
+             timeout: float = 120, role: str = "agent") -> dict | None:
+    """The turn from the cloud model. None: this one is for the local model (nothing set up, the user's settings keep
+    this kind of call here, or the cloud model is down and may be stood in for)."""
+    global _cloud_settings
+    from voicepilot import cloud
 
-
-_sees: dict[str, bool] = {}
-
-
-def can_see(model: str) -> bool:
-    """Whether Ollama says this model takes pictures."""
-    if model not in _sees:
-        import json as _json
-        import urllib.request as _url
-
-        request = _url.Request(config.load()["ollama_url"].rstrip("/") + "/api/show", _json.dumps({"model": model}).encode(),
-                               {"Content-Type": "application/json"})
-        try:
-            with _url.urlopen(request, timeout=3) as response:
-                _sees[model] = "vision" in (_json.load(response).get("capabilities") or [])
-        except Exception:  # noqa: BLE001 - not known now: ask again next time
-            return False
-    return _sees[model]
-
-
-def installed_models() -> list[str]:
-    import json as _json
-    import urllib.request as _url
-
+    pictures = any(m.get("images") for m in messages)
+    if not (cloud.takes(images=pictures) if pictures or role == "quick" else cloud.active()):
+        return None
+    if dict(cloud.settings()) != _cloud_settings:  # other settings, other chances
+        _cloud_settings = dict(cloud.settings())
+        health.clear(CLOUD)
+    if cloud.fallback_local() and not health.usable(CLOUD):
+        return None
     try:
-        with _url.urlopen(config.load()["ollama_url"].rstrip("/") + "/api/tags", timeout=3) as response:
-            return sorted(m["name"] for m in _json.load(response).get("models") or [])
-    except Exception:  # noqa: BLE001
-        return []
+        out = cloud.chat(messages, tools, schema, num_predict, timeout)
+    except cloud.CloudError as error:
+        health.failed(CLOUD, str(error))
+        if not cloud.fallback_local():
+            raise
+        log.info("using the local model for this turn")
+        return None
+    health.worked(CLOUD)
+    return out
 
 
-def action_model() -> str:
-    """Intent and planning stay on the small model."""
-    cfg = config.load()
-    return str(cfg.get("llm_model") or "qwen3.5:4b")
+def chat(messages: list[dict], tools: list[dict] | None = None, schema: dict | None = None, num_predict: int = 700,
+         timeout: float = 120, local: bool = False, role: str = "agent") -> dict:
+    """One model turn. Returns {"content": str, "tool_calls": [{"name", "arguments"}], "cut": bool}.
+    local=True keeps it on this PC, whatever the cloud settings say."""
+    out = None if local else in_cloud(messages, tools, schema, num_predict, timeout, role)
+    if out is not None:
+        return out
+    pictures = any(m.get("images") for m in messages)
+    name = for_role(role)
+    body = {"model": name, "messages": messages, "think": False,
+            "keep_alive": config.load().get("llm_keep_alive", "3m"),
+            "options": {**_options(name, pictures), "num_predict": int(num_predict)}}
+    if tools:
+        body["tools"] = tools
+    if schema:
+        body["format"] = schema
+    data = abandonable(_post, body, timeout, current_token())
+    message = data.get("message") or {}
+    from voicepilot.train import record
+
+    record.write(body, message)
+    return {"content": _answer_part(message), "tool_calls": _calls(message), "cut": data.get("done_reason") == "length"}
 
 
-PLAN_SCHEMA = {
-    "type": "object",
-    "properties": {
-        "steps": {"type": "array", "items": {"type": "string"}},
-    },
-    "required": ["steps"],
-}
+def json_call(messages: list[dict], schema: dict, num_predict: int = 500, local: bool = False, role: str = "agent",
+              timeout: float = 120) -> dict:
+    """A turn that must answer in JSON. {} when the model answered, but not with anything readable."""
+    from voicepilot import cloud
+    from voicepilot.cloud.convert import parse_json
+
+    out = chat(messages, schema=schema, num_predict=num_predict, timeout=timeout, local=local, role=role)
+    data = parse_json(out["content"])
+    if data is not None:
+        return data
+    log.warning("the model gave no readable answer (cut short: %s): %r", out.get("cut"), out["content"][:200])
+    if out.get("cut") or not out["content"]:  # it ran out of room, or thought instead of answering
+        out = chat(messages, schema=schema, num_predict=max(1024, num_predict * 3), timeout=timeout,
+                   local=local or cloud.fallback_local(), role=role)
+        data = parse_json(out["content"])
+    return data or {}
 
 
-def plan(goal: str, running: str, use_gpu: bool) -> list[str]:
-    """Write a short action list before any screenshot."""
-    data = chat(
-        action_model(),
-        [
-            {"role": "system", "content":
-             "Write a short action list for a PC voice assistant. "
-             "Return JSON {\"steps\": [\"...\", \"...\"]}. "
-             "Use 2 to 6 short steps. Last step is done. "
-             "Known Steam menus do not need screenshots: open settings, select Controller, open Library. "
-             "In a game, a step can be open the pause menu or select Options. "
-             f"Running game: {running or 'none'}"},
-            {"role": "user", "content": goal},
-        ],
-        PLAN_SCHEMA,
-        use_gpu,
-        timeout=45,
-        num_ctx=2048,
-        num_predict=200,
-    )
-    steps = []
-    for item in data.get("steps") or []:
-        text = str(item or "").strip()
-        if text:
-            steps.append(text)
-    return steps[:6]
+def _answer_part(message: dict) -> str:
+    """The answer without the thinking some models put around it, or hide it in."""
+    text = re.sub(r"<think>.*?</think>", "", message.get("content") or "", flags=re.S | re.I)
+    text = re.sub(r"</?think>", "", text, flags=re.I).strip()
+    if text or message.get("tool_calls"):
+        return text
+    thought = message.get("thinking") or ""
+    return thought[thought.rfind("{"):].strip() if "{" in thought else ""
 
 
-PICK_SCHEMA = {
-    "type": "object",
-    "properties": {"index": {"type": "integer"}},
-    "required": ["index"],
-}
+def _calls(message: dict) -> list[dict]:
+    calls = []
+    for call in message.get("tool_calls") or []:
+        fn = call.get("function") or {}
+        args = fn.get("arguments") or {}
+        if isinstance(args, str):
+            try:
+                args = json.loads(args)
+            except ValueError:
+                args = {}
+        calls.append({"name": fn.get("name", ""), "arguments": args if isinstance(args, dict) else {}})
+    return calls
 
 
-def pick_game(said: str, options: list[dict], use_gpu: bool) -> int:
+def pick_game(said: str, options: list[dict]) -> int:
     """Index into options of the game the user meant, or -1."""
-    cfg = config.load()
     listing = "\n".join(f"{i}: {g['name']}" for i, g in enumerate(options))
-    data = chat(
-        cfg["llm_model"],
-        [
-            {"role": "system", "content": "Pick the game the user meant from the numbered list. "
-             "Speech recognition may have misheard the name. Choose the closest match. "
-             "Answer -1 only if none of the names are related."},
-            {"role": "user", "content": f"User said: {said}\n\n{listing}"},
-        ],
-        PICK_SCHEMA,
-        use_gpu,
-        timeout=60,
-    )
+    data = json_call(
+        [{"role": "system", "content": "Pick the game the user meant from the numbered list. "
+          "Speech recognition may have misheard the name. Choose the closest match. "
+          "Answer -1 only if none of the names are related."},
+         {"role": "user", "content": f"User said: {said}\n\n{listing}"}],
+        {"type": "object", "properties": {"index": {"type": "integer"}}, "required": ["index"]},
+        num_predict=20, role="quick", timeout=60)
     try:
         index = int(data.get("index", -1))
     except (TypeError, ValueError):
         return -1
     return index if 0 <= index < len(options) else -1
+
+
+# ---- Ollama ------------------------------------------------------------------------------------------------
+def _request(path: str, body: dict | None, timeout: float):
+    url = config.load()["ollama_url"].rstrip("/") + path
+    return urllib.request.urlopen(urllib.request.Request(
+        url, data=None if body is None else json.dumps(body).encode(), headers={"Content-Type": "application/json"}),
+        timeout=timeout)
+
+
+def _post(body: dict, timeout: float, token=None) -> dict:
+    """/api/chat, streamed and put back together. Closing the connection (on cancel) stops the generation."""
+    token = token or current_token()
+    try:
+        response = _request("/api/chat", {**body, "stream": True}, timeout)
+    except urllib.error.HTTPError as error:
+        refused = _refused(error, body["model"])
+        if error.code != 400 or not isinstance(body.get("format"), dict):
+            raise refused from error
+        # A schema it can't turn into a grammar. Leave out the one choice it names and ask again; if it names none,
+        # plain JSON still answers, and the callers check what comes back.
+        return _post({**body, "format": _without_refused(body["format"], str(refused)) or "json"}, timeout, token)
+    except TimeoutError as error:
+        raise ModelError("the local model took too long to answer") from error
+    except OSError as error:
+        raise ModelError("the local model isn't running. Start Ollama, or pick a cloud model in Settings") from error
+    text, thinking, calls, reason = [], [], [], ""
+    remove = token.on_cancel(response.close)
+    try:
+        for line in response:
+            token.check()
+            if not line.strip():
+                continue
+            part = json.loads(line)
+            if part.get("error"):
+                raise ModelError(f"the local model stopped: {str(part['error'])[:300]}")
+            message = part.get("message") or {}
+            text.append(message.get("content") or "")
+            thinking.append(message.get("thinking") or "")
+            calls += message.get("tool_calls") or []
+            if part.get("done"):
+                reason = part.get("done_reason") or ""
+                break
+    except TimeoutError as error:
+        raise ModelError("the local model took too long to answer") from error
+    except (OSError, ValueError, AttributeError) as error:
+        token.check()  # a cancel closed the connection: that is Cancelled, not an error
+        raise ModelError("the connection to the local model broke off") from error
+    finally:
+        remove()
+        response.close()
+    return {"message": {"content": "".join(text), "thinking": "".join(thinking), "tool_calls": calls},
+            "done_reason": reason}
+
+
+def _refused(error: urllib.error.HTTPError, name: str) -> ModelError:
+    try:
+        text = error.read().decode("utf-8", "replace")
+        why = str(json.loads(text).get("error") or text)
+    except (ValueError, OSError, AttributeError):
+        why = ""
+    log.warning("ollama refused %s: %s %s", name, error.code, why[:600])
+    if error.code == 404:
+        return ModelError(f"the local model {name} isn't installed. Pick another one in Settings, or run: ollama pull {name}")
+    return ModelError(f"the local model didn't accept the request ({' '.join(why.split())[:300] or error.code})")
+
+
+def _without_refused(schema: dict, why: str) -> dict | None:
+    """The schema minus the "anyOf" choice (one tool, for the planner) that the error points to."""
+    found = re.search(r"#((?:/[^/\s:]+)*?)/anyOf/(\d+)", why)
+    if not found:
+        return None
+    schema = copy.deepcopy(schema)
+    at = schema
+    try:
+        for key in found.group(1).split("/")[1:]:
+            at = at[int(key)] if isinstance(at, list) else at[key]
+        gone = at["anyOf"].pop(int(found.group(2)))
+    except (KeyError, IndexError, TypeError, ValueError):
+        return None
+    if not at["anyOf"]:
+        return None
+    log.warning("left out of this plan, its schema was refused: %s",
+                ((gone.get("properties") or {}).get("tool") or {}).get("enum") or "one choice")
+    return schema
+
+
+# ---- loading and unloading ---------------------------------------------------------------------------------
+def prewarm() -> None:
+    """Load the agent's model in the background while the user is still speaking."""
+    from voicepilot import cloud
+
+    if cloud.active():
+        return
+    name = current()
+    body = {"model": name, "keep_alive": config.load().get("llm_keep_alive", "3m"), "options": _options(name)}
+
+    def run():
+        try:
+            _request("/api/generate", body, 60).read()
+        except Exception as exc:  # noqa: BLE001 - warming is best effort
+            log.debug("llm prewarm failed: %s", exc)
+
+    threading.Thread(target=run, daemon=True, name="llm-prewarm").start()
+
+
+def unload(name: str) -> None:
+    if not name:
+        return
+    try:
+        _request("/api/generate", {"model": name, "keep_alive": 0}, 10).read()
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def release_all() -> None:
+    """Drop every model Rory uses (Rory switched off, or a game needs the memory)."""
+    for name in {_setting(k) for k in ("llm_model", "vision_model", "agent_model", "agent_model_desktop")} | {current()}:
+        unload(name)
+
+
+_sees: dict[str, bool] = {}
+
+
+def can_see(name: str) -> bool:
+    """Whether Ollama says this model takes pictures."""
+    if name not in _sees:
+        try:
+            with _request("/api/show", {"model": name}, 3) as response:
+                _sees[name] = "vision" in (json.load(response).get("capabilities") or [])
+        except Exception:  # noqa: BLE001 - not known now: ask again next time
+            return False
+    return _sees[name]
+
+
+def installed_models() -> list[str]:
+    try:
+        with _request("/api/tags", None, 3) as response:
+            return sorted(m["name"] for m in json.load(response).get("models") or [])
+    except Exception:  # noqa: BLE001
+        return []

@@ -26,15 +26,15 @@ The game you're playing comes first. Rory shares a PC with a game, often on a TV
 
 `agent/entry.py` answers a few things in code, with no model: "stop", starting a fresh conversation, notes, reminders and help, and a yes or no to a waiting question. Everything else goes to the planner.
 
-`router/` is the older rule-based path. It now handles only blocked phrases, a message draft that waits for confirmation and a bare yes or no with nothing waiting, or every request if `agent_engine` is set to false.
+There is one path after that: `agent/steps.py` is the only planner and `skills/agent.py` the only screen agent. A capability does its work through an API or hands it to the screen agent; it never starts a second planner.
 
 ## The planner and the runner
 
 `agent/steps.py`. This is the part that decides how good Rory is, and it is built around one observation: a 4B model is good at saying *which* tools a request needs, and bad at being asked again after every step whether it is done.
 
-1. **Allow** (`allowed_tools`). Code decides which tools this request may use at all: the session (desktop or Game Mode), read-only tools for a question, and nothing with lasting effects unless it was asked for. A tool that isn't allowed isn't in the schema, so the model can't pick it.
-2. **Plan.** One model call returns `{"parts": [...], "steps": [{"tool", "args"}]}`. The JSON schema lists every allowed tool with its own argument types, so an unknown tool or argument can't be written. Three extra steps exist: `decide_next` (stop and plan again with what was found), `answer` and `ask_user`.
-3. **Check the plan.** Code turns down a step the request didn't ask for: a game nobody named, an action like "go offline" that isn't in the words, a new note where one should be added to, a text that depends on a look-up that hasn't run. What came before it still runs, and the rest is planned by itself.
+1. **Allow** (`allowed_tools`). Code decides which tools this request may use at all: the session (desktop or Game Mode), rules you taught it ("never send messages"), and which services are up. A tool that isn't allowed isn't in the schema, so the model can't pick it.
+2. **Plan.** One model call returns `{"kind", "parts": [...], "steps": [{"part", "tool", "args"}]}`: whether you want something done or only to know something, the separate things you asked for, and which of them each step does. The JSON schema lists every allowed tool with its own argument types, so an unknown tool or argument can't be written. Three extra steps exist: `decide_next` (stop and plan again with what was found), `answer` and `ask_user`.
+3. **Check the plan.** A step the request didn't ask for is turned down. A tool that may only run when it was asked for says so itself (`if_asked`, for example "wants Steam to go offline"), and the model answers that as one short yes-or-no question; most plans have no such step and skip it. Code turns down a game nobody named and holds back a text planned right after a look-up. None of this looks for English words in the request, so it works the same in other languages. What came before it still runs, and the rest is planned by itself.
 4. **Run.** Code runs the steps in order. A hiccup (a timeout, "not ready yet") is tried once more. Independent steps go on after a failure. Where a tool can read the real state back, it does.
 5. **Plan again** only for a reason: a step failed, `decide_next`, parts of the request with nothing done for them, or a check of the screen after clicking. There are limits on plans, repairs and actions.
 6. **Say** (`agent/say.py`). The reply is put together from the results by code: what was done, what failed and why. The model only words answers to questions. So "done" can't be made up; what can still go wrong is doing the wrong thing.
@@ -47,11 +47,17 @@ A cloud model plans with its own tool calls instead of the schema. Everything el
 
 Three layers:
 
-1. **Capabilities** (`capabilities/`): 80 tools, one per thing a person would say. These, and tools added through `voicepilot.sdk`, are the only ones the model is offered. Each declares a group, a JSON schema for its arguments and a permission (`read`, `reversible`, `sensitive`). A tool with several actions can list which only look (`reads`) and which must be approved (`asks`). [The list](tools.md) is written from the code.
-2. **Raw tools:** Steam, Gamescope, desktop, audio, notes. Capabilities call these depending on the session. A capability that can't work here returns `unsupported` with a reason, and Rory explains it.
+1. **Capabilities** (`capabilities/`): 80 tools, one per thing a person would say. These, and tools added through `voicepilot.sdk`, are the only ones the model is offered. Each declares a group, a JSON schema for its arguments and a permission (`read`, `reversible`, `sensitive`). A tool with several actions can list which only look (`reads`) and which must be approved (`asks`). Everything else the planner needs to know about a tool is declared with it too: when it may run (`if_asked`), what kind of tool it is (`traits`) and how to put its arguments right (`tidy`). [The list](tools.md) is written from the code.
+2. **Raw tools:** Steam, Gamescope, desktop, audio, notes. Capabilities call these depending on the session. A capability that can't work here says it is unavailable and why, and Rory explains it.
 3. **Backends:** two MCP servers I wrote (`integrations/steam_mcp`, `integrations/gamescope_mcp`), which run inside the service but also on their own for any MCP client; [kwin-mcp](https://pypi.org/project/kwin-mcp/) for the KDE desktop; PipeWire, BlueZ, NetworkManager, Chrome DevTools for the browser, evdev/uinput and libei for input.
 
-`integrations/mcp_bridge.py` watches over servers that run as their own process: they are started when needed, restarted with a growing pause, and a call that changes something is never sent twice after a lost connection. A result says `verified: true` (read back), `false` (it didn't stick) or `null` (accepted, but nothing reports it). Gamescope settings are read back from the feedback Gamescope itself publishes where there is one.
+Every call goes through `Tool.call()` and ends as one of five outcomes (`core/outcome.py`): **done**, **unverified** (it ran, but reading the state back doesn't show it), **unavailable** (the tool or its service isn't there; it is left out and the rest goes on), **declined** (a no, or something that doesn't exist; nothing works around it) or **failed** (marked `retry` when it was only a hiccup). The planner acts on the outcome alone, never on the wording. A tool that crashes is a failed step, not a failed request.
+
+`core/health.py` is the one record of which services are down. A service that fails is left alone for 2 s, then 10 s, then a minute, up to an hour, and each outage is one line in the log. A sign-in or a changed setting ends the wait. `api status` lists what is down under `services_down`.
+
+`core/llm.py` is the one way to a model: which model does what, the cloud and its fallback, GPU or CPU, and what an error means.
+
+`integrations/mcp_bridge.py` watches over servers that run as their own process: they are started when needed, restarted when they stop, and a call that changes something is never sent twice after a lost connection. A result says `verified: true` (read back), `false` (it didn't stick) or `null` (accepted, but nothing reports it). Gamescope settings are read back from the feedback Gamescope itself publishes where there is one.
 
 The rule behind the layers: use a real API first, the screen only for what no API covers. Reading Steam's state or setting a PipeWire route is faster and more reliable than finding a button. When the screen is needed (`ui_look`, `ui_click`), OCR (RapidOCR) reads it first, together with the accessibility tree on KDE. The vision model gets the screenshot only when neither finds the target. Every `ui_click` is followed by a check that something on screen changed.
 

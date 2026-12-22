@@ -84,7 +84,7 @@ class BluetoothTests(unittest.TestCase):
         self.assertTrue(t.needs_approval({"action": "pair"}))
         self.assertFalse(t.needs_approval({"action": "battery"}))
         self.assertIn("JBL Flip 6", engine._approval_text(t, {"action": "pair", "device": "JBL Flip 6"}))
-        self.assertEqual(steps._as_said("bluetooth", {"action": "pair"}, "pair a new device")["action"], "scan")
+        self.assertEqual(steps._tidy("bluetooth", {"action": "pair"}, "pair a new device")["action"], "scan")
         with SimWorld() as w, mock.patch.object(engine, "_wait_for_user", return_value={"yes": False}):
             self.assertFalse(run_step(engine.create("x", "test"), "bluetooth", action="pair", device="JBL Flip 6")["ok"])
             self.assertNotIn("JBL Flip 6", w.bluetooth)
@@ -133,7 +133,7 @@ class PerformanceTests(unittest.TestCase):
 
     def test_without_psutil(self):
         with mock.patch.object(performance, "sample", side_effect=ImportError):
-            self.assertTrue(performance.check()["unsupported"])
+            self.assertEqual(performance.check()["outcome"], "unavailable")
 
     def test_it_only_reads(self):
         self.assertEqual(capabilities.CAPS["performance"].permission, "read")

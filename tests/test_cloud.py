@@ -10,6 +10,8 @@ import unittest
 from unittest import mock
 
 from voicepilot import cloud
+from voicepilot.core import health
+from voicepilot.core import llm as model
 from voicepilot.cloud import anthropic_api, codex, convert, keys, openai_api
 from voicepilot.core import config
 
@@ -33,6 +35,8 @@ class Isolated(unittest.TestCase):
         ]
         for p in self.patches:
             p.start()
+        health.reset()
+        self.addCleanup(health.reset)
 
     def tearDown(self):
         for p in reversed(self.patches):
@@ -202,8 +206,6 @@ class Routing(Isolated):
         self.assertEqual(cloud.active(), "")
 
     def test_agent_model_uses_cloud_when_active(self):
-        from voicepilot.agent import model
-
         self._use_anthropic()
         reply = {"content": "", "tool_calls": [{"name": "open_app", "arguments": {}}]}
         with mock.patch.object(anthropic_api, "chat", return_value=reply) as fake, \
@@ -213,8 +215,6 @@ class Routing(Isolated):
         local.assert_not_called()
 
     def test_agent_model_falls_back_to_ollama(self):
-        from voicepilot.agent import model
-
         self._use_anthropic()
         with mock.patch.object(anthropic_api, "chat", side_effect=cloud.CloudError("down")), \
                 mock.patch.object(model, "abandonable", return_value={"message": {"content": "local"}}), \
@@ -222,26 +222,25 @@ class Routing(Isolated):
             self.assertEqual(model.chat(MSGS)["content"], "local")
 
     def test_no_fallback_raises(self):
-        from voicepilot.agent import model
-
         self._use_anthropic()
         config.update({"cloud": {"fallback_local": False}})
         with mock.patch.object(anthropic_api, "chat", side_effect=cloud.CloudError("down")):
             with self.assertRaises(cloud.CloudError):
                 model.chat(MSGS)
 
-    def test_llm_sends_only_image_calls_to_cloud(self):
-        from voicepilot.core import llm
-
+    def test_small_text_jobs_stay_local_unless_everything_is_cloud(self):
         self._use_anthropic()
-        with mock.patch.object(anthropic_api, "chat", return_value={"content": "{\"x\": 2}", "tool_calls": []}), \
-                mock.patch.object(llm, "_stream") as local:
-            self.assertEqual(llm.chat("m", MSGS, SCHEMA, True), {"x": 2})
+        here = {"message": {"content": "{\"x\": 5}"}}
+        text = [{"role": "user", "content": "text only"}]
+        with mock.patch.object(anthropic_api, "chat", return_value={"content": "{\"x\": 2}", "tool_calls": []}) as remote, \
+                mock.patch.object(model, "_post", return_value=here) as local:
+            self.assertEqual(model.json_call(MSGS, SCHEMA, role="quick"), {"x": 2})  # a screenshot
             local.assert_not_called()
-        with mock.patch.object(anthropic_api, "chat") as remote, \
-                mock.patch.object(llm, "_stream", return_value=("{\"x\": 5}", "", "stop")):
-            self.assertEqual(llm.chat("m", [{"role": "user", "content": "text only"}], SCHEMA, True), {"x": 5})
+            remote.reset_mock()
+            self.assertEqual(model.json_call(text, SCHEMA, role="quick"), {"x": 5})
             remote.assert_not_called()
+            config.update({"cloud": {"scope": "all"}})
+            self.assertEqual(model.json_call(text, SCHEMA, role="quick"), {"x": 2})
 
 
 if __name__ == "__main__":

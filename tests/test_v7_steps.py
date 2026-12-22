@@ -1,6 +1,7 @@
 """The plan runner on the simulated PC with a scripted planner: no real PC state, no model."""
 import isolate  # noqa: F401 - first: no personal settings, no cloud
 import json
+import re
 import unittest
 from unittest import mock
 
@@ -10,24 +11,32 @@ from voicepilot.bench.simworld import SimWorld
 from voicepilot.core.tasks import CancelToken
 
 
-def step(tool, **args):
-    return {"tool": tool, "args": args}
+def step(tool, part=None, **args):
+    return {"tool": tool, "args": args, **({"part": part} if part else {})}
 
 
 class Planner:
-    """model.json_call replacement: hands out plans in order; other JSON calls get a fixed answer."""
+    """llm.json_call replacement: hands out plans in order; other JSON calls get a fixed answer.
+    asked: whether the user asked for a step that must be asked for (True, False, or a function of the statement)."""
 
-    def __init__(self, *plans, answer="It is 50%.", achieved=True):
-        self.plans, self.prompts, self.schemas = list(plans), [], []
-        self.answer, self.achieved = answer, achieved
+    def __init__(self, *plans, answer="It is 50%.", achieved=True, kind="do", parts=("x",), asked=True, risky=False):
+        self.plans, self.prompts, self.schemas, self.doubts = list(plans), [], [], []
+        self.answer, self.achieved, self.kind, self.parts, self.risky = answer, achieved, kind, list(parts), risky
+        self.asked = asked if callable(asked) else lambda _statement: asked
 
-    def __call__(self, messages, schema, num_predict=500, local=False):
+    def __call__(self, messages, schema, num_predict=500, local=False, **_):
         props = schema["properties"]
         if "steps" in props:
             self.prompts.append(messages[-1]["content"])
             self.schemas.append(schema)
             made = self.plans.pop(0) if self.plans else []
-            return {"parts": ["x"], "steps": made}
+            return {"kind": self.kind, "parts": self.parts, "steps": made}
+        if "asked" in props:
+            listed = [line for line in messages[-1]["content"].splitlines() if re.match(r"\d+\. The user ", line)]
+            self.doubts += listed
+            return {"asked": [self.asked(line) for line in listed]}
+        if "risky" in props:
+            return {"risky": self.risky}
         if "achieved" in props:
             return {"achieved": self.achieved, "missing": "" if self.achieved else "the banner is still there"}
         return {"reply": self.answer}
@@ -36,7 +45,7 @@ class Planner:
 class StepsTests(unittest.TestCase):
     def go(self, request, *plans, world=None, answers=(), **kw):
         self.model = Planner(*plans, **kw)
-        with SimWorld(**(world or {})) as w, mock.patch("voicepilot.agent.model.json_call", self.model), \
+        with SimWorld(**(world or {})) as w, mock.patch("voicepilot.core.llm.json_call", self.model), \
                 mock.patch.object(steps, "RETRY_WAIT_S", 0), mock.patch.object(engine.time, "sleep"):
             ok, reply = steps.run(request, "test", CancelToken())
             for said in answers:
@@ -60,8 +69,9 @@ class StepsTests(unittest.TestCase):
 
     def test_a_skipped_part_is_noticed(self):
         w, ok, reply = self.go("mute the pc, open Dolphin and remind me in an hour to eat",
-                               [step("audio_mute", mute=True), step("app_open", name="Dolphin")],
-                               [step("reminder", action="set", text="eat", when="in an hour")])
+                               [step("audio_mute", part=1, mute=True), step("app_open", part=2, name="Dolphin")],
+                               [step("reminder", part=1, action="set", text="eat", when="in an hour")],
+                               parts=("mute the pc", "open Dolphin", "remind me in an hour to eat"))
         self.assertTrue(ok and w.muted and "Dolphin" in w.windows)
         self.assertEqual(len(w.reminders), 1)
         self.assertIn("eat", reply)
@@ -71,6 +81,60 @@ class StepsTests(unittest.TestCase):
                            [step("display_set", refresh=60)], [step("display_set", hdr=False)])
         self.assertTrue(ok)
         self.assertEqual(self.ran(w), ["display_set"])
+
+    def test_a_second_way_that_does_not_exist_here_is_not_a_failure(self):
+        w, ok, reply = self.go("turn hdr off", [step("display_set", part=1, hdr=False),
+                                                step("display_tune", part=1, setting="night_mode", value="off")])
+        self.assertTrue(ok, reply)
+        self.assertFalse(w.hdr)
+        self.assertNotIn("couldn't", reply)
+        self.assertEqual(len(self.model.prompts), 1)
+        w, ok, reply = self.go("turn hdr off and night mode on", [step("display_set", part=1, hdr=False),
+                               step("display_tune", part=2, setting="night_mode", value="on")], parts=("hdr off", "night mode on"), risky=True)
+        self.assertFalse(ok)  # another part: that one was not done
+        self.assertIn("couldn't", reply)
+
+    def test_a_tool_that_is_not_there_is_replaced_without_a_word(self):
+        w, ok, reply = self.go("night mode, or just hdr off", [step("display_tune", setting="night_mode", value="on")],
+                               [step("display_set", hdr=False)])
+        self.assertTrue(ok, reply)
+        self.assertEqual((w.hdr, "couldn't" in reply), (False, False))
+
+    def test_only_what_exists_in_this_session_is_offered(self):
+        def settings(session):
+            with SimWorld(session=session):
+                tool = next(t for t in steps.allowed_tools("turn hdr off", {}) if t.name == "display_tune")
+                return tool.params["setting"]["enum"]
+        self.assertNotIn("fake_hdr", settings("desktop"))
+        self.assertIn("fake_hdr", settings("gamescope"))
+
+    def test_a_part_that_was_not_skipped_after_all_is_no_failure(self):
+        w, ok, reply = self.go("compose a mail to noor@example.com, tell them I can come",
+                               [step("mail_draft", part=1, to="noor@example.com", body="I can come")], [step("mail_send")],
+                               parts=("compose a mail to noor@example.com", "tell them I can come"), asked=False)
+        self.assertTrue(ok, reply)
+        self.assertEqual((len(w.drafts), w.sent), (1, []))
+        self.assertNotIn("couldn't", reply)
+
+    def test_hdr_with_stray_punctuation(self):
+        w, ok, _ = self.go("turn hdr off", [step("display_tune", setting="hdr", value=": off")])
+        self.assertTrue(ok)
+        self.assertFalse(w.hdr)
+
+    def test_after_a_look_up_the_rest_is_still_done(self):
+        w, ok, _ = self.go("read the mail and save a note about it",
+                           [step("mail_open", part=1), step("decide_next", part=2, then="save a note")], [step("ui_look")],
+                           [step("note", action="create", title="Beta", text="Friday")], parts=("read the mail", "save a note"))
+        self.assertIn("Friday", str(w.notes))
+
+    def test_saying_it_is_done_does_not_do_it(self):
+        w, ok, reply = self.go("uh take a note, buy batteries", [step("answer", text="I've created the note.")],
+                               [step("note", action="create", text="buy batteries")])
+        self.assertTrue(ok)
+        self.assertIn("batteries", str(w.notes))
+        w, ok, reply = self.go("uh take a note, buy batteries", [step("answer", text="I've created the note.")], [], risky=True)
+        self.assertFalse(ok)
+        self.assertNotIn("created", reply)
 
     def test_a_brief_failure_is_tried_again(self):
         w, ok, _ = self.go("mute the pc", [step("audio_mute", mute=True)],
@@ -106,7 +170,7 @@ class StepsTests(unittest.TestCase):
         w, _, _ = self.go("start the game Alex is playing",
                           [step("audio_volume", percent=30), step("steam_friends"), step("decide_next", then="x")],
                           [step("audio_volume", percent=30), step("game_launch", game="Deadlock")])
-        self.assertEqual(self.ran(w).count("do_set_volume"), 1)
+        self.assertEqual(self.ran(w).count("volume_set"), 1)
 
     def test_absent_game_is_said_and_nothing_replaces_it(self):
         w, ok, reply = self.go("launch Cyberpunk 2077", [step("game_launch", game="Cyberpunk 2077")],
@@ -136,7 +200,7 @@ class StepsTests(unittest.TestCase):
 
     def test_a_question_after_an_action_is_answered_too(self):
         w, ok, reply = self.go("set the volume to 40 percent and then tell me which sound output is in use",
-                               [step("audio_volume", percent=40), step("audio_state")], answer="The TV is in use.")
+                               [step("audio_volume", percent=40), step("audio_state")], answer="The TV is in use.", kind="both")
         self.assertTrue(ok)
         self.assertIn("40%", reply)
         self.assertIn("The TV is in use.", reply)
@@ -153,13 +217,13 @@ class StepsTests(unittest.TestCase):
 
         token = CancelToken()
         token.set("test")
-        with SimWorld(), mock.patch("voicepilot.agent.model.json_call", Planner([step("windows")])):
+        with SimWorld(), mock.patch("voicepilot.core.llm.json_call", Planner([step("windows")])):
             with self.assertRaises(Cancelled):
                 steps.run("which windows are open", "test", token)
             self.assertEqual(engine.recent(1)[0]["status"], "cancelled")
 
     def test_question_is_answered_from_the_look_up(self):
-        w, ok, reply = self.go("how loud is it", [step("audio_state")])
+        w, ok, reply = self.go("how loud is it", [step("audio_state")], kind="ask")
         self.assertTrue(ok)
         self.assertEqual((reply, w.changed()), ("It is 50%.", []))
 
@@ -169,12 +233,11 @@ class StepsTests(unittest.TestCase):
                            [step("ui_click", target="Reject all")], world={"page": "news site"}, achieved=False)
         self.assertEqual(w.page, "news site rejected")
 
-    def test_a_disallowed_tool_is_not_in_the_schema(self):
-        self.go("how loud is it", [step("audio_state")])
-        offered = {v["properties"]["tool"]["enum"][0]
-                   for v in self.model.schemas[0]["properties"]["steps"]["items"]["anyOf"]}
-        self.assertIn("audio_state", offered)
-        self.assertFalse(offered & {"audio_volume", "game_launch", "steam_uninstall", "power"})
+    def test_a_question_changes_nothing(self):
+        w, ok, _ = self.go("wie laut ist es", [step("audio_volume", percent=80)], [step("audio_state")], kind="ask", asked=False)
+        self.assertTrue(ok)
+        self.assertEqual(w.changed(), [])
+        self.assertIn("not only to know something", self.model.doubts[0])
 
     def test_planner_garbage_is_an_honest_failure(self):
         w, ok, reply = self.go("mute the pc", [{"tool": "rm_rf", "args": {}}])
@@ -227,7 +290,7 @@ class StepsTests(unittest.TestCase):
     def test_a_choice_nobody_asked_for_is_planned_again(self):
         w, ok, _ = self.go("mute the sound and open the steam library",
                            [step("audio_mute", mute=True), step("steam_client", action="go_offline")],
-                           [step("audio_mute", mute=True), step("steam_page", page="library")])
+                           [step("audio_mute", mute=True), step("steam_page", page="library")], asked=False)
         self.assertTrue(ok)
         self.assertEqual((w.offline, w.muted), (False, True))
         offered = {v["properties"]["tool"]["enum"][0]
@@ -235,10 +298,20 @@ class StepsTests(unittest.TestCase):
         self.assertNotIn("steam_client", offered)
 
     def test_power_and_installs_must_be_asked_for(self):
-        tools = {t.name for t in steps.allowed_tools("open youtube", {}, 0)}
-        self.assertIn("web_open", tools)
-        self.assertFalse(tools & {"power", "steam_install", "steam_uninstall"})
-        self.assertIn("power", {t.name for t in steps.allowed_tools("shut down the pc", {}, 0)})
+        for bad in (step("power", action="shutdown"), step("steam_install", game="Hades II"), step("steam_uninstall", game="Hades")):
+            w, _, _ = self.go("öffne YouTube", [bad], [step("web_open", site="youtube")], asked=False)
+            self.assertIsNone(self.waiting, bad)
+            self.assertFalse({"power_action", "steam_install", "steam_uninstall"} & set(w.changed()), bad)
+
+    def test_nothing_that_must_be_asked_for_runs_without_an_answer(self):
+        with mock.patch("voicepilot.core.llm.json_call", side_effect=OSError("no model")):
+            bad = ("power", {"action": "shutdown"})
+            self.assertEqual(steps._not_asked_for("shut down", [bad, ("audio_state", {})]), [bad])
+
+    def test_what_has_no_condition_costs_no_model_call(self):
+        with mock.patch("voicepilot.core.llm.json_call") as call:
+            self.assertEqual(steps._not_asked_for("mute it", [("audio_mute", {"mute": True}), ("audio_state", {})]), [])
+            call.assert_not_called()
 
 
 class SayTests(unittest.TestCase):
@@ -265,61 +338,40 @@ class AfterTheFirstTestRun(unittest.TestCase):
     """General rules added for what the held-back tasks showed."""
 
     def test_json_cannot_run_into_a_short_value(self):
-        import re
-
         for bad in ("}}]}", "]}", '**x** "tool"', ""):
             self.assertIsNone(re.match(steps.SHORT_TEXT, bad), bad)
         for good in ("off", "60%", "Grüße", "[from the email]", "Hades: Part II"):
             self.assertIsNotNone(re.match(steps.SHORT_TEXT, good), good)
-
-    def test_the_parts_of_a_request_are_counted(self):
-        self.assertEqual(len(steps._parts_of("close the game, set the volume to 25 and remind me in an hour")), 3)
-        self.assertEqual(len(steps._parts_of("send Mika a message saying hi and open the door")), 1)
-        self.assertEqual(len(steps._parts_of("1440p and 120 hertz please")), 1)
-        self.assertEqual(steps._parts_of("make a note that says bring potions and put it on the screen"),
-                         ["make a note", "put it on the screen"])
 
     def test_nothing_is_added_to_a_note_without_text(self):
         with mock.patch.object(capabilities, "call") as call:
             self.assertFalse(capabilities._note("append", title="milk to my shopping note")["ok"])
             call.assert_not_called()
 
-    def test_adding_to_a_note_is_not_a_new_note(self):
-        create = {"action": "create"}
-        for said in ("add milk to my shopping note", "put charge the pad on the chores note"):
-            self.assertTrue(steps._unasked_choice("note", create, said), said)
-        for said in ("take a note to add milk", "add a note saying call home", "write this in a new note", "note that I park on level 2"):
-            self.assertFalse(steps._unasked_choice("note", create, said), said)
-
-    def test_a_steam_menu_opens_only_when_a_menu_was_asked_for(self):
-        for action in ("quick_access_menu", "steam_menu"):
-            self.assertTrue(steps._unasked_choice("steam_client", {"action": action}, "mute it and open the Steam library"))
-            self.assertFalse(steps._unasked_choice("steam_client", {"action": action}, "open the steam menu"))
-        self.assertFalse(steps._unasked_choice("steam_client", {"action": "quick_access_menu"}, "show quick access"))
-
-    def test_steam_client_is_offered_only_for_what_was_asked(self):
-        from voicepilot import capabilities
-        from voicepilot.agent import tools as registry
-        registry.load()
-        every = capabilities.for_groups(["steam"])
-
-        def offered(request):
-            return {t.name: t for t in steps._only_asked_choices(request, every)}
-        self.assertNotIn("steam_client", offered("mute the sound and then open the Steam library"))
-        self.assertIn("steam_page", offered("mute the sound and then open the Steam library"))
-        for said, action in (("open the quick access menu", "quick_access_menu"), ("go offline", "go_offline"),
-                             ("restart steam", "restart_steam"), ("is steam up to date", "check_updates"),
-                             ("switch to big picture", "open_big_picture"), ("take steam back online", "go_online")):
-            self.assertIn(action, offered(said)["steam_client"].params["action"]["enum"], said)
-
     def test_the_number_the_user_said_wins(self):
         def value(request, setting, planned):
-            return steps._as_said("display_tune", {"setting": setting, "value": planned}, request)["value"]
+            return steps._tidy("display_tune", {"setting": setting, "value": planned}, request)["value"]
         self.assertEqual(value("limit the game to 40 frames per second", "fps_limit", ":-1"), "40")
         self.assertEqual(value("limit it to 40 fps", "fps_limit", "40 fps"), "40 fps")
         self.assertEqual(value("remove the fps limit", "fps_limit", "0"), "0")
         self.assertEqual(value("turn vrr off", "vrr", "off"), "off")
         self.assertEqual(value("40 fps and brightness 70", "brightness", "70"), "70")
+
+    def test_the_tools_say_what_must_be_asked_for(self):
+        def rule(name, **args):
+            return capabilities.CAPS[name].rule(args)
+        for name, args in (("note", {"action": "create"}), ("steam_client", {"action": "steam_menu"}), ("mail_send", {}),
+                           ("power", {"action": "shutdown"}), ("steam_install", {}), ("bluetooth", {"action": "pair"})):
+            self.assertTrue(rule(name, **args), name)
+        for name, args in (("note", {"action": "append"}), ("steam_page", {}), ("bluetooth", {"action": "scan"}), ("power", {"action": "gpu_limit"})):
+            self.assertEqual(rule(name, **args), "", name)
+
+    def test_moving_an_apps_sound_does_not_open_the_app(self):
+        planned = [("app_open", {"name": "Discord"}), ("audio_output", {"device": "headset", "app": "discord"})]
+        with mock.patch("voicepilot.core.llm.json_call", return_value={"asked": [False]}) as call:
+            self.assertEqual(steps._not_asked_for("play Discord on my headset", planned), planned[:1])
+            self.assertEqual(steps._not_asked_for("x", [planned[0], ("audio_output", {"device": "tv"})]), [])
+            self.assertEqual(call.call_count, 1)
 
     def test_forgetting_a_reminder_is_not_teaching(self):
         from voicepilot.agent import context
@@ -328,33 +380,13 @@ class AfterTheFirstTestRun(unittest.TestCase):
             self.assertTrue(context.is_teaching(said), said)
 
     def test_the_browser_is_the_installed_one(self):
-        self.assertEqual(steps._as_said("app_open", {"name": "Firefox"}, "start the browser"), {"name": "browser"})
-        self.assertEqual(steps._as_said("app_open", {"name": "Firefox"}, "use firefox as the browser"), {"name": "Firefox"})
-        self.assertEqual(steps._as_said("app_open", {"name": "Discord"}, "open Discord"), {"name": "Discord"})
-
-    def test_look_alike_tools_are_turned_down(self):
-        odd = steps._unasked_choice
-        self.assertTrue(odd("steam_setting", {"change": "x"}, "open steam settings"))
-        self.assertFalse(odd("steam_setting", {"change": "x"}, "turn off the overlay in the steam settings"))
-        self.assertTrue(odd("steam_store", {"game": "Hades"}, "look up good Hades builds online"))
-        self.assertFalse(odd("steam_store", {"game": "Hades"}, "how much is Hades on steam"))
-        self.assertTrue(odd("note", {"action": "create"}, "write good game where my cursor is"))
-        self.assertFalse(odd("note", {"action": "create"}, "write down that I parked on level 2"))
-
-    def test_moving_an_apps_sound_does_not_open_the_app(self):
-        plan = [("app_open", {"name": "Discord"}), ("audio_output", {"device": "headset", "app": "discord"})]
-        self.assertEqual(steps._opened_for_sound(plan, "play Discord on my headset"), plan[:1])
-        self.assertEqual(steps._opened_for_sound(plan, "open Discord and play it on my headset"), [])
-        self.assertEqual(steps._opened_for_sound([plan[0], ("audio_output", {"device": "tv"})], "discord, sound on tv"), [])
-
-    def test_writing_a_mail_is_not_sending_it(self):
-        asked = steps._ONLY_IF_ASKED["mail_send"]
-        self.assertFalse(asked.search("write an email to Sam saying hello"))
-        self.assertTrue(asked.search("send it"))
+        self.assertEqual(steps._tidy("app_open", {"name": "Firefox"}, "start the browser"), {"name": "browser"})
+        self.assertEqual(steps._tidy("app_open", {"name": "Firefox"}, "use firefox as the browser"), {"name": "Firefox"})
+        self.assertEqual(steps._tidy("app_open", {"name": "Discord"}, "open Discord"), {"name": "Discord"})
 
     def test_the_rest_after_a_refused_step_is_planned_by_itself(self):
         made = {"parts": ["mute", "open the library", "open Discord"],
-                "steps": [("audio_mute", {"mute": True}), ("window_focus", {"name": "Steam"}), ("app_open", {"name": "Discord"})]}
+                "steps": [("audio_mute", {"mute": True}), ("window_focus", {"name": "Steam"}), ("app_open", {"name": "Discord"})], "of": [1, 2, 3]}
         self.assertEqual(steps._before_and_after(made, made["steps"][1]),
                          ([("audio_mute", {"mute": True})], "open the library and then open Discord"))
         self.assertIsNone(steps._before_and_after(made, made["steps"][0]))
@@ -362,14 +394,33 @@ class AfterTheFirstTestRun(unittest.TestCase):
 
     def test_a_text_about_a_look_up_waits_for_it(self):
         note, look = ("note", {"action": "create", "text": "when it starts"}), [("mail_open", {})]
-        self.assertTrue(steps._written_too_early(note, look, "read the mail and note when it starts"))
-        self.assertFalse(steps._written_too_early(note, look, "open my mail and take a note saying call home"))
-        self.assertFalse(steps._written_too_early(note, [("app_open", {"name": "x"})], "open x and note when it starts"))
+        self.assertTrue(steps._written_too_early(note, look))
+        self.assertFalse(steps._written_too_early(note, [("app_open", {"name": "x"})]))
 
-    def test_a_level_is_not_a_nudge(self):
-        self.assertEqual(steps._LEVEL.search("open Spotify and turn it down to 30").group(1), "30")
-        self.assertIsNone(steps._LEVEL.search("turn it down a bit"))
-        self.assertIsNone(steps._LEVEL.search("turn the sound down and go to 120 hz"))
+    def test_the_number_left_over_is_the_refresh_rate(self):
+        def refresh(request, parts=(), number=1, **args):
+            said = steps._part_words(request, list(parts), number)
+            return steps._tidy("display_set", {"resolution": "4k", **args}, request, said).get("refresh")
+        self.assertEqual(refresh("4k 60"), 60)
+        self.assertEqual(refresh("4k at 60 hertz and volume 30", ("4k at 60 hertz", "volume 30")), 60)
+        self.assertIsNone(refresh("1440p and set the volume to 60", ("1440p", "set the volume to 60")))
+        self.assertIsNone(refresh("1440p and set the volume to 60", ("resolution 1440p", "volume 60")))  # not the user's words
+        self.assertEqual(refresh("4k 60", ("4k", "60")), 60)
+        self.assertIsNone(refresh("set it to 1080p"))
+        self.assertEqual(refresh("4k 60", refresh=120), 120)
+
+    def test_a_speaker_is_not_an_app(self):
+        with SimWorld() as w:
+            self.assertTrue(capabilities.CAPS["audio_volume"].run(app="TV (HDMI)", percent=25)["ok"])
+            self.assertEqual((w.volume, w.app_volume), (25, {}))
+            self.assertTrue(capabilities.CAPS["audio_volume"].run(app="Spotify", change="down")["ok"])
+            self.assertEqual((w.volume, w.app_volume), (25, {"Spotify": 90}))
+
+    def test_fillers_do_not_reach_a_tool_that_takes_the_users_words(self):
+        said = "uhm so can you turn off the, the overlay in uh Steam"
+        self.assertEqual(steps._in_clean_words(said, ["turn off the overlay in Steam"]), "turn off the overlay in Steam")
+        self.assertEqual(steps._in_clean_words(said, ["disable the overlay"]), said)  # not the user's words
+        self.assertEqual(steps._in_clean_words(said, ["turn off the overlay", "in Steam"]), said)
 
     def test_saying_it_cannot_is_not_success(self):
         for text in ("I can't win matches for you.", "Sorry, but I'm not able to do that.", "I couldn't find it."):

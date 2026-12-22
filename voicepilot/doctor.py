@@ -111,6 +111,7 @@ def _gamescope() -> list:
 
 def _servers() -> list:
     from voicepilot.agent import tools
+    from voicepilot.core import health
     from voicepilot.integrations import mcp_bridge
 
     tools.load()
@@ -119,7 +120,7 @@ def _servers() -> list:
         if link.session is not None:
             out.append((OK, f"{name} server", f"{len(link.tools)} tools"))
         else:
-            out.append((NOTE, f"{name} server", link.error or "not needed in this session"))
+            out.append((NOTE, f"{name} server", health.why(name) or "not needed in this session"))
     return out
 
 

@@ -87,13 +87,11 @@ class Pace:
 def using_model(name: str | None):
     """Run the agent on another Ollama model for the length of a benchmark (after the PC is idle), paced."""
     from voicepilot import cloud
-    from voicepilot.agent import model
     from voicepilot.core import llm
 
     wait_for_quiet_machine()
     pace = Pace()
-    patches = [mock.patch.object(model, "_post", pace.wrap(model._post)),
-               mock.patch.object(llm, "_stream", pace.wrap(llm._stream)),
+    patches = [mock.patch.object(llm, "_post", pace.wrap(llm._post)),
                mock.patch.object(cloud, "provider", lambda: "")]  # never the user's cloud account, whatever is set
     if name:
         patches.append(mock.patch.object(llm, "agent_model", lambda: name))

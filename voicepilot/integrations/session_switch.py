@@ -19,7 +19,7 @@ def switch(to: str) -> dict:
     if (session.session() == "gamescope") == (to == "game_mode"):
         return {"ok": True, "verified": True, "message": "You are there already."}
     if not shutil.which(SCRIPT):
-        return {"ok": False, "status": "unsupported", "reason": "this system has no session switcher"}
+        return {"ok": False, "outcome": "unavailable", "reason": "this system has no session switcher"}
     subprocess.Popen([SCRIPT, "gamescope" if to == "game_mode" else "plasma"], start_new_session=True,
                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     return {"ok": True, "verified": None}

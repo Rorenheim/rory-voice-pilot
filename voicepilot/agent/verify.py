@@ -51,10 +51,10 @@ def on_screen(request: str) -> dict:
     except Exception as error:  # noqa: BLE001
         log.warning("verify: no screenshot: %s", error)
         return {"achieved": None, "why": "could not take a screenshot"}
-    from voicepilot.agent import model
+    from voicepilot.core import llm
 
     try:
-        data = model.json_call([
+        data = llm.json_call([
             {"role": "system", "content": JUDGE},
             {"role": "user", "content": f"Request: {request}\nText read on screen: {text or '(none)'}",
              "images": [image]}], _SCHEMA, 120)

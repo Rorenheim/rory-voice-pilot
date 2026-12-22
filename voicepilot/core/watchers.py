@@ -252,8 +252,8 @@ def _set(key: str, value) -> bool:
     if key == "output":
         out = capabilities.call("audio_switch_output", device=value)
     else:
-        text = ("on" if value else "off") if key == "hdr" else str(value)
-        out = capabilities.CAPS["display_tune"].run(setting=key, value=text)
+        out = capabilities.CAPS["display_set"].run(hdr=bool(value)) if key == "hdr" else \
+            capabilities.CAPS["display_tune"].run(setting=key, value=str(value))
     if not out.get("ok"):
         log.info("game profile: %s=%s not set: %s", key, value, out.get("reason") or out.get("error"))
     return bool(out.get("ok"))

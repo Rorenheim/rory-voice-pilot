@@ -9,7 +9,8 @@ from unittest import mock
 
 import test_v7_steps
 from voicepilot import capabilities
-from voicepilot.agent import model, schemas, steps
+from voicepilot.agent import say, schemas, steps
+from voicepilot.core import llm as model
 from voicepilot.agent.tools import Tool
 
 NOTION = {"$defs": {"Block": {"type": "object", "properties": {"text": {"type": "string"}, "kids": {
@@ -90,13 +91,25 @@ class OnScreen(unittest.TestCase):
         self.assertIn("screen_tasks", w.changed())
 
     def test_a_missing_tool_is_not_the_end(self):
-        gone = {"ok": False, "unsupported": True, "reason": "app_open is not available on this PC"}
+        gone = {"ok": False, "outcome": "unavailable", "reason": "app_open is not available on this PC"}
         with mock.patch.object(capabilities.CAPS["app_open"], "run", lambda **_a: gone):
             w, ok, _ = self.go("open the calculator", [test_v7_steps.step("app_open", name="calculator")], [])
         self.assertIn("screen_tasks", w.changed())
 
+    def test_a_failed_look_does_not_send_finished_work_to_the_screen(self):
+        w, _, reply = self.go("mute the pc", [test_v7_steps.step("audio_mute", mute=True), test_v7_steps.step("ui_look")], [],
+                              world={"fail": {"ui_look": "no picture"}})
+        self.assertTrue(w.muted)
+        self.assertNotIn("screen_tasks", w.changed())
+        self.assertIn("couldn't look at the screen", reply)
+
+    def test_what_the_screen_agent_was_told_is_not_said(self):
+        goal = "mute it and turn on the blue theme" + say.DONE_BEFORE + "Muted.)"
+        self.assertEqual(say.failed("screen_task", {"goal": goal}, {"ok": False, "reason": "not found"}),
+                         "I couldn't do the rest on the screen: not found.")
+
     def test_never_while_playing(self):
-        w, ok, _ = self.go("turn around and shoot", [], world={"running": "Hades"})
+        w, ok, _ = self.go("turn around and shoot", [], world={"running": "Hades"}, risky=True)
         self.assertEqual(w.changed(), [])
 
     def test_never_around_a_no(self):
@@ -133,13 +146,39 @@ class Meant(unittest.TestCase):
         self.assertEqual(self.resolve("Settings", "KDebugSettings", "Print Settings", "System Settings"), "System Settings")
         self.assertEqual(self.resolve("Settings", "Print Settings", "Settings"), "Settings")
 
-    def test_settings_on_the_desktop_are_not_steams(self):
-        from voicepilot.skills import agent
+    def test_steams_controls_are_only_offered_when_steam_is_in_front(self):
+        from voicepilot.skills import agent, steamdom
 
-        with mock.patch.object(agent.screen, "session", lambda: "desktop"), \
-                mock.patch("voicepilot.integrations.input_tools.focused_window", lambda: {"cls": "systemsettings"}):
-            self.assertFalse(agent._about_steam("open display settings"))
-            self.assertTrue(agent._about_steam("open Steam's display settings"))
+        page = {"items": [{"id": "c1", "role": "checkbox", "label": "Reduce Motion", "on": False}]}
+        with mock.patch.object(steamdom, "available", lambda: True), mock.patch.object(steamdom, "snapshot", lambda: page):
+            for session, window, game, offered in (("desktop", "systemsettings", [], False), ("desktop", "steam", [], True),
+                                                   ("gamescope", "", [], True), ("gamescope", "", [{"name": "Hades"}], False)):
+                with mock.patch.object(agent.screen, "session", lambda s=session: s), \
+                        mock.patch("voicepilot.integrations.input_tools.focused_window", lambda w=window: {"cls": w}), \
+                        mock.patch.object(agent.games, "running", lambda g=game: g):
+                    self.assertEqual(bool(agent._steam_controls()), offered, (session, window, game))
+
+    def test_a_steam_control_is_pressed_by_its_id(self):
+        from types import SimpleNamespace
+
+        from voicepilot.skills import agent, steamdom
+
+        control = {"id": "c1", "role": "checkbox", "label": "Reduce Motion", "on": False}
+        danger = {"id": "c2", "role": "button", "label": "Factory Reset"}
+        obs = SimpleNamespace(digest="a", words=[], windows="", steam_page="/settings/accessibility",
+                              steam={"items": [control, danger]}, controls={"c1": control, "c2": danger})
+        reply = {"note": "", "id": -1, "x": 500, "y": 500, "key": "", "text": ""}
+        replies = [{**reply, "action": "click", "control": "c2"}, {**reply, "action": "click", "control": "c1"},
+                   {**reply, "action": "done", "note": "Reduce Motion is on"}]
+        with mock.patch.object(agent, "Observation", lambda: obs), mock.patch.object(agent, "_decide", side_effect=replies), \
+                mock.patch.object(agent, "devices") as devices, mock.patch.object(agent, "_hint_text", lambda a: ""), \
+                mock.patch.object(agent, "_save_hint"), mock.patch.object(agent, "_vision_ok", lambda: True), \
+                mock.patch.object(agent, "SETTLE_S", 0), mock.patch.object(agent.games, "game_running", lambda: False), \
+                mock.patch.object(steamdom, "load_catalog", lambda: {}), \
+                mock.patch.object(steamdom, "act", return_value="ok") as act:
+            self.assertEqual(agent.run("turn on reduce motion", researched=True), (True, "Reduce Motion is on"))
+        act.assert_called_once_with("c1", "click", "")  # the reset button was refused
+        devices.click.assert_not_called()
 
 
 if __name__ == "__main__":

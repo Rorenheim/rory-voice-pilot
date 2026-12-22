@@ -130,15 +130,15 @@ class SleepTimer(Base):
 
     def test_a_forgotten_time_never_means_now(self):
         for said in ("shut down in 20 minutes", "turn the pc off at 11 pm", "shut down when the downloads are done"):
-            self.assertTrue(steps._as_said("power", {"action": "shutdown"}, said).get("when"), said)
-        self.assertFalse(steps._as_said("power", {"action": "shutdown"}, "shut down the pc").get("when"))
+            self.assertTrue(steps._tidy("power", {"action": "shutdown"}, said).get("when"), said)
+        self.assertFalse(steps._tidy("power", {"action": "shutdown"}, "shut down the pc").get("when"))
         self.assertEqual(watchers.question("shutdown"), "Shut down the PC now?")
 
     def test_spoken_power_requests_reach_the_question(self):
         with SimWorld():
             for said in ("shut down the pc in 30 minutes", "reboot", "uninstall Hades"):
-                self.assertTrue(entry.use_engine(said), said)
-            self.assertFalse(entry.use_engine("quit to desktop"))
+                self.assertIsNone(entry._answered(said, None, None, {}), said)
+            self.assertEqual(entry._answered("quit to desktop", None, None, {})[1], "That action is blocked.")
         for action in ("sleep", "restart", "shutdown"):
             self.assertTrue(capabilities.CAPS["power"].needs_approval({"action": action, "when": "in 1 hour"}))
 

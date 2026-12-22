@@ -17,7 +17,6 @@ from __future__ import annotations
 import json
 import logging
 import os
-import time
 
 from evdev import ecodes as e
 
@@ -193,7 +192,7 @@ def _locate(step: dict) -> tuple[float, float] | None:
     return found.cx, found.cy
 
 
-def replay(entry: dict, use_gpu: bool) -> tuple[bool, str]:
+def replay(entry: dict) -> tuple[bool, str]:
     from voicepilot.control.uinput import devices
     from voicepilot.skills import agent, games, steamui
 
@@ -206,7 +205,7 @@ def replay(entry: dict, use_gpu: bool) -> tuple[bool, str]:
         # Nothing replayable was recorded: hand the goal and its end state to the screen agent.
         hint = f"The user showed this once; it ended on Steam page {macro['final_route']}." if macro.get("final_route") else ""
         running = games.running()
-        return agent.run(name, running[0] if running else None, use_gpu, hints=hint)
+        return agent.run(name, running[0] if running else None, hints=hint)
     devices.hold_pad()
     try:
         return _replay_steps(entry, steps, name, token, progress)
@@ -242,7 +241,7 @@ def _replay_steps(entry, steps, name, token, progress) -> tuple[bool, str]:
                 where = _locate(step)
                 if where is None:
                     running = games.running()
-                    ok, message = agent.run(f'click "{step["anchor"]}"', running[0] if running else None, use_gpu)
+                    ok, message = agent.run(f'click "{step["anchor"]}"', running[0] if running else None)
                     if not ok:
                         return False, f"Couldn't find “{step['anchor']}” on screen."
                     continue

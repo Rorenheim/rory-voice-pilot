@@ -7,7 +7,7 @@ panels have no API, so those go through the existing DOM helpers (skills/steamdo
 Rules every tool follows:
 - read tools come first and never change anything;
 - a set tool reads the state before and after and returns {"before", "after", "verified"};
-- if Steam or a function is missing, the answer is {"status": "unsupported", "reason": ...}, never a
+- if Steam or a function is missing, the answer is outcome "unavailable" with the reason, never a
   silent success;
 - purchases, wallet, auth, account/password, parental unlock, family sharing and Console are not
   exposed at all.
@@ -27,6 +27,8 @@ from mcp.server.mcpserver import MCPServer
 
 server = MCPServer("rory-steam", instructions="Steam client: pages, library, game properties, downloads, "
                    "settings, controllers, client state, media, music, friends, cloud, power.")
+
+from voicepilot.core import outcome  # noqa: E402
 
 DEBUG_URL = "http://127.0.0.1:8080/json"
 READ, REV, SENS = ({"permission": p} for p in ("read", "reversible", "sensitive"))
@@ -75,7 +77,7 @@ async def js(body: str, timeout: float = 8.0):
 
 
 def _unsupported(reason: str) -> dict:
-    return {"ok": False, "status": "unsupported", "reason": reason}
+    return {"ok": False, "outcome": "unavailable", "reason": reason}
 
 
 def guarded(fn):
@@ -89,7 +91,7 @@ def guarded(fn):
         except SteamUnavailable as exc:
             return _unsupported(str(exc))
         except Exception as exc:  # noqa: BLE001
-            return {"ok": False, "error": f"{exc.__class__.__name__}: {exc}"[:400]}
+            return outcome.from_error(exc)
     return wrapper
 
 

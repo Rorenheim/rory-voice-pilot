@@ -62,11 +62,11 @@ def _planned(words: str) -> list:
     """The steps these words mean, planned but not run."""
     from voicepilot.agent import engine, steps
 
-    tools = [t for t in steps.allowed_tools(words, {}, 0) if t.name not in NEVER]
+    tools = [t for t in steps.allowed_tools(words, {}) if t.name not in NEVER]
     made = steps.plan(words, tools, "", [])
     by_name = {t.name: t for t in tools}
-    return [(n, a) for n, a in made["steps"] if n in by_name and not steps._unasked_choice(n, a, words)
-            and not engine._schema_error(by_name[n], a)]
+    odd = steps._not_asked_for(words, made["steps"], "do")
+    return [(n, a) for n, a in made["steps"] if n in by_name and (n, a) not in odd and not engine._schema_error(by_name[n], a)]
 
 
 def save(name: str, words: str = "") -> dict:

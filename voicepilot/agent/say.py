@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import re
 
+from voicepilot.core import outcome
+
 # done sentences per capability; {x} = an argument, "" when it was not given
 DONE = {
     "app_open": "{name} is open.", "app_close": "{name} is closed.", "window_focus": "{name} is in front.",
@@ -45,7 +47,7 @@ TRY = {
     "web_open": "open {site}", "search_web": "search for {query}", "ui_click": "click {target}",
     "web_click": "click {target}", "type_text": "type that", "note": "{action} the note",
     "reminder": "{action} the reminder", "calendar_create": "add {title}", "mail_send": "send the email",
-    "mail_draft": "write the email", "power": "{action} the PC", "media": "{action} the music", "undo": "undo that", "scene": "{action} the scene {name}", "game_profile": "change {game}'s settings", "performance": "check the performance", "screen_task": "{goal}",
+    "mail_draft": "write the email", "power": "{action} the PC", "media": "{action} the music", "undo": "undo that", "scene": "{action} the scene {name}", "game_profile": "change {game}'s settings", "performance": "check the performance", "screen_task": "{goal}", "ui_look": "look at the screen",
 }
 
 
@@ -179,25 +181,19 @@ def done(name: str, args: dict, result: dict) -> str:
     return text
 
 
-_NOISE = re.compile(r"^(RuntimeError|ValueError|TimeoutError|Exception|TypeError|KeyError|OSError): ", re.I)
-
-
-def why(result: dict) -> str:
-    """The reason a tool gave, as a clause without its final full stop."""
-    for key in ("reason", "error", "why", "message", "check"):
-        text = result.get(key)
-        if isinstance(text, str) and text.strip() and "Traceback" not in text:
-            text = _NOISE.sub("", re.sub(r"\s+", " ", text).strip()).rstrip(".")
-            return text[:200]
-    return ""
+DONE_BEFORE = " (already done, leave it: "  # what the screen agent is told about the steps before it; not for the user
 
 
 def failed(name: str, args: dict, result: dict) -> str:
-    reason = why(result)
-    if reason.startswith("the user declined"):
+    kind, why = outcome.of(result), outcome.reason(result)
+    if result.get("by_user"):
         return "Okay, I left it."
-    if reason and re.search(r"\b(isn't|is not) in your library\b", reason):
-        return reason[:1].upper() + reason[1:] + "."
+    if kind == outcome.DECLINED and result.get("missing"):
+        return why[:1].upper() + why[1:] + "."
+    if name == "screen_task" and DONE_BEFORE in str(args.get("goal")):
+        return "I couldn't do the rest on the screen" + (f": {why}." if why else ".")
     what = _fill(TRY.get(name) or name.replace("_", " "), args)
     what = what[:1].lower() + what[1:] if not re.match(r"\{(?!action)", TRY.get(name, "")) else what
-    return f"I couldn't {what}" + (f": {reason}." if reason else ".")
+    if kind == outcome.UNVERIFIED:
+        return f"I tried to {what}, but it doesn't look done" + (f": {why}." if why else ".")
+    return f"I couldn't {what}" + (f": {why}." if why else ".")

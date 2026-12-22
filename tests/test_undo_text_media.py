@@ -56,7 +56,7 @@ class UndoTests(unittest.TestCase):
             self.assertEqual(w.volume, 80)
 
     def test_a_change_that_failed_is_not_undone(self):
-        with SimWorld(fail={"do_set_volume": "no"}):
+        with SimWorld(fail={"volume_set": "no"}):
             run_step(engine.create("a", "test"), "audio_volume", percent=80)
             self.assertIn("nothing recent", self.undo()["reason"])
 

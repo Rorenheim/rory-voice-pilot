@@ -10,6 +10,10 @@
 
 A small model is good at step 1 and poor at steering a long loop, so this keeps it to step 1. Steps are
 rows in the task store, so an approval or a restart continues where it stopped.
+
+Nothing here looks for words in the request to decide what is meant: that only works in one language. The plan itself
+says what kind of request it is and which part each step does, and a tool that may only run when it was asked for says
+so (Tool.if_asked); whether it was asked for is one short question to the model (_not_asked_for).
 """
 
 from __future__ import annotations
@@ -22,9 +26,10 @@ import re
 import time
 
 from voicepilot import memory
-from voicepilot.agent import context, model, say, scenes, schemas, state, store
+from voicepilot.agent import context, say, scenes, schemas, state, store
 from voicepilot.agent import engine as E
 from voicepilot.agent import tools as registry
+from voicepilot.core import llm, outcome
 from voicepilot.core.tasks import Cancelled
 
 log = logging.getLogger("voicepilot")
@@ -35,19 +40,26 @@ MAX_STEPS = 8        # steps per plan
 MAX_ACTIONS = 20
 RETRY_WAIT_S = 1.0
 
-# Tools that act on what is on screen: the next step depends on them, and "done" is checked on screen.
-SCREEN = {"ui_click", "ui_type", "ui_key", "ui_scroll", "web_click", "web_type", "screen_task", "game_menu"}
-# "read" tools that still do what was asked when it was "open ...": they are the action, not a look-up.
-OPENS = SCREEN | {"steam_page", "steam_store", "mail_open", "calendar_open"}
-SHOWS = {"mail_open", "calendar_open", "steam_store"}  # opening these also returns what they show
+# Tool.traits: what a kind of tool means for the plan
+#   screen   acts on what is on screen: the next step depends on it, and "done" is checked on screen
+#   opens    opens a page: for "open ..." it is the action, though it changes nothing
+#   shows    opening it also returns what it shows
+#   looks    looks at the screen: may be repeated, the screen may have changed
+#   on_game  acts on the game it names
+def _has(name: str, *traits: str) -> bool:
+    t = registry.get(name)
+    return bool(t) and any(trait in t.traits for trait in traits)
+
+
 LONG_TEXT = {"text", "body", "details", "message"}  # arguments that may hold more than a line
 # A short value: no braces or quotes, so a small model can't run the JSON around it into it ("}}]}").
 SHORT_TEXT = r'^[^{}\]"\\\x00-\x1F][^{}"\\\x00-\x1F]{0,159}$'
-LOOKS = {"ui_look", "web_look", "web_read"}
 
 PROMPT = """You are the planner of Rory, a voice assistant that operates a Linux gaming PC (Steam, games, the KDE
 desktop or Game Mode, a browser). Turn the user's request into the steps that do it. Reply with JSON:
-"parts" = the separate things the user asked for, in their words; "steps" = tool calls in the right order.
+"kind" = what the user wants: "do" (something done), "ask" (only to know something) or "both";
+"parts" = the separate things the user asked for, in their words without the filler;
+"steps" = tool calls in the right order, each with "part" = the number of the part it does (1, 2, ...).
 
 Tools:
 {tools}
@@ -55,6 +67,12 @@ Tools:
   whose result you need ("find out which game X plays and start it").
 - answer(text): reply without any tool: small talk, or when no tool can do it (say so plainly).
 - ask_user(question): only when a detail you cannot do without is missing.
+
+The request is spoken language, written down by a speech recognizer:
+- Fillers ("uhm", "like", "you know"), politeness, false starts, repeated phrases and a cut-off end mean nothing.
+- When the user corrects themselves ("30, no wait, 40", "not X, Y"), only the last version counts; the first is no step.
+- Slang and wishes said around the corner are requests: "it's way too loud" = lower the volume, "kill the game" = close it.
+- Thinking aloud or talking to someone else is no request: answer with a few friendly words.
 
 Rules:
 - One step for each thing asked, in the order said. Every part needs a step. Add nothing that was not asked for.
@@ -67,19 +85,22 @@ Rules:
 - A game is running and the user does not say Steam: "settings", "menu" and "controls" mean that game's own.
 - With a web page open, "go to Sport" means the link Sport on that page (a click), unless it names a website.
 - A question needs the tool that reads the answer, never one that changes something.
+- Rory never spends money and never plays the game itself (move, fight, win): answer that, use no other tool.
 - Leave out optional arguments the user did not give.
 
 Examples:
 "lower the volume a little and open Firefox" ->
-{{"parts":["lower the volume a little","open Firefox"],"steps":[{{"tool":"audio_volume","args":{{"change":"down"}}}},{{"tool":"app_open","args":{{"name":"Firefox"}}}}]}}
+{{"kind":"do","parts":["lower the volume a little","open Firefox"],"steps":[{{"part":1,"tool":"audio_volume","args":{{"change":"down"}}}},{{"part":2,"tool":"app_open","args":{{"name":"Firefox"}}}}]}}
 "1440p and 120 hertz please" ->
-{{"parts":["1440p and 120 hertz"],"steps":[{{"tool":"display_set","args":{{"resolution":"1440p","refresh":120}}}}]}}
+{{"kind":"do","parts":["1440p and 120 hertz"],"steps":[{{"part":1,"tool":"display_set","args":{{"resolution":"1440p","refresh":120}}}}]}}
 "see what Robin is playing and tell them it looks fun" ->
-{{"parts":["see what Robin is playing","tell them it looks fun"],"steps":[{{"tool":"steam_friends","args":{{}}}},{{"tool":"decide_next","args":{{"then":"message Robin about the game"}}}}]}}
+{{"kind":"do","parts":["see what Robin is playing","tell them it looks fun"],"steps":[{{"part":1,"tool":"steam_friends","args":{{}}}},{{"part":2,"tool":"decide_next","args":{{"then":"message Robin about the game"}}}}]}}
+"uhm can you start, start Portal, no actually uh Celeste and like kill the sound" ->
+{{"kind":"do","parts":["start Celeste","kill the sound"],"steps":[{{"part":1,"tool":"game_launch","args":{{"game":"Celeste"}}}},{{"part":2,"tool":"audio_mute","args":{{"mute":true}}}}]}}
 "click on Skip and then Continue" ->
-{{"parts":["click Skip","click Continue"],"steps":[{{"tool":"ui_click","args":{{"target":"Skip"}}}},{{"tool":"ui_click","args":{{"target":"Continue"}}}}]}}
+{{"kind":"do","parts":["click Skip","click Continue"],"steps":[{{"part":1,"tool":"ui_click","args":{{"target":"Skip"}}}},{{"part":2,"tool":"ui_click","args":{{"target":"Continue"}}}}]}}
 "is HDR on" ->
-{{"parts":["is HDR on"],"steps":[{{"tool":"display_state","args":{{}}}}]}}"""
+{{"kind":"ask","parts":["is HDR on"],"steps":[{{"part":1,"tool":"display_state","args":{{}}}}]}}"""
 
 ANSWER = """You are Rory, a voice assistant on a gaming PC. Answer the user's question from the results below, in one or two
 short spoken sentences. Use only facts from the results. If they don't contain the answer, say you couldn't find it.
@@ -104,8 +125,9 @@ def signature(t) -> str:
         elif spec.get("type") in ("integer", "number", "boolean"):
             text += ": " + {"integer": "number", "boolean": "true|false"}.get(spec["type"], spec["type"])
         args.append(text)
+    only = f" (Only when the user {t.if_asked}.)" if isinstance(t.if_asked, str) and t.if_asked else ""
     first = re.split(r"(?<!e\.g)(?<!i\.e)\.\s", re.sub(r"\s+", " ", t.description or "").strip(), maxsplit=2)
-    return f"- {t.name}({', '.join(args)}): {'. '.join(first[:2])[:230].rstrip('.')}"
+    return f"- {t.name}({', '.join(args)}): {'. '.join(first[:2])[:230].rstrip('.')}{only}"
 
 
 def _step_schema(name: str, params: dict, required: list) -> dict:
@@ -119,10 +141,11 @@ def _step_schema(name: str, params: dict, required: list) -> dict:
             spec["pattern"] = SHORT_TEXT
         props[key] = spec
     return {"type": "object", "properties": {
+        "part": {"type": "integer", "minimum": 1, "maximum": MAX_STEPS},
         "tool": {"type": "string", "enum": [name]},
         "args": {"type": "object", "properties": props, "required": list(required or []),
                  "additionalProperties": False}},
-        "required": ["tool", "args"], "additionalProperties": False}
+        "required": ["part", "tool", "args"], "additionalProperties": False}
 
 
 def schema(tools: list, controls=tuple(CONTROL)) -> dict:
@@ -134,16 +157,15 @@ def schema(tools: list, controls=tuple(CONTROL)) -> dict:
             log.exception("planner: %s left out, its arguments can't be described", t.name)
     variants += [_step_schema(n, *CONTROL[n]) for n in controls]
     return {"type": "object", "properties": {
+        "kind": {"type": "string", "enum": ["do", "ask", "both"]},
         "parts": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": MAX_STEPS},
         "steps": {"type": "array", "items": {"anyOf": variants}, "minItems": 1, "maxItems": MAX_STEPS}},
-        "required": ["parts", "steps"], "additionalProperties": False}
+        "required": ["kind", "parts", "steps"], "additionalProperties": False}
 
 
-def allowed_tools(request: str, found: dict, task_id: int) -> list:
+def allowed_tools(request: str, found: dict) -> list:
     """Every capability this request may use. What it may not use is left out of the schema, not just the prompt.
-
-    Words can't tell which tool fits ("ditch Cuphead" closes it), so only tools that must be asked for outright
-    are held back by wording. Which game is meant is checked on the planned step instead (_unasked_game)."""
+    Tools that must be asked for are offered too: whether they were is checked on the planned step."""
     from voicepilot import capabilities
     from voicepilot.agent import conversation
 
@@ -151,29 +173,9 @@ def allowed_tools(request: str, found: dict, task_id: int) -> list:
     if conversation.about_rory(request):
         return [t for t in tools if t.permission == "read" and t.domain == "assistant"]
     if context.is_teaching(request):
-        return [t for t in tools if t.name.startswith("memory_") or t.permission == "read" and t.name not in OPENS]
-    off = {t.name for t in tools if t.name.startswith("memory_save")}
-    off |= {n for n, asked in _ONLY_IF_ASKED.items() if not asked.search(request)}
-    off |= set(E.forbidden_by_memory(found, tools))
-    tools = _only_asked_choices(request, [t for t in tools if t.name not in off])
-    if E._only_inspects(request, tools):
-        tools = [r for r in (t.read_only() for t in tools) if r is not None]
-    return _narrow_services(request, tools)
-
-
-def _only_asked_choices(request: str, tools: list) -> list:
-    """steam_client next to "open the Steam library" draws a small model to the wrong tool, round after round.
-    Its actions that the request doesn't ask for are not offered; with none left, neither is the tool."""
-    out = []
-    for t in tools:
-        if t.name == "steam_client":
-            for action in t.params["action"]["enum"]:
-                if _unasked_choice(t.name, {"action": action}, request):
-                    t = _without_action(t, action)
-            if not t.params["action"]["enum"]:
-                continue
-        out.append(t)
-    return out
+        return [t for t in tools if t.name.startswith("memory_") or t.permission == "read" and not _has(t.name, "screen", "opens")]
+    off = {t.name for t in tools if t.name.startswith("memory_save")} | set(E.forbidden_by_memory(found, tools))
+    return _narrow_services(request, [_as_it_is_now(t) for t in tools if t.name not in off])
 
 
 MAX_SERVICE_TOOLS = 8
@@ -192,115 +194,67 @@ def _narrow_services(request: str, tools: list) -> list:
     return tools
 
 
-_ONLY_IF_ASKED = {
-    "power": re.compile(r"\b(restart|reboot|shut|shut ?down|power|turn (it |everything |the (pc|computer|machine) )?off|sleep|suspend|"
-                        r"good ?night|switch off)\b", re.I),
-    "steam_install": re.compile(r"\b(install|download|reinstall|get)\b", re.I),
-    "steam_launch_options": re.compile(r"\b(options?|arguments?|args|parameters?|flags?|command)\b|(^|\s)-\w|%command%", re.I),
-    "steam_proton": re.compile(r"\b(proton|compat\w*|wine|ge|version|native|linux)\b", re.I),
-    "session_mode": re.compile(r"\b(mode|desktop|session|big picture)\b", re.I),
-    "steam_uninstall": re.compile(r"\b(uninstall|remove|delete|get rid|free up)\b", re.I),
-    "undo": re.compile(r"\b(undo|un-do|revert|reverse|restore|put (it|that|them|everything|things) back|(change|turn|switch|set|take) "
-                       r"(it|that|them) back|go back|back to (how|what|the way)|as it was|like before)\b", re.I),
-    "mail_send": re.compile(r"\b(send|sent|shoot|fire off|reply|respond)\b", re.I),  # "write an email" is a draft
-}
-# Tools that act on the game they name.
-ON_GAME = {"game_launch", "game_close", "steam_uninstall", "steam_install", "steam_proton", "steam_launch_options",
-           "game_library"}
-# Tools that take the wish in words: with a single step, the user's own words lose nothing.
-IN_WORDS = {"steam_setting": "change", "game_rebind": "goal", "screen_task": "goal"}
-
-
 def _words(text: str) -> set[str]:
-    return {w for w in re.findall(r"[a-z0-9]+", str(text).lower()) if len(w) > 2 and w not in ("the", "and", "game")}
+    return {w for w in re.findall(r"\w+", str(text).lower()) if len(w) > 2 and w not in ("the", "and", "game")}
 
 
-# Choices with side effects that a planner must not slip in for something else.
-_CHOICE_ASKED = {
-    ("steam_client", "go_offline"): re.compile(r"\boff ?line\b", re.I),
-    ("steam_client", "go_online"): re.compile(r"\b(on ?line|offline mode|reconnect)\b", re.I),
-    ("steam_client", "check_updates"): re.compile(r"\b(updat\w*|upgrad\w*|up to date|version|latest|newest)\b", re.I),
-    ("steam_client", "restart_steam"): re.compile(r"\b(re-?start|re-?open|re-?launch|reboot)\b", re.I),
-    ("steam_client", "open_big_picture"): re.compile(r"\b(big ?picture|controller mode|tv mode|full ?screen)\b", re.I),
-    ("steam_client", "exit_big_picture"): re.compile(r"\b(big ?picture|controller mode|tv mode|full ?screen)\b", re.I),
-    ("steam_client", "quick_access_menu"): re.compile(r"\b(menu|quick ?access|qam)\b", re.I),
-    ("steam_client", "steam_menu"): re.compile(r"\b(menu|steam button)\b", re.I),
-    ("steam_download", "remove"): re.compile(r"\b(remove|cancel|delete|clear|drop|stop)\b", re.I),
-    ("scene", "save"): re.compile(r"\b(save|store|make|create|new|add|set ?up|remember|keep|call|name)\b", re.I),
-    ("scene", "delete"): re.compile(r"\b(delete|remove|forget|get rid|erase|drop)\b", re.I),
-    ("bluetooth", "pair"): re.compile(r"\b(pair|add|set ?up|new)\b", re.I),
-    ("note", "delete"): re.compile(r"\b(delete|remove|trash|throw|get rid|erase|clear)\b", re.I),
-    # "add milk to my shopping note" is not a new note
-    ("note", "create"): re.compile(r"^(?!.*\b(add|append|put|jot|write)\b.+\b(to|in|into|on|onto)\b(?!.*\bnew\b).+\b(note|list)\b)",
-                                   re.I | re.S),
-    ("game_menu", "open"): re.compile(r"\b(menu|pause|settings?|options?|controls?|bindings?|inventory|map|quit|exit|leave|"
-                                      r"save|load|graphics|sound|audio|resume|continue|screen)\b", re.I),
-}
-# Where another action of the same tool is the right one; otherwise the whole tool is left out of the next plan.
-_OTHER_ACTION = {"note"}
+ASKED = """A user talks to a voice assistant for a gaming PC, in any language. For each numbered statement, decide whether
+the user's words ask for the thing named: true or false. Synonyms, casual words and other languages count. Something merely
+related, only said in passing ("I should do that more often"), or the opposite, does not."""
 
 
-_STEAM_PAGE = re.compile(r"\b(library|store|downloads?|friends?|news|achievements|wishlist|workshop|community|market|"
-                         r"profile|screenshots|settings|page)\b", re.I)
-
-
-_JUST_OPEN = re.compile(r"^\W*(please |can you |could you )*(open|show|go to|bring up)\b[\w' ]*\bsettings( page)?( (of|in) steam)?"
-                        r"( please| for me)?\W*$", re.I)
-_ONLINE = re.compile(r"\b(online|on the (web|internet)|google)\b", re.I)
-_AT_CURSOR = re.compile(r"\bcursor\b", re.I)
-
-
-def _unasked_choice(name: str, args: dict, request: str) -> bool:
-    if name in ("window_focus", "app_open") and str(args.get("name") or "").strip().lower() == "steam":
-        return bool(_STEAM_PAGE.search(request))  # a page was asked for, not just the window
-    if name == "steam_setting":  # "open steam settings" is a page
-        return bool(_JUST_OPEN.search(request))
-    if name == "steam_store":
-        return bool(_ONLINE.search(request)) and not re.search(r"\b(store|price|cost|steam|buy)\b", request, re.I)
-    if name == "note" and args.get("action") == "create" and _AT_CURSOR.search(request):
-        return True
-    asked = _CHOICE_ASKED.get((name, str(args.get("action") or "")))
-    return asked is not None and not asked.search(request)
-
-
-_OPEN = re.compile(r"\b(open|start|launch|run|bring up|fire up)\b", re.I)
-
-
-def _opened_for_sound(steps: list, request: str) -> list:
-    """"Play Discord on my headset" moves its sound; opening Discord as well was not asked for."""
-    if _OPEN.search(request):
+def _not_asked_for(request: str, steps: list, kind: str = "do") -> list:
+    """The planned steps that may only run when they were asked for, and weren't. One question for all of them; none
+    when no step has a condition, which is nearly always."""
+    doubts = []
+    moved = {str(a.get("app") or "").strip().lower() for n, a in steps if n == "audio_output"} - {""}
+    for step in steps:
+        t = registry.get(step[0])
+        if t is None or step[0] in CONTROL:
+            continue
+        rule = t.rule(step[1])
+        if not rule and kind == "ask" and not t.only_reads(step[1]) and not _has(t.name, "opens", "screen"):
+            rule = f"wants this done, not only to know something: {E._doing(t, step[1])}"
+        if not rule and t.name == "app_open" and str(step[1].get("name") or "").strip().lower() in moved:
+            rule = f"wants {step[1]['name']} opened, not only its sound moved"
+        if rule:
+            doubts.append((step, rule))
+    if not doubts:
         return []
-    routed = {str(a.get("app") or "").strip().lower() for n, a in steps if n == "audio_output"} - {""}
-    return [s for s in steps if s[0] == "app_open" and str(s[1].get("name") or "").strip().lower() in routed]
+    listed = "\n".join(f"{i}. The user {rule}." for i, (_step, rule) in enumerate(doubts, 1))
+    n = len(doubts)
+    try:
+        data = llm.json_call([{"role": "system", "content": ASKED},
+                              {"role": "user", "content": f'User: "{request}"\nDoes the user want this?\n{listed}'}],
+                             {"type": "object", "properties": {"asked": {"type": "array", "items": {"type": "boolean"},
+                                                                        "minItems": n, "maxItems": n}},
+                              "required": ["asked"], "additionalProperties": False}, num_predict=20 + 8 * n)
+    except Cancelled:
+        raise
+    except Exception:  # noqa: BLE001 - no answer is not a yes
+        log.exception("could not check what was asked for")
+        data = {}
+    said = data.get("asked") if isinstance(data.get("asked"), list) else []
+    return [step for i, (step, _rule) in enumerate(doubts) if i >= len(said) or said[i] is not True]
 
 
-def _without_action(t, action: str):
-    """The same tool, minus one action."""
-    spec = t.params["action"]
-    return dataclasses.replace(t, params={**t.params, "action": {**spec, "enum": [a for a in spec["enum"] if a != action]}})
+def _without(t, arg: str, *choices: str):
+    """The same tool, minus some choices of one argument."""
+    spec = t.params[arg]
+    return dataclasses.replace(t, params={**t.params, arg: {**spec, "enum": [c for c in spec["enum"] if c not in choices]}})
 
 
-# The verbs a new part of a request starts with. Only used to notice that a plan may have skipped one.
-_PART = re.compile(r"(?:\s*(?:,|;|\band\b|\bthen\b|\bafter that\b))+\s*(?=(?:also |please )*(?:open|close|quit|exit|start|launch|"
-                   r"play|pause|resume|stop|set|turn|mute|unmute|lower|raise|connect|disconnect|switch|show|hide|send|message|"
-                   r"tell|text|remind|save|add|delete|remove|download|install|uninstall|update|check|find|look|go|click|type|"
-                   r"press|take|make|put|use|wake|give|bring|pin|let|move|change|enable|disable|restart|search|read|write|create|minimi[sz]e|focus)\b)", re.I)
-
-
-def _parts_of(request: str) -> list[str]:
-    said, *message = re.split(r"\b(?:saying|that says?|which says)\b", request, maxsplit=1, flags=re.I)
-    parts = [p.strip(" ,.;") for p in _PART.split(said) if p.strip(" ,.;")]
-    after = _AFTER_TEXT.search(message[0]) if message else None  # "... saying bring potions and show it on screen"
-    return parts + ([after.group(1).strip(" ,.;")] if after else [])
-
-
-_AFTER_TEXT = re.compile(r"\b(?:and|then)(?: then)? ((?:show|put|send|open|close|pin|read|delete) (?:it|them|this|that)\b.*)$", re.I | re.S)
+def _as_it_is_now(t):
+    """Without the choices that don't exist in this session: what isn't offered can't be mistaken for something else."""
+    for arg, choices in (t.leave_out() if t.leave_out is not None else {}).items():
+        t = _without(t, arg, *choices)
+    return t
 
 
 def _unasked_game(name: str, args: dict, said: str) -> bool:
     """The planner named a game that neither the user, the results nor the state mentions."""
     game = str(args.get("game") or "")
-    if name not in ON_GAME or not _words(game):
+    if not _has(name, "on_game") or not _words(game):
         return False
     return not (_words(game) & _words(said) or re.sub(r"\W", "", game).lower() in re.sub(r"\W", "", said).lower())
 
@@ -315,22 +269,18 @@ def _unknown_yet(args: dict) -> bool:
     return any(isinstance(v, str) and _BLANK.search(v) for v in args.values())
 
 
-_SAID = re.compile(r"\b(saying|says?|that i'?m|that i am|telling)\b", re.I)
-
-
-def _written_too_early(step: tuple, before: list, request: str) -> bool:
-    """A note or message planned together with the look-up it is about: its text can only be a guess."""
-    if _SAID.search(request) or not any(step[1].get(k) for k in (*LONG_TEXT, "title")):
+def _written_too_early(step: tuple, before: list) -> bool:
+    """A note or message planned right after a look-up may be about what that finds, and then its text is only a guess.
+    Planning it again with the result costs one call; saving or sending a guess costs more."""
+    if not any(str(step[1].get(k) or "").strip() for k in (*LONG_TEXT, "title")):
         return False
-    t = registry.get(before[-1][0])
-    return bool(t) and before[-1][0] not in CONTROL and (t.only_reads(before[-1][1]) and before[-1][0] != "steam_page")
+    name, args = before[-1]
+    t = registry.get(name)
+    return bool(t) and name not in CONTROL and t.only_reads(args) and (_has(name, "shows") or not _has(name, "opens"))
 
 
 def _spilled(args: dict) -> bool:
     return any(isinstance(v, str) and _SPILL.search(v) for v in args.values())
-
-
-_LEVEL = re.compile(r"\b(?:up|down|volume|sound|louder|quieter|lower|raise)\b[^,;.]{0,25}?\bto (\d{1,3})\b(?! *(?:hz|hertz|fps))", re.I)
 
 
 def _prompt(tools: list) -> str:
@@ -341,29 +291,25 @@ def _clean(args) -> dict:
     return {k: v for k, v in (args or {}).items() if v is not None} if isinstance(args, dict) else {}
 
 
-def _as_said(name: str, args: dict, request: str) -> dict:
-    """What the user said wins over what a small model made of it: "40 frames per second" must not become a limit
-    of 1, and "the browser" is whichever one is installed, not Firefox."""
-    if name == "display_tune" and args.get("setting") != "hdr":
-        said, planned = re.findall(r"\d+", request), re.findall(r"\d+", str(args.get("value") or ""))
-        if len(said) == 1 and planned and planned != said:
-            return {**args, "value": said[0]}
-    if name == "power" and args.get("action") in ("sleep", "restart", "shutdown") and not args.get("when"):
-        from voicepilot.core import watchers
+def _part_words(request: str, parts: list, number) -> str:
+    """What the user said for one step, "" when the plan's wording of that part is not the user's."""
+    if len(parts) < 2:
+        return request
+    part = parts[number - 1] if isinstance(number, int) and 0 < number <= len(parts) else ""
+    if part and number < len(parts) and re.fullmatch(r"\W*\d+\W*[a-z]*\W*", parts[number], re.I):
+        part += " " + parts[number]  # "4k", "60": a bare number belongs to what was said before it
+    return part if not set(re.findall(r"\w+", part.lower())) - set(re.findall(r"\w+", request.lower())) else ""
 
-        later = watchers.said_when(request)
-        return {**args, "when": later} if later else args
-    if name == "bluetooth" and args.get("action") == "pair" and not args.get("device"):
-        return {**args, "action": "scan"}  # nothing to ask a yes for yet
-    if name == "app_open" and re.search(r"\b(the|my|a) (web )?browser\b", request, re.I) \
-            and str(args.get("name") or "").lower() not in request.lower():
-        return {**args, "name": "browser"}
-    return args
+
+def _tidy(name: str, args: dict, request: str, part: str = "") -> dict:
+    """The user's own numbers and names win over the plan's."""
+    t = registry.get(name)
+    return t.tidy(args, request, part or "") if t is not None and t.tidy is not None else args
 
 
 def plan(request: str, tools: list, background: str, results: list[str], problem: str = "",
          controls=tuple(CONTROL)) -> dict:
-    """One planning call. Returns {"parts": [...], "steps": [(tool, args), ...]}."""
+    """One planning call. Returns {"kind", "parts": [...], "steps": [(tool, args), ...], "skipped": parts without a step}."""
     user = background
     if results:
         user += "Done so far:\n" + "\n".join(results[-8:]) + "\n"
@@ -374,9 +320,10 @@ def plan(request: str, tools: list, background: str, results: list[str], problem
     unknown: list[str] = []
     data = _plan_in_cloud(tools, controls, user)
     if data is None:  # the schema that holds every tool is for local models only
-        data = model.json_call([{"role": "system", "content": _prompt(tools)}, {"role": "user", "content": user}],
+        data = llm.json_call([{"role": "system", "content": _prompt(tools)}, {"role": "user", "content": user}],
                                schema(tools, controls), num_predict=600, local=True)
-    steps = []
+    parts = [str(p).strip() for p in data.get("parts") or [] if str(p).strip()]
+    steps, of = [], []
     for item in data.get("steps") or []:
         if not isinstance(item, dict) or item.get("tool") not in names:
             unknown.append(str(item.get("tool") if isinstance(item, dict) else item)[:40])
@@ -385,45 +332,67 @@ def plan(request: str, tools: list, background: str, results: list[str], problem
         if _spilled(step[1]):
             log.info("planner: dropped a garbled step %s", E._compact(item, 200))
             return {"parts": [], "steps": steps, "garbled": item["tool"]}
-        if steps and step[0] not in CONTROL and (_unknown_yet(step[1]) or _written_too_early(step, steps, request)):
+        if steps and step[0] not in CONTROL and (_unknown_yet(step[1]) or not results and _written_too_early(step, steps)):
             steps.append(("decide_next", {"then": request}))  # it needs an earlier step's result first
+            of.append(item.get("part"))
             break
-        if step[0] == "audio_volume" and step[1].get("change") and step[1].get("percent") is None:
-            level = _LEVEL.search(request)  # "turn it down to 30" is a level, not a nudge
-            if level:
-                step = (step[0], {**{k: v for k, v in step[1].items() if k != "change"}, "percent": int(level.group(1))})
-        step = (step[0], _as_said(*step, request))
+        step = (step[0], _tidy(*step, request, _part_words(request, parts, item.get("part"))))
         if not steps or steps[-1] != step:  # the same step twice in a row is a stutter
             steps.append(step)
-    return {"parts": [str(p).strip() for p in data.get("parts") or [] if str(p).strip()], "steps": steps[:MAX_STEPS],
-            "unknown": unknown}
+            of.append(item.get("part"))
+    done = {item.get("part") for item in data.get("steps") or [] if isinstance(item, dict)}
+    stops = any(name == "decide_next" for name, _args in steps)  # the rest is planned later anyway
+    kind = data.get("kind") or _kind_of(steps)
+    if kind == "do" and not stops and _asks_too(data.get("steps") or []):
+        kind = "both"
+    return {"kind": kind, "parts": parts, "steps": steps[:MAX_STEPS], "unknown": unknown,
+            "of": of[:MAX_STEPS],
+            "skipped": [p for i, p in enumerate(parts, 1) if i not in done] if parts and not stops and None not in done else []}
+
+
+def _asks_too(items: list) -> bool:
+    """One part only looks something up while another does something: its answer has to be told."""
+    reads: dict = {}
+    for item in items:
+        if isinstance(item, dict) and item.get("part") and item.get("tool") not in CONTROL:
+            reads.setdefault(item["part"], []).append(_is_read({"tool": item.get("tool"), "args": _clean(item.get("args"))}))
+    parts = [all(r) for r in reads.values()]
+    return any(parts) and not all(parts)
+
+
+def _in_clean_words(request: str, parts: list) -> str:
+    """The request without its fillers and false starts, when the plan's own version of it only left words out."""
+    if len(parts) != 1:
+        return request
+    said, clean = re.findall(r"\w+", request.lower()), re.findall(r"\w+", parts[0].lower())
+    return parts[0] if len(clean) > 1 and not set(clean) - set(said) else request
+
+
+def _kind_of(steps: list) -> str:
+    """For a plan that doesn't say it (a cloud model's tool calls): only look-ups are a question."""
+    reads = [_is_read({"tool": n, "args": a}) for n, a in steps if n not in CONTROL]
+    if reads and all(reads):
+        return "do" if any(n == "decide_next" for n, _a in steps) else "ask"
+    return "both" if any(reads) else "do"
 
 
 def _plan_in_cloud(tools: list, controls: tuple, user: str) -> dict | None:
     """Cloud models plan with their own tool calls: several calls in one turn are the steps, in order. One schema
     holding every tool, which keeps a small local model on the rails, is more than their APIs accept.
     None = no cloud model is in use (or it failed and the local one may take over)."""
-    from voicepilot import cloud
-
-    if not cloud.active():
-        return None
     specs = [{"name": t.name, "description": t.description, "parameters": {
         "type": "object", "properties": t.params or {}, "required": t.required or []}} for t in tools]
     what = {"decide_next": "Stop here and plan again once the results of the calls before this one are known.",
             "answer": "Reply without doing anything.", "ask_user": "Ask for a detail you cannot do without."}
     specs += [{"name": n, "description": what[n], "parameters": {
         "type": "object", "properties": CONTROL[n][0], "required": CONTROL[n][1]}} for n in controls]
-    rules = PROMPT[PROMPT.index("Rules:"):PROMPT.index("Examples:")]
+    rules = PROMPT[PROMPT.index("The request is spoken"):PROMPT.index("Examples:")]
     system = ("You are the planner of Rory, a voice assistant that operates a Linux gaming PC (Steam, games, the KDE desktop "
               "or Game Mode, a browser). Turn the user's request into tool calls. Make all the calls it needs in one turn, "
               "in the right order; they run one after the other. When a later call needs what an earlier one finds, end "
               "with decide_next. Don't write any text.\n" + rules)
-    try:
-        out = cloud.chat([{"role": "system", "content": system}, {"role": "user", "content": user}], specs, num_predict=1500)
-    except cloud.CloudError as error:
-        if not cloud.fallback_local():
-            raise
-        log.warning("cloud planner failed, using the local model: %s", error)
+    out = llm.in_cloud([{"role": "system", "content": system}, {"role": "user", "content": user}], specs, num_predict=1500)
+    if out is None:
         return None
     steps = [{"tool": c["name"], "args": c["arguments"]} for c in out["tool_calls"]]
     if not steps and out["content"] and "answer" in controls:
@@ -433,29 +402,12 @@ def _plan_in_cloud(tools: list, controls: tuple, user: str) -> dict | None:
 
 # ---- running ------------------------------------------------------------------------------
 
-_BRIEF = re.compile(r"\b(tim(ed|e) ?out|did not (respond|answer)|didn'?t (respond|answer)|not (available|ready|reachable) "
-                    r"(right now|yet)|try again|busy|temporar|connection|not connected|isn'?t there yet|in time)\b", re.I)
+def _key(name: str, args: dict) -> str:
+    return f"{name}:{json.dumps(args, sort_keys=True, default=str).lower()}"
 
 
-def brief(result: dict) -> bool:
-    """A failure worth one more try as it is: a hiccup, not a "no"."""
-    if result.get("unsupported") or result.get("status") == "unsupported" and not result.get("retryable"):
-        return False
-    if "retryable" in result:
-        return bool(result["retryable"])
-    return bool(_BRIEF.search(say.why(result)))
-
-
-def final(result: dict) -> bool:
-    """A failure no other tool should try to get around: the user said no, or the thing doesn't exist."""
-    text = json.dumps(result, default=str)
-    return bool(re.search(r"the user declined|in your library|no game chosen|you said it wasn|not allowed", text))
-
-
-def _ok(result: dict, t) -> bool:
-    if not result.get("ok") or result.get("verified") is False:
-        return False
-    return not (t.name in SCREEN and result.get("changed") is False)
+def _is(o: dict, *kinds: str) -> bool:
+    return outcome.of(o["result"]) in kinds
 
 
 class Run:
@@ -470,10 +422,14 @@ class Run:
         self.repairs = 0
         self.tried: dict[str, str] = {}
         self.reply = ""
+        self.kind = "do"                        # do, ask or both: what the first plan says the user wants
         self.parts: list[str] = []
-        self.counted = False                    # the parts of the request were compared with what was done
+        self.skipped: list[str] = []            # parts the first plan had no step for
         self.dropped = False                    # a planned step was turned down and nothing took its place
         self.lost = False                       # the planner named tools that don't exist and planned nothing else
+        self.repairing: dict | None = None      # the failure the current plan is meant to make good
+        self.looked = False                     # a look-up was planned first: the rest still has to be done
+        self.part: dict[str, object] = {}       # which part a planned step does, by _key
         self.on_screen = False                  # what no tool could do was handed to the screen agent
 
     # ---- steps as rows
@@ -503,14 +459,19 @@ class Run:
 
     def restore(self) -> None:
         """After an approval or a restart: what the finished steps found."""
+        first = store.row("SELECT data FROM events WHERE task_id=? AND kind='plan' ORDER BY id LIMIT 1", self.id)
+        planned = store.loads(first["data"], {}) if first else {}
+        self.kind, self.parts = planned.get("kind") or "do", planned.get("parts") or []
         for s in E._steps(self.id):
             if s["status"] in ("done", "failed") and s.get("tool") and s["tool"] not in CONTROL:
                 result, args = store.loads(s["result"], None), store.loads(s["args"], {})
                 if isinstance(result, dict):
                     self.record(s["tool"], args, result, s["status"] == "done")
 
-    def record(self, name: str, args: dict, result: dict, ok: bool) -> None:
-        self.outcomes.append({"tool": name, "args": args, "result": result, "ok": ok})
+    def record(self, name: str, args: dict, result: dict, ok: bool, part=None) -> None:
+        self.outcomes.append({"tool": name, "args": args, "result": result, "ok": ok, "part": part})
+        if ok and self.repairing is not None and not _is_read(self.outcomes[-1]):
+            self.repairing["replaced"] = _is(self.repairing, outcome.UNAVAILABLE)
         size = 1500 if registry.get(name) and registry.get(name).only_reads(args) else 300
         self.results.append(f"{'ok' if ok else 'FAILED'}: {name}({E._compact(args, 160)}) -> {E._compact(result, size)}")
 
@@ -518,20 +479,20 @@ class Run:
     def tool(self, step: dict, t, args: dict) -> dict:
         self.actions += 1
         result = E._run_tool(self.id, step, t, args, self.token, self.progress, self.tried)
-        ok = _ok(result, t)
-        if not ok and not t.needs_approval(args) and brief(result):
-            log.info("task %d: %s had a brief failure (%s): once more", self.id, t.name, say.why(result))
+        if result.get("retry") and not result["ok"] and not t.needs_approval(args):
+            log.info("task %d: %s had a brief failure (%s): once more", self.id, t.name, outcome.reason(result))
             self.token.check()
             time.sleep(RETRY_WAIT_S)
             self.tried.clear()
             result = E._run_tool(self.id, step, t, args, self.token, self.progress, self.tried)
-            ok = _ok(result, t)
+        ok = result["ok"]
         state.forget()
+        part = self.part.get(_key(t.name, args))
         game = self.resolved_game(step["idx"], t.name)
         if game:
             args = dict(args, game=game)  # the reply names the game that was really used
         self.close(step, ok, f"{t.name}({E._compact(args, 120)}) -> {E._compact(result, 160)}", result)
-        self.record(t.name, args, result, ok)
+        self.record(t.name, args, result, ok, part)
         return result
 
     def resolved_game(self, idx: int, name: str) -> str:
@@ -579,7 +540,7 @@ def run(request: str, source: str, token, progress=None, task_id: int | None = N
         progress.stage("thinking", "Working it out")
     registry.load()
     env, snap, background = _environment(request)
-    model.choose(snap)
+    llm.choose(snap)
     found = memory.retrieve(request, E._scopes(request, env, []))
     remembered = E._memory_text(found)
     if remembered != "(nothing relevant)":
@@ -587,7 +548,7 @@ def run(request: str, source: str, token, progress=None, task_id: int | None = N
     saved = [s["name"] for s in scenes.every()]
     if saved:
         background += f"Saved scenes: {', '.join(saved[:20])}\n"
-    tools = allowed_tools(request, found, task_id)
+    tools = allowed_tools(request, found)
     by_name = {t.name: t for t in tools}
     E._set_task(task_id, status="running", environment=env, memories=found, pid=os.getpid())
     job = Run(request, task_id, token, progress)
@@ -616,7 +577,6 @@ def run(request: str, source: str, token, progress=None, task_id: int | None = N
 
 def _carry_out(job: Run, tools: list, by_name: dict, background: str) -> tuple[bool, str]:
     problem = ""
-    parts: list[str] = []
     checked = False
     controls = tuple(CONTROL)
     # what may name a game besides the request: a misheard name, the running game, earlier turns
@@ -624,7 +584,6 @@ def _carry_out(job: Run, tools: list, by_name: dict, background: str) -> tuple[b
     garbled = 0
     refused: set[str] = set()
     no_new_note = False
-    unsure: list[str] = []
     single = False
     rest = ""  # the parts of the request that still have to be planned, in the user's words
     while True:
@@ -637,12 +596,11 @@ def _carry_out(job: Run, tools: list, by_name: dict, background: str) -> tuple[b
                 break
             if job.rounds or job.outcomes:
                 if not problem and not rest:
-                    problem = _still_open(job, parts)
+                    problem = _still_open(job)
                 if not problem and not rest:
-                    unsure += _uncounted(job)
-                    if unsure:
-                        rest, single = unsure.pop(0), True
-                if not problem and not rest and not checked and any(o["tool"] in SCREEN and o["ok"] for o in job.outcomes):
+                    if job.skipped and not job.reply:
+                        rest, single = job.skipped.pop(), True
+                if not problem and not rest and not checked and any(_has(o["tool"], "screen") and o["ok"] for o in job.outcomes):
                     checked = True
                     problem = _screen_says(job)
                 if not problem and not rest:
@@ -654,20 +612,22 @@ def _carry_out(job: Run, tools: list, by_name: dict, background: str) -> tuple[b
             job.rounds += 1
             # A small model repeats its plan when it is only told not to, so what must not come again is left
             # out of the schema: look-ups that are done, and a tool that was just turned down.
-            known = {o["tool"] for o in job.outcomes if o["ok"] and _is_read(o)} - LOOKS - {t.name for t in tools if t.reads}
+            known = {o["tool"] for o in job.outcomes if o["ok"] and _is_read(o) and not _has(o["tool"], "looks")} \
+                - {t.name for t in tools if t.reads}
             # A tool that turned out not to be there (service signed out, app gone) makes room for the others.
-            gone = {o["tool"] for o in job.outcomes if not o["ok"] and _GONE.search(say.why(o["result"]) or "")}
+            gone = {o["tool"] for o in job.outcomes if _is(o, outcome.UNAVAILABLE)}
             offered = [t for t in tools if t.name not in known | refused | gone]
-            offered = [_without_action(t, "create") if t.name == "note" and no_new_note else t for t in offered]
+            offered = [_without(t, "action", "create") if t.name == "note" and no_new_note else t for t in offered]
             made = plan(rest or job.request, offered, background, job.results, problem, controls)
             problem = rest = ""
+            extra = single
             if single:  # a part that may have been skipped: a tool that already ran has covered it
                 single = False
                 ran = {(o["tool"], o["args"].get("action")) for o in job.outcomes}
                 made["steps"] = [s for s in made["steps"] if s[0] not in CONTROL and (s[0], s[1].get("action")) not in ran]
                 if not made["steps"] or made.get("garbled"):
                     continue
-                unsure = []
+                job.skipped = []
             if made.get("garbled") and not made["steps"] and garbled < 2:
                 garbled += 1
                 problem = f"Your last plan had a broken value for {made['garbled']}. Give each argument a short, plain value."
@@ -678,20 +638,23 @@ def _carry_out(job: Run, tools: list, by_name: dict, background: str) -> tuple[b
                     garbled += 1
                     problem = f"There is no tool called {made['unknown'][0]}. Use only the tools listed."
                     continue
-            parts = parts or made["parts"]
-            asked = _parts_of(job.request)  # the model's own list counts only when there clearly are several
-            job.parts = max(parts, asked, key=len) if len(asked) > 1 else asked
+            if job.rounds == 1:
+                job.kind, job.parts, job.skipped = made["kind"], made["parts"], made["skipped"]
+            job.part = {_key(*s): (job.rounds, n) for s, n in zip(made["steps"], made.get("of") or []) if n}
             steps = _without_repeats(job, made["steps"])
             said = " ".join([job.request, *job.results, spoken])
-            wrong = [s for s in steps if _unasked_game(*s, said)] + _opened_for_sound(steps, job.request)
-            odd = [s for s in steps if _unasked_choice(*s, job.request)]
+            wrong = [s for s in steps if _unasked_game(*s, said)]
+            odd = _not_asked_for(job.request, [s for s in steps if s not in wrong], job.kind)
             if wrong or odd:
                 log.info("task %d: dropped steps nobody asked for: %s", job.id, wrong + odd)
                 steps = [s for s in steps if s not in wrong + odd]
+            if extra and odd:  # nothing was skipped after all
+                continue
             job.dropped = bool(odd) or job.dropped and all(n in CONTROL for n, _a in steps)
             if odd and garbled < 2:  # the part it was meant for is still open: plan again, without running half
                 garbled += 1
-                refused |= {odd[0][0]} - _OTHER_ACTION  # for the whole task, or two wrong tools take turns
+                if odd[0][0] != "note":  # there another action is the right one
+                    refused.add(odd[0][0])  # for the whole task, or two wrong tools take turns
                 split = _before_and_after(made, odd[0])
                 if split:  # do what comes before it, then plan the rest by itself: a smaller question
                     steps, rest = split
@@ -702,9 +665,10 @@ def _carry_out(job: Run, tools: list, by_name: dict, background: str) -> tuple[b
                 problem = (f"Your last plan used {odd[0][0]}({E._compact(odd[0][1], 80)}), which is not what the user "
                            "asked for. Use the tool made for each part.")
                 continue
-            if len(steps) == 1 and steps[0][0] in IN_WORDS and job.rounds == 1:
-                steps = [(steps[0][0], {**steps[0][1], IN_WORDS[steps[0][0]]: job.request})]
-            E._event(job.id, "plan", {"round": job.rounds, "parts": made["parts"], "steps": steps})
+            wish = registry.get(steps[0][0]).wish if len(steps) == 1 and registry.get(steps[0][0]) else ""
+            if wish and job.rounds == 1:  # with a single step, the user's own words lose nothing
+                steps = [(steps[0][0], {**steps[0][1], wish: _in_clean_words(job.request, made["parts"])})]
+            E._event(job.id, "plan", {"round": job.rounds, "kind": job.kind, "parts": made["parts"], "steps": steps})
             log.info("task %d plan %d: %s", job.id, job.rounds, E._compact(steps, 400))
             if not steps:
                 if _try_on_screen(job, by_name):
@@ -723,12 +687,20 @@ def _carry_out(job: Run, tools: list, by_name: dict, background: str) -> tuple[b
             controls = ("ask_user",)  # the next plan has to act
             problem = "The look-ups are done and their results are above. Plan the step that does what was asked."
             continue
+        if name == "answer" and "answer" in controls and job.kind != "ask" and E._CLAIMS.search(str(args.get("text") or "")) \
+                and not any(o["ok"] and not _is_read(o) for o in job.outcomes):
+            job.close(step, False, "nothing was done yet")
+            job.drop_pending()
+            controls = ("ask_user",)  # words are not deeds
+            problem = "Nothing has been done yet, saying so does not do it. Plan the step that does what was asked."
+            continue
         if name == "answer":
             job.close(step, True, str(args.get("text") or ""))
             job.reply = str(args.get("text") or "").strip()
             continue
         if name == "decide_next":
             job.close(step, True, "looked first")
+            job.looked = True
             job.drop_pending()
             controls = ("ask_user",) if _gave_up_early(job, by_name) else ("answer", "ask_user")
             problem = f"The look-up is done. Now plan what is left: {args.get('then') or job.request}. Use the results above."
@@ -754,12 +726,14 @@ def _carry_out(job: Run, tools: list, by_name: dict, background: str) -> tuple[b
         result = job.tool(step, t, args)
         if job.outcomes[-1]["ok"] or job.actions >= MAX_ACTIONS:
             continue
-        if final(result):
+        if _covered(job, job.outcomes[-1]):
+            continue
+        if result["outcome"] == outcome.DECLINED:
             continue  # said no, or doesn't exist: the other parts still get done, nothing works around it
         if job.repairs >= MAX_REPAIRS:
             continue
         waiting = [s for s in E._steps(job.id) if s["status"] == "pending"]
-        if name not in SCREEN and waiting:
+        if not _has(name, "screen") and waiting:
             continue  # independent parts go on; the failure is looked at once, at the end
         job.repairs += 1
         job.drop_pending()
@@ -769,39 +743,49 @@ def _carry_out(job: Run, tools: list, by_name: dict, background: str) -> tuple[b
 
 # Where a failed tool leaves something a person would now do by hand on the screen.
 _BY_HAND = {"apps", "games", "steam", "screen", "web"}
-_GONE = re.compile(r"\bnot available\b.{0,20}\b(on this pc|right now)\b|\bneeds sign-?in\b|\bnot connected\b", re.I)
-_IN_A_MENU = re.compile(r"\b(menus?|settings?|options?|controls?|bindings?|graphics|resolution|quality|v-?sync|subtitles?|"
-                        r"language|brightness|sensitivity|click|button|screen)\b", re.I)
+RISKY = """The user of a voice assistant on a gaming PC said something that no tool could do. A helper could now try it by
+clicking on the screen. Answer true if doing what was asked would spend money, delete or uninstall something, send
+something to other people, turn the PC off, or play the game itself (move, fight, aim); false for opening pages, menus
+and settings, and changing them."""
+
+
+def _risky(request: str) -> bool:
+    try:
+        data = llm.json_call([{"role": "system", "content": RISKY}, {"role": "user", "content": f'The user said: "{request}"'}],
+                             {"type": "object", "properties": {"risky": {"type": "boolean"}}, "required": ["risky"],
+                              "additionalProperties": False}, num_predict=20)
+    except Cancelled:
+        raise
+    except Exception:  # noqa: BLE001 - when it can't be judged, nothing is clicked
+        log.exception("could not judge the request")
+        return True
+    return data.get("risky") is not False
 
 
 def _try_on_screen(job: Run, by_name: dict) -> bool:
     """Before giving up: hand what is still open to the screen agent, which takes screenshots and uses mouse and keyboard.
     Once per task, and never around a no, an approval, or while a game is being played."""
     if job.on_screen or job.lost or "screen_task" not in by_name or job.dropped or job.actions >= MAX_ACTIONS \
-            or not E._asks_for_change(job.request) or E._QUESTION.match(job.request):
+            or job.kind == "ask":
         return False
-    if any(final(o["result"]) for o in job.outcomes) or any(o["tool"] == "screen_task" for o in job.outcomes):
-        return False
-    if any(asked.search(job.request) for name, asked in _ONLY_IF_ASKED.items()
-           if by_name.get(name) and by_name[name].permission == "sensitive"):
+    if any(_is(o, outcome.DECLINED) for o in job.outcomes) or any(o["tool"] == "screen_task" for o in job.outcomes):
         return False
     failed = [o for o in job.outcomes if not o["ok"] and not _covered(job, o)]
     good = [o for o in job.outcomes if o["ok"] and not _is_read(o)]
-    failed = [o for o in failed if not any(g["tool"] == o["tool"] for g in good)]
+    failed = [o for o in failed if not any(g["tool"] == o["tool"] for g in good) and not (good and _is_read(o))]
     for o in failed:
         t = by_name.get(o["tool"])
         if t is None or t.needs_approval(o["args"]):
             return False
-        missing = o["result"].get("unsupported") or _GONE.search(say.why(o["result"]) or "")
-        if t.domain not in _BY_HAND | ({"audio", "display", "system"} if missing else set()):
+        if t.domain not in _BY_HAND | ({"audio", "display", "system"} if _is(o, outcome.UNAVAILABLE) else set()):
             return False
     if not failed and (good or job.reply and not _CANNOT.match(job.reply)):
         return False
-    if state.snapshot().get("running_game") and not _IN_A_MENU.search(job.request):
-        return False  # clicking around in a running game would be playing it
+    if _risky(job.request):
+        return False
     goal = job.request
     if good:
-        goal += " (already done, leave it: " + "; ".join(say.done(o["tool"], o["args"], o["result"]) for o in good)[:300] + ")"
+        goal += say.DONE_BEFORE + "; ".join(say.done(o["tool"], o["args"], o["result"]) for o in good)[:300] + ")"
     log.info("task %d: no tool did it, trying it on the screen: %s", job.id, goal[:200])
     job.on_screen, job.reply = True, ""
     job.add([("screen_task", {"goal": goal})])
@@ -818,88 +802,64 @@ def _from_scene(task_id: int, name: str):
 
 def _before_and_after(made: dict, odd: tuple) -> tuple[list, str] | None:
     """The steps before a refused one, and the words of the parts from there on. Only if parts and steps line up."""
-    parts, steps = made["parts"], made["steps"]
+    parts, steps, of = made["parts"], made["steps"], made.get("of") or []
     at = steps.index(odd) if odd in steps else 0
-    if at == 0 or len(parts) != len(steps) or any(n in CONTROL for n, _a in steps[:at]):
+    if at == 0 or of != list(range(1, len(parts) + 1)) or len(of) != len(steps) or any(n in CONTROL for n, _a in steps[:at]):
         return None
     return steps[:at], " and then ".join(parts[at:])
 
 
 def _repair(job: Run) -> str:
-    bad = [o for o in job.outcomes if not o["ok"] and not final(o["result"])]
+    bad = [o for o in job.outcomes if not o["ok"] and not _is(o, outcome.DECLINED)]
     if not bad:
         return ""
-    last = bad[-1]
-    return (f"{last['tool']}({E._compact(last['args'], 120)}) failed: {say.why(last['result']) or 'nothing changed'}. "
+    last = job.repairing = bad[-1]
+    return (f"{last['tool']}({E._compact(last['args'], 120)}) failed: {outcome.reason(last['result']) or 'nothing changed'}. "
             "Plan only what is still missing. Do it another way if a tool really offers one, with other arguments or "
             "another tool, or screen_task to do it on the screen; otherwise use answer to say in a few words that it didn't "
             "work and why. "
             "Never repeat what is done, and never do something the user did not ask for instead.")
 
 
-def _still_open(job: Run, parts: list[str]) -> str:
+def _still_open(job: Run) -> str:
     """Planned steps ran, but something was only looked up, or a failure was not looked at yet."""
     if job.reply:
         return ""
-    failed = [o for o in job.outcomes if not o["ok"] and not final(o["result"])]
+    failed = [o for o in job.outcomes if not o["ok"] and not _is(o, outcome.DECLINED) and not _covered(job, o)]
     fixed = {o["tool"] for o in job.outcomes if o["ok"]}
     if failed and failed[-1]["tool"] not in fixed and job.repairs < MAX_REPAIRS and failed[-1] is job.outcomes[-1]:
         job.repairs += 1
         return _repair(job)
     did = [o for o in job.outcomes if o["ok"]]
-    if did and all(_is_read(o) for o in did) and not failed and E._asks_for_change(job.request) \
-            and not re.match(E._QUESTION, job.request) and job.rounds < 3 and not _asks_to_tell(job.request):
+    only_looked = all(_is_read(o) or job.looked and len(job.parts) > 1 and _has(o["tool"], "opens") for o in did)
+    if did and only_looked and not failed and job.kind != "ask" and job.rounds < 4:
         return ("Only look-ups were done so far. If the request asks to do something, plan the step that does it, using "
                 "the results. If looking was all that was asked, use answer with what was found.")
-    if did and not failed and job.rounds < 3 and re.match(E._QUESTION, job.request) and not E._asks_for_change(job.request) \
-            and all(o["tool"] in OPENS - SCREEN - SHOWS for o in did):
+    if did and not failed and job.rounds < 3 and job.kind == "ask" \
+            and all(_has(o["tool"], "opens") and not _has(o["tool"], "shows") for o in did):
         return ("The page is open now, but the user asked a question and nothing was read yet. Plan the tool that reads "
                 "what is open.")
     return ""
 
 
-def _uncounted(job: Run) -> list[str]:
-    """Fewer steps than parts: one tool may have covered two parts, or the plan skipped one. Asked "is all of this
-    done?", a small model says yes. So code asks about single parts instead, the last ones first, as they get lost most."""
-    if job.counted or job.reply:
-        return []
-    job.counted = True
-    asked = job.parts
-    missing = len(asked) - len(job.outcomes)
-    return asked[::-1][:missing + 1] if missing > 0 else []
-
-
-def _compound(request: str) -> bool:
-    return bool(re.search(r"\b(and|then)\b", request, re.I))
-
-
 def _gave_up_early(job: Run, by_name: dict) -> bool:
     """It looked something up, the request also asks to do something, and nothing was tried."""
     return bool(job.outcomes) and all(o["ok"] and _is_read(o) for o in job.outcomes) \
-        and _compound(job.request) and E._asks_for_change(job.request)
-
-
-def _asks_to_tell(request: str) -> bool:
-    if _compound(request) and E._asks_for_change(request):
-        return False  # "find out ... and start it"
-    return bool(re.match(r"^\W*(please )?(tell me|show me|read|check|find out|look up|list)\b", request, re.I))
+        and len(job.parts) > 1 and job.kind != "ask"
 
 
 def _is_read(o: dict) -> bool:
     """A finished step that only looked something up."""
     t = registry.get(o["tool"])
-    return bool(t) and t.only_reads(o["args"]) and o["tool"] not in OPENS and o["args"].get("action") != "show"
+    return bool(t) and t.only_reads(o["args"]) and not _has(o["tool"], "opens", "screen") and o["args"].get("action") != "show"
 
 
 def _without_repeats(job: Run, steps: list) -> list:
     """Drop steps that already succeeded in this task; look-ups on screen may be repeated."""
-    seen = {f"{o['tool']}:{json.dumps(o['args'], sort_keys=True, default=str).lower()}" for o in job.outcomes if o["ok"]}
-    failed = {f"{o['tool']}:{json.dumps(o['args'], sort_keys=True, default=str).lower()}" for o in job.outcomes
-              if not o["ok"]}
+    ran = {_key(o["tool"], o["args"]) for o in job.outcomes}
     out = []
     for name, args in steps:
-        key = f"{name}:{json.dumps(args, sort_keys=True, default=str).lower()}"
-        if name in LOOKS or name in CONTROL or key not in seen | failed:
+        if _has(name, "looks") or name in CONTROL or _key(name, args) not in ran:
             out.append((name, args))
     return out
 
@@ -908,7 +868,7 @@ def _screen_says(job: Run) -> str:
     """After clicks and typing: is it really done? Costs one model call, so only for work on the screen."""
     if job.progress is not None:
         job.progress.stage("thinking", "Checking it's done")
-    goal = E._goal_check(job.id, job.request, job.results)
+    goal = E._goal_check(job.id, job.request, job.results, job.kind != "ask")
     if goal.get("achieved") or goal.get("unverified") or not goal.get("missing"):
         return ""
     return f"Not done yet: {goal['missing']}. Plan only the steps that are missing."
@@ -920,11 +880,6 @@ _CANNOT = re.compile(r"\W*(?:(?:i'?m )?sorry\W+(?:but )?)?i(?: can'?t| cannot| c
                      r"'?m (?:not able|unable)| am (?:not able|unable))\b", re.I)
 
 
-# "set the volume to 40 and tell me which output is in use": a question after an action still wants its answer
-_ALSO_TELL = re.compile(r"\b(?:and|then|,)\s+(?:(?:also|then|please)\s+)*(?:tell me|let me know|say|check|look up|read|see|what|which|who|how (?:many|much|long|"
-                        r"big|full)|when|where|is|are|do i|does)\b", re.I)
-
-
 def _finish(job: Run) -> tuple[bool, str]:
     good, bad = [], []
     for o in job.outcomes:
@@ -932,9 +887,8 @@ def _finish(job: Run) -> tuple[bool, str]:
     # a failure that a later step of the same kind made good is not worth mentioning
     open_bad = [o for o in bad if not any(g["tool"] == o["tool"] and job.outcomes.index(g) > job.outcomes.index(o)
                                           for g in good) and not _covered(job, o)]
-    question = bool(E._QUESTION.match(job.request)) or _asks_to_tell(job.request) or not E._asks_for_change(job.request)
-    asks = question and not re.match(r"^\W*(please )?(open|show|go to|bring up|pull up)\b", job.request, re.I)
-    acted = [o for o in good if not (_is_read(o) or asks and o["tool"] in SHOWS)]
+    question = job.kind == "ask"
+    acted = [o for o in good if not (_is_read(o) or question and _has(o["tool"], "shows"))]
     reads = [o for o in good if o not in acted]
     sentences = []
     for o in acted:
@@ -944,13 +898,13 @@ def _finish(job: Run) -> tuple[bool, str]:
         if text and text not in sentences:
             sentences.append(text)
     sentences += [s for s in dict.fromkeys(say.failed(o["tool"], o["args"], o["result"]) for o in open_bad[-3:])]
-    if reads and (question or not acted or _ALSO_TELL.search(job.request)) and not open_bad:
+    if reads and (question or not acted or job.kind == "both") and not open_bad:
         sentences.append(_answer(job, reads if acted else None))
     if not sentences:
         reply = job.reply or "I couldn't work out how to do that."
         if _CANNOT.match(reply):
             return False, reply
-        ok = bool(job.reply) and not job.outcomes and not (E._asks_for_change(job.request) and not question)
+        ok = bool(job.reply) and not job.outcomes and question
         return ok, reply
     if job.reply and open_bad and not acted:
         sentences = [job.reply] if len(job.reply) < 240 and not E._CLAIMS.search(job.reply) else sentences
@@ -965,9 +919,15 @@ def _finish(job: Run) -> tuple[bool, str]:
 def _covered(job: Run, failed: dict) -> bool:
     """A step that failed on the way to one that worked."""
     after = job.outcomes[job.outcomes.index(failed) + 1:]
+    # the plan did one part in two ways and only the other one exists here
+    if failed.get("replaced"):
+        return True
+    if _is(failed, outcome.UNAVAILABLE) and failed.get("part") and any(
+            o["ok"] and not _is_read(o) and o.get("part") == failed["part"] for o in job.outcomes):
+        return True
     if job.on_screen and any(o["ok"] and o["tool"] == "screen_task" for o in after):
         return True
-    return failed["tool"] in SCREEN | LOOKS and any(o["ok"] and o["tool"] in SCREEN | {"game_setting"} for o in after)
+    return _has(failed["tool"], "screen", "looks") and any(o["ok"] and (_has(o["tool"], "screen") or o["tool"] == "game_setting") for o in after)
 
 
 def _answer(job: Run, only: list | None = None) -> str:
@@ -979,7 +939,7 @@ def _answer(job: Run, only: list | None = None) -> str:
         job.progress.stage("thinking", "Putting the answer together")
     told = "\nThe user was already told what was done. Answer only the question part." if only else ""
     try:
-        data = model.json_call([
+        data = llm.json_call([
             {"role": "system", "content": ANSWER},
             {"role": "user", "content": "Results:\n" + "\n".join(job.results[-5:]) + f"\nQuestion: {job.request}" + told}],
             {"type": "object", "properties": {"reply": {"type": "string"}}, "required": ["reply"],

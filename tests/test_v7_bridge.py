@@ -55,7 +55,7 @@ class BridgeTests(unittest.TestCase):
         br, _ = self.bridge([first, second])
         r = br.call("x", "click", {})
         self.assertFalse(r["ok"])
-        self.assertIn("check whether it happened", r["error"])
+        self.assertIn("check whether it happened", r["reason"])
         self.assertEqual(second.calls, [])
         end = time.monotonic() + 5
         while not br.available("x") and time.monotonic() < end:
@@ -68,7 +68,8 @@ class BridgeTests(unittest.TestCase):
         self.assertFalse(br.available("x"))
         self.assertEqual(opened, [])
         want[0] = True
-        self.assertTrue(br.call("x", "look", {}, read_only=True)["ok"])
+        r = br.call("x", "look", {}, read_only=True)
+        self.assertTrue(r["ok"], r)
 
     def test_own_tools_need_no_connection(self):
         with mock.patch.dict(registry.TOOLS, clear=True):
@@ -76,7 +77,7 @@ class BridgeTests(unittest.TestCase):
             self.assertIn("steam_get_client_state", registry.TOOLS)
             tool = registry.TOOLS["gamescope_set_vrr"]
             with mock.patch("voicepilot.integrations.gamescope_mcp.server._active", return_value=False):
-                self.assertEqual(tool.run(enabled=True)["status"], "unsupported")
+                self.assertEqual(tool.run(enabled=True)["outcome"], "unavailable")
 
     def test_accepted_without_feedback_is_not_a_failure(self):
         self.assertEqual(b._verify({}, {"ok": True, "verified": None, "check": "no read-back"}), (None, "no read-back"))

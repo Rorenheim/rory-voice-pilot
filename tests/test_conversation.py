@@ -53,20 +53,20 @@ class ThreadTest(unittest.TestCase):
 
     def test_new_request_is_not_rewritten(self):
         self._say("open the browser")
-        with mock.patch("voicepilot.agent.model.json_call") as call:
+        with mock.patch("voicepilot.core.llm.json_call") as call:
             self.assertEqual(conversation.resolve("open Steam downloads"), ("open Steam downloads", "new"))
             call.assert_not_called()
 
     def test_bare_yes_no_is_never_rewritten(self):
         self._say("send Alex a message hi", "May I send 'hi' to Alex?")
-        with mock.patch("voicepilot.agent.model.json_call") as call:
+        with mock.patch("voicepilot.core.llm.json_call") as call:
             for text in ("no", "yes do it", "no don't"):
                 self.assertEqual(conversation.resolve(text)[1], "new", text)
             call.assert_not_called()
 
     def test_followup_is_rewritten_with_the_thread(self):
         self._say("Go to my friends list in Steam", "Opened Steam Friends & Chat settings.")
-        with mock.patch("voicepilot.agent.model.json_call",
+        with mock.patch("voicepilot.core.llm.json_call",
                         return_value={"request": "Open my Steam friends list itself, not the settings tab",
                                       "kind": "correction"}) as call:
             self.assertEqual(conversation.resolve("Not in settings, but in Steam"),

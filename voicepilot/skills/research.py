@@ -11,7 +11,6 @@ import logging
 from voicepilot.core import llm
 from voicepilot.core.progress import current as current_progress
 from voicepilot.skills import games, websearch
-from voicepilot.skills.common import use_gpu
 
 log = logging.getLogger("voicepilot")
 
@@ -47,10 +46,10 @@ def how_to(text: str, where: str = "") -> dict:
     page_text = websearch.fetch_context(hits, pages=3)
     if not page_text:
         return {"steps": [], "summary": "", "doable": True, "sources": []}
-    data = llm.chat(llm.action_model(), [
+    data = llm.json_call([
         {"role": "system", "content": SYSTEM},
         {"role": "user", "content": f"Request: {text}\nWhere: {where}\n\nWeb pages:\n{page_text[:3500]}"},
-    ], SCHEMA, use_gpu(), timeout=60, num_predict=300)
+    ], SCHEMA, timeout=60, num_predict=300, role="quick")
     from voicepilot.skills.agent import useful_steps
 
     steps = useful_steps([str(s).strip() for s in data.get("steps") or [] if str(s).strip()][:6])
@@ -58,22 +57,3 @@ def how_to(text: str, where: str = "") -> dict:
              "doable": bool(data.get("doable_on_screen", True)), "sources": [h.get("url") for h in hits[:3]]}
     log.info("research: %r -> %s", text, found)
     return found
-
-
-def run(text: str, ctx) -> tuple[bool, str]:
-    """Unknown request: look up how (if the web knows), then work it out on screen either way."""
-    from voicepilot.skills import agent
-
-    progress = current_progress()
-    if progress is not None:
-        progress.stage("thinking", "Looking up how to do that…")
-    found = how_to(text, _where(ctx))
-    ctx.trace["research"] = found
-    if found["steps"] and not found["doable"]:
-        ctx.trace["speak"] = True  # terminal commands, purchases, accounts: tell, don't click
-        return True, found["summary"] or "; ".join(found["steps"])
-    hints = ""
-    if found["steps"]:
-        hints = "Steps found on the web (menus may differ):\n" + "\n".join(f"- {s}" for s in found["steps"])
-    running = games.running()
-    return agent.run(text, running[0] if running else None, use_gpu(), hints=hints, researched=True)

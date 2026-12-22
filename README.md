@@ -373,14 +373,13 @@ All guides are listed in [docs/](docs/README.md).
 ```
 voicepilot/
   voice/          microphone, wake word, VAD, speech to text, speech out, interrupt
-  router/         the older rule-based router, used for a few special cases
   agent/          the planner and runner (steps.py), replies (say.py), approvals, verification, conversation
   capabilities/   the 80 tools the model is offered
   sdk.py          the public way to add tools
   cloud/          optional cloud models, spending limit
   panel/          the panel in Steam without Decky, and as an app
   integrations/   Steam MCP, Gamescope MCP, audio, Bluetooth, browser, display, controller layouts
-  skills/         screen agent and the older skill layer the capabilities call into
+  skills/         the screen agent, and helpers for games, the desktop and the web
   control/        virtual input: uinput, libei
   perceive/       screenshots and OCR
   hud/            the progress pill

@@ -5,8 +5,8 @@ die, no pipe to hang on. The same modules still run as stand-alone MCP servers f
 (python3 -m voicepilot.integrations.steam_mcp.server).
 
 External servers (kwin-mcp, and remote ones the user added) are supervised: each has its own task
-on one background event loop that connects, watches for a lost connection and reconnects with
-backoff. kwin-mcp is connected only while the KDE desktop is live, so switching between Game Mode
+on one background event loop that connects, watches for a lost connection and reconnects. When it can't,
+core/health.py says when to try again. kwin-mcp is connected only while the KDE desktop is live, so switching between Game Mode
 and the desktop works without restarting Rory.
 
 Each tool's permission class comes from its meta ("read" / "reversible" / "sensitive" / "blocked").
@@ -26,6 +26,8 @@ import time
 from concurrent.futures import Future
 from concurrent.futures import TimeoutError as FutureTimeout
 
+from voicepilot.core import health
+from voicepilot.core.outcome import failed, unavailable
 from voicepilot.core.tasks import Cancelled
 
 log = logging.getLogger("voicepilot")
@@ -137,17 +139,16 @@ def _external_wanted(name: str) -> bool:
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 CALL_TIMEOUT_S = 30
 WATCH_S = 15            # how often an idle connection checks whether it is still wanted
-BACKOFF_S = (2, 5, 15, 60)
 
 
 class Link:
     """One external server: its live session, and the switches its supervising task listens to."""
 
-    def __init__(self, name: str, connect, wanted):
+    def __init__(self, name: str, connect, wanted, changed=None):
         self.name, self.connect, self.wanted = name, connect, wanted
+        self.changed = changed or (lambda: None)  # another value means a new try may work at once (a sign-in)
         self.session = None
         self.tools: list = []
-        self.error = ""
         self.settled = threading.Event()    # the first attempt is over (connected, failed or not wanted)
         self.up = threading.Event()
         self.lost: asyncio.Event | None = None
@@ -171,7 +172,7 @@ class Bridge:
         for spec in self._remote_specs():
             if spec["name"] not in self.links:
                 self.links[spec["name"]] = Link(spec["name"], lambda stack, s=spec: self._open_remote(stack, s),
-                                                lambda: True)
+                                                lambda: True, lambda n=spec["name"]: self._signed_in(n))
         self.loop = asyncio.new_event_loop()
         self.thread = threading.Thread(target=self._run, daemon=True, name="mcp-bridge")
         self.thread.start()
@@ -200,7 +201,7 @@ class Bridge:
         from contextlib import AsyncExitStack
 
         link.lost, link.wake = asyncio.Event(), asyncio.Event()
-        failures = 0
+        drops = 0  # connections in a row that were lost soon after they opened
         while True:
             link.wake.clear()
             if not await asyncio.to_thread(link.wanted):
@@ -211,7 +212,8 @@ class Bridge:
                 async with AsyncExitStack() as stack:
                     link.session, link.tools = await asyncio.wait_for(link.connect(stack), 20)
                     link.lost.clear()
-                    link.error, failures = "", 0
+                    health.worked(link.name)
+                    opened = time.monotonic()
                     if self.on_tools is not None:
                         await asyncio.to_thread(self.on_tools, link.name, link.tools)
                     link.up.set()
@@ -222,22 +224,37 @@ class Bridge:
                         if not link.lost.is_set() and not await asyncio.to_thread(link.wanted):
                             log.info("mcp: %s closed, it is not needed in this session", link.name)
                             break
-            except PermissionError as why:
-                link.error = str(why)
-                log.info("mcp: %s not connected (%s)", link.name, why)
-                failures = len(BACKOFF_S)      # signing in needs the user: check rarely
-            except asyncio.CancelledError:
-                raise
+                    drops = drops + 1 if time.monotonic() - opened < 30 and link.lost.is_set() else 0
+                    if drops > 2:
+                        health.failed(link.name, "the connection keeps dropping")
+            except (asyncio.CancelledError, GeneratorExit, KeyboardInterrupt, SystemExit):
+                raise  # Rory is shutting down: that is not the server's failure
             except BaseException as exc:  # noqa: BLE001 - anyio reports a dead child as an exception group
-                link.error = f"{type(exc).__name__}: {exc}"[:200]
-                failures += 1
-                log.warning("mcp: %s connection failed: %s", link.name, link.error)
+                cause = _root(exc)
+                if isinstance(cause, PermissionError):  # signing in needs the user
+                    health.failed(link.name, str(cause) or health.SIGN_IN, sign_in=True)
+                else:
+                    health.failed(link.name, f"{type(cause).__name__}: {cause}")
             finally:
                 link.session = None
                 link.up.clear()
                 link.settled.set()
-            if failures:
-                await self._pause(link.wake, BACKOFF_S[min(failures, len(BACKOFF_S)) - 1])
+            await self._until_worth_it(link)
+
+    async def _until_worth_it(self, link: Link) -> None:
+        """Wait as long as health says, or until something changed that makes a new try sensible."""
+        before = link.changed()
+        while not health.usable(link.name):
+            left = next((d["next_try_s"] for d in health.report() if d["name"] == link.name), 0)
+            await self._pause(link.wake, max(0.2, min(left, WATCH_S)))
+            if link.changed() != before:
+                health.clear(link.name)
+
+    @staticmethod
+    def _signed_in(name: str) -> float:
+        from voicepilot.integrations import mcp_remote
+
+        return mcp_remote.signed_in_at(name)
 
     @staticmethod
     async def _pause(event: asyncio.Event, seconds: float) -> None:
@@ -285,18 +302,18 @@ class Bridge:
         change may have happened before the connection dropped."""
         link = self.links.get(server)
         if link is None or self.loop is None:
-            return {"ok": False, "status": "unsupported", "reason": f"the {server} MCP server is not running"}
+            return unavailable(f"the {server} MCP server is not running")
         from voicepilot.core.tasks import abandonable
 
         for attempt in (0, 1):
             session = link.session
-            if session is None:
+            if session is None and health.usable(server):  # connecting right now, or just dropped
                 self._signal(link.wake)
                 link.up.wait(6)
                 session = link.session
             if session is None:
-                return {"ok": False, "retryable": True, "status": "unsupported",
-                        "reason": f"{server} is not connected" + (f" ({link.error})" if link.error else "")}
+                why = health.why(server)
+                return unavailable(f"{server} is not connected" + (f" ({why})" if why else ""))
             future: Future = asyncio.run_coroutine_threadsafe(session.call_tool(tool, args), self.loop)
             try:
                 return _decode(abandonable(future.result, CALL_TIMEOUT_S))
@@ -305,7 +322,7 @@ class Bridge:
                 link.session = None
                 link.up.clear()
                 self._signal(link.lost)
-                return {"ok": False, "retryable": read_only, "error": f"{server} did not answer in {CALL_TIMEOUT_S} s"}
+                return failed(f"{server} did not answer in {CALL_TIMEOUT_S} s", retry=read_only)
             except Cancelled:
                 future.cancel()
                 raise
@@ -315,9 +332,18 @@ class Bridge:
                 link.up.clear()
                 self._signal(link.lost)
                 if not read_only or attempt:
-                    return {"ok": False, "retryable": read_only,
-                            "error": f"the connection to {server} dropped during {tool}; check whether it happened"}
-        return {"ok": False, "error": f"{server} is not reachable"}
+                    return failed(f"the connection to {server} dropped during {tool}; check whether it happened",
+                                  retry=read_only)
+        return unavailable(f"{server} is not reachable")
+
+
+def _root(exc: BaseException) -> BaseException:
+    """The error inside the exception groups the MCP client wraps around it. A missing sign-in counts first."""
+    if not isinstance(exc, BaseExceptionGroup):
+        cause = exc.__cause__
+        return cause if isinstance(cause, PermissionError) else exc
+    inner = [_root(e) for e in exc.exceptions]
+    return next((e for e in inner if isinstance(e, PermissionError)), inner[0])
 
 
 def _decode(result) -> dict:
@@ -371,7 +397,8 @@ def _local_runner(module, name: str):
     return run
 
 
-def _register(server: str, domain: str, listed: list, permission, runner, describe=None, available=None) -> None:
+def _register(server: str, domain: str, listed: list, permission, runner, describe=None, available=None,
+              service: str = "") -> None:
     from voicepilot.agent import schemas
     from voicepilot.agent.tools import Tool, add
 
@@ -384,7 +411,8 @@ def _register(server: str, domain: str, listed: list, permission, runner, descri
         text = (t.description or "").strip()
         add(Tool(name=f"{server}_{t.name}", domain=domain, description=describe(text, props) if describe else text,
                  run=runner(t.name, allowed), params=props, required=list(schema.get("required") or []),
-                 permission=allowed, verify=_verify if allowed != "read" else None, available=available))
+                 permission=allowed, verify=_verify if allowed != "read" else None, available=available,
+                 service=service))
 
     for t in listed:
         try:
@@ -421,14 +449,15 @@ def _register_external(name: str, listed: list) -> None:
     remote = _bridge.remote.get(name)
     if remote is None:
         spec = EXTERNAL[name]
-        _register(name, spec["domain"], listed, lambda t: spec["permission"](t.name), runner, available=available)
+        _register(name, spec["domain"], listed, lambda t: spec["permission"](t.name), runner, available=available,
+                  service=name)
         return
     from voicepilot.integrations import mcp_remote
 
     def describe(text, props):  # text from a third-party server: label it, keep it short
         _trim_schema(props)
         return f"[{name} service] " + text[:300]
-    _register(name, "services", listed, lambda t: mcp_remote.permission(remote, t), runner, describe, available)
+    _register(name, "services", listed, lambda t: mcp_remote.permission(remote, t), runner, describe, available, name)
     capabilities = sys.modules.get("voicepilot.capabilities")
     if capabilities is not None:  # otherwise still loading: tools.load() installs them at the end
         capabilities.install()

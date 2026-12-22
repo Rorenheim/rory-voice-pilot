@@ -1,9 +1,9 @@
 """Typed tools the agent can call, grouped by domain, each with a permission class.
 
-A tool is a plain function run(**args) -> dict. The dict should carry "ok" and whatever the
-model needs to see (keep it small). Tools that change state also return "before" / "after"
-and may have verify(args, result) -> (ok, observed) that re-reads the real state; the
-engine only marks a step done when that check passes.
+A tool is a plain function run(**args) -> dict: whatever the model needs to see (keep it small), and how it
+ended as one of the outcomes in core/outcome.py. Tools that change state also return "before" / "after" and may
+have verify(args, result) -> (ok, observed) that re-reads the real state. Everything calls a tool through
+Tool.call(), which turns a crash, a missing service or a failed check into the matching outcome.
 
 Permission classes:
   read        inspect only; always allowed
@@ -15,27 +15,16 @@ Permission classes:
 from __future__ import annotations
 
 import logging
+import time
 from dataclasses import dataclass, field
+
+from voicepilot.core import health, outcome
+from voicepilot.core.tasks import Cancelled, current_token
 
 log = logging.getLogger("voicepilot")
 
-DOMAINS = {
-    "audio": "sound devices, per-app audio streams, volume, PipeWire",
-    "system": "processes, logs, hardware, the Linux system",
-    "steam": "the Steam client: library, game properties, downloads, Steam settings, Steam Input, "
-             "friends, screenshots, music, Big Picture / Game Mode pages",
-    "game": "a specific game's own files: its config, logs, in-game settings, what the game supports",
-    "gamescope": "Game Mode compositor: FPS limit, scaling/FSR, HDR, VRR, tearing, focused app",
-    "desktop": "KDE desktop: windows and apps",
-    "memory": "the assistant's memory: preferences and procedures the user teaches",
-    "notes": "the user's written notes: create, add to, list, show on screen, hide, delete",
-    "assistant": "what the assistant itself can do (help)",
-    "input": "virtual keyboard typing and keys, in-game chat, web search and sites in the browser, "
-             "looking at what is on screen",
-}
-
 # Tools that open or start something. They run once per task and target; a check step looks instead.
-LAUNCH = ("do_open_app", "do_open_game", "web_search", "browser_go", "steam_open_page", "steam_launch",
+LAUNCH = ("app_start", "web_search", "browser_go", "steam_open_page", "steam_launch",
           "steam_open_big_picture", "steam_open_game_page", "steam_open_chat", "steam_open_screenshots",
           "steam_open_controller_config", "steam_open_controller_settings", "steam_open_menu",
           "gmail_open", "calendar_open", "app_open", "game_launch", "web_open", "mail_open", "steam_page", "steam_store")
@@ -55,6 +44,63 @@ class Tool:
     # For a tool with an "action" argument, where one permission doesn't fit every action:
     reads: tuple = ()                                 # actions that only look
     asks: tuple = ()                                  # actions the user has to approve each time
+
+    service: str = ""                                 # what it runs on, as named in core/health.py
+    # What the planner may do with it, said here once instead of in patterns that look for words in a request:
+    if_asked: str | dict = ""                         # "The user ...": when it may be used at all; {action: when} for some actions
+    traits: tuple = ()                                # screen, opens, shows, looks, on_game (see agent/steps.py)
+    wish: str = ""                                    # the argument that takes the request in the user's own words
+    leave_out: object = None                          # () -> {argument: choices that don't exist right now}
+    tidy: object = None                               # (args, request, the words for this step or "") -> args; the user's own numbers and names win
+
+    def rule(self, args: dict | None) -> str:
+        """The condition this call depends on, "" if there is none."""
+        if isinstance(self.if_asked, dict):
+            return self.if_asked.get(str((args or {}).get("action") or ""), "")
+        return self.if_asked
+
+    def usable(self) -> bool:
+        """Whether it can run right now. A service that is down takes only its own tools away."""
+        if self.service and not health.usable(self.service):
+            return False
+        try:
+            return self.available is None or bool(self.available())
+        except Exception:  # noqa: BLE001 - it can't even say so
+            log.exception("tool %s: its availability check failed, leaving it out", self.name)
+            return False
+
+    def call(self, args: dict, settle_s: float = 0.0) -> dict:
+        """Run it. Always returns a result with one outcome; only a cancelled task raises."""
+        if not (health.usable(self.service) if self.service else self.usable()):  # a service may be reconnecting right now
+            why = health.why(self.service) if self.service else ""
+            return outcome.unavailable(f"{self.service or self.name.replace('_', ' ')} isn't available right now"
+                                       + (f" ({why})" if why else ""))
+        try:
+            result = outcome.settle(self.run(**args))
+        except Cancelled:
+            raise
+        except TypeError as error:
+            log.exception("tool %s: bad arguments", self.name)
+            return outcome.failed(f"bad arguments: {error}")
+        except Exception as error:  # noqa: BLE001 - one crashing tool is one failed step
+            log.warning("tool %s failed: %s: %s", self.name, type(error).__name__, error, exc_info=not isinstance(error, outcome.BRIEF))
+            return outcome.from_error(error)
+        if self.verify is None or not result["ok"]:
+            return result
+        if settle_s:
+            current_token().sleep(settle_s)  # let the change settle before reading it back
+        try:
+            good, seen = self.verify(args, result)
+        except Cancelled:
+            raise
+        except Exception as error:  # noqa: BLE001
+            log.warning("tool %s: its check failed: %s", self.name, error)
+            good, seen = None, f"check failed: {error}"
+        result["verified"] = None if good is None else bool(good)  # None: accepted, but nothing reports the effect
+        result.setdefault("check", seen)
+        if good is not None and not good:
+            result.update(ok=False, outcome=outcome.UNVERIFIED, reason=str(seen or "the change doesn't show")[:200])
+        return result
 
     def needs_approval(self, args: dict | None) -> bool:
         return self.permission == "sensitive" or str((args or {}).get("action") or "") in self.asks
@@ -91,10 +137,10 @@ SHADOWED: dict[str, Tool] = {}
 
 
 def tool(name: str, domain: str, description: str, params: dict | None = None,
-         required: list | None = None, permission: str = "read", verify=None, available=None):
-    """Decorator: register fn as a tool."""
+         required: list | None = None, permission: str = "read", verify=None, available=None, **about):
+    """Decorator: register fn as a tool. about: if_asked, traits, wish, leave_out, tidy (see Tool)."""
     def register(fn):
-        add(Tool(name, domain, description, fn, params or {}, required or [], permission, verify, available))
+        add(Tool(name, domain, description, fn, params or {}, required or [], permission, verify, available, **about))
         return fn
     return register
 
@@ -115,18 +161,6 @@ def get(name: str) -> Tool | None:
     return TOOLS.get(name)
 
 
-
-
-
-def _index_says_unsupported(t) -> bool:
-    try:
-        from voicepilot.discovery import scan
-
-        return scan.unsupported(t.domain, t.name)
-    except Exception:  # noqa: BLE001 - no index yet
-        return False
-
-
 _loaded = False
 
 
@@ -145,7 +179,7 @@ def load() -> None:
                    "voicepilot.integrations.google_web", "voicepilot.integrations.bluetooth",
                    "voicepilot.integrations.display", "voicepilot.integrations.media", "voicepilot.integrations.text_focus", "voicepilot.integrations.network",
                    "voicepilot.integrations.session_switch",
-                   "voicepilot.integrations.mcp_tools", "voicepilot.integrations.skills_tools",
+                   "voicepilot.integrations.mcp_tools", "voicepilot.integrations.pc_tools",
                    "voicepilot.capabilities"):
         try:
             importlib.import_module(module)

@@ -4,7 +4,7 @@ import unittest
 from unittest import mock
 
 from voicepilot import cli, doctor
-from voicepilot.agent import model
+from voicepilot.core import llm as model
 from voicepilot.core import config, hardware
 
 
@@ -45,9 +45,9 @@ class Choice(unittest.TestCase):
         self.setting(inference="auto")
         with mock.patch("voicepilot.skills.games.running", lambda: [{"name": "Hades"}]):
             self.memory(8, 1)
-            self.assertFalse(model._gpu())
+            self.assertFalse(model._on_gpu(model.current()))
             self.memory(24, 12)
-            self.assertTrue(model._gpu())
+            self.assertTrue(model._on_gpu(model.current()))
         self.memory(8, 1, {"qwen3.5:4b": 1.0})  # it is on the card already
         self.assertTrue(hardware.fits("qwen3.5:4b", in_game=True))
 

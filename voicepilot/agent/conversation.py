@@ -121,8 +121,8 @@ def _update_focus(turn: dict, tools: list[str]) -> None:
         if name in ("web_search", "browser_go"):
             _thread.focus["app"] = "browser"
             _thread.focus["page"] = args.get("query") or args.get("url") or ""
-        elif name == "do_open_app":
-            _thread.focus["app"] = args.get("app") or args.get("target") or ""
+        elif name in ("app_open", "app_start"):
+            _thread.focus["app"] = args.get("name") or ""
         elif name.startswith("steam_"):
             _thread.focus["app"] = "Steam"
             if args.get("page"):
@@ -198,10 +198,10 @@ def resolve(text: str) -> tuple[str, str]:
             return text, "new"  # an answer to Rory's question goes to the waiting step, untouched
     except Exception:  # noqa: BLE001
         pass
-    from voicepilot.agent import model
+    from voicepilot.core import llm
 
     try:
-        data = model.json_call([
+        data = llm.json_call([
             {"role": "system", "content": REWRITE},
             {"role": "user", "content": f"Conversation so far:\n{block()}\n\nLatest words: {text}"},
         ], _SCHEMA, num_predict=160)

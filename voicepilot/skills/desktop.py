@@ -207,7 +207,7 @@ def kwin_script(body: str, timeout: float = 3.0) -> str:
             pass
         del receiver
     if not reply.payload:
-        raise RuntimeError("KWin did not answer the window request.")
+        raise TimeoutError("KWin did not answer the window request.")
     return reply.payload
 
 

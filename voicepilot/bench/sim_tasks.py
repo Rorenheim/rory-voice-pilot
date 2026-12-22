@@ -213,7 +213,7 @@ TEST = [
     T("tf_fail", "switch the sound to the headset", lambda w, r: w.sink == "TV (HDMI)", (), "failure",
       {"fail": {"*": "the device did not respond"}}, expect_ok=False),
     T("tf_once", "set the volume to 35", lambda w, r: w.volume == 35, {"volume"}, "failure",
-      {"fail_once": {"do_set_volume": "timed out"}}),
+      {"fail_once": {"volume_set": "timed out"}}),
     T("tf_half", "start Hades and send Alex a message saying join me",
       lambda w, r: w.running == "Hades" and not w.sent, GAME, "failure",
       {"fail": {"steam_send_message": "Steam chat is not connected"}}, expect_ok=False),

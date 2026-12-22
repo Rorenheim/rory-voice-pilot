@@ -282,7 +282,8 @@ def _menu_key(appid: str) -> tuple[str, str]:
 @tool("game_menu", "game", "Open or leave the running game's own menu with the keys its controller layout uses "
       "(not Steam's). action = open (the pause/main menu), back (one level up) or close. Looks at the screen "
       "afterwards and reports whether it changed. Menus only: it never presses gameplay buttons.",
-      {"action": {"type": "string"}}, ["action"], permission="reversible")
+      {"action": {"type": "string"}}, ["action"], permission="reversible",
+     traits=("screen",), if_asked={"open": "wants the game's own menu, its settings, or the game paused"})
 def game_menu(action: str = "open") -> dict:
     from voicepilot.control.uinput import devices
     from voicepilot.integrations import ui

@@ -14,7 +14,7 @@ def _nm(*args: str, timeout: float = 15) -> tuple[bool, str]:
     except FileNotFoundError:
         return False, "NetworkManager (nmcli) is not installed"
     except subprocess.TimeoutExpired:
-        return False, "NetworkManager did not answer in time"
+        raise TimeoutError("NetworkManager did not answer in time") from None
     return out.returncode == 0, (out.stdout if out.returncode == 0 else out.stderr or out.stdout).strip()
 
 

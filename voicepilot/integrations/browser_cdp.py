@@ -86,7 +86,7 @@ def ensure(url: str = "about:blank") -> dict:
         return {"ok": True}
     exe = _chrome()
     if not exe:
-        return {"ok": False, "unsupported": True, "reason": "Chrome or Chromium is not installed"}
+        return {"ok": False, "outcome": "unavailable", "reason": "Chrome or Chromium is not installed"}
     os.makedirs(PROFILE, exist_ok=True)
     subprocess.Popen([exe, f"--remote-debugging-port={PORT}", "--remote-allow-origins=http://127.0.0.1",
                       f"--user-data-dir={PROFILE}", "--no-first-run", "--no-default-browser-check", url],
@@ -317,6 +317,8 @@ def type_text(text: str, field: str = "", submit: bool = False, mode: str = "typ
         value = str((page.eval(_FIELD, session=sid) or {}).get("text") or "")[:200]  # empty for a password field
         after = _collect(page)
         return {"ok": True, "typed": text, "field_now": value, "changed": _fingerprint(after) != _fingerprint(view),
+                **({} if _fingerprint(after) != _fingerprint(view) else
+                   {"verified": False, "reason": "the page did not change"}),
                 **_summary(after, 30)}
     finally:
         page.close()

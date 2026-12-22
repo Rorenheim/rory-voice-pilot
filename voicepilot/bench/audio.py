@@ -201,7 +201,7 @@ SCENARIOS = [
      "check": lambda w, c, r: ("game_capabilities" in r["tools"], f"tools used: {r['tools']}")},
 ]
 
-LIFECYCLE = {"do_open_game", "do_close_game", "steam_launch", "steam_close", "do_pause_game", "do_resume_game"}
+LIFECYCLE = {"steam_launch", "game_close_current", "steam_launch", "steam_close", "game_close_current", "game_close_current"}
 
 
 def _read_cfg(path):

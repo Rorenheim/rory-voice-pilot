@@ -34,6 +34,7 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 log = logging.getLogger("voicepilot")
+logging.getLogger("mcp").setLevel(logging.CRITICAL)  # its tracebacks: what matters of them is in the health log
 CONFIG_DIR = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "voice-pilot")
 SERVERS_FILE = os.path.join(CONFIG_DIR, "mcp_servers.json")
 AUTH_DIR = os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"),
@@ -105,6 +106,14 @@ def _write(name: str, data: dict) -> None:
 
 def signed_in(name: str) -> bool:
     return bool(_read(name).get("tokens"))
+
+
+def signed_in_at(name: str) -> float:
+    """When the stored sign-in last changed; 0 = there is none."""
+    try:
+        return os.path.getmtime(_auth_path(name))
+    except OSError:
+        return 0.0
 
 
 def logout(name: str) -> dict:
@@ -197,7 +206,7 @@ def _provider(spec: dict, interactive: bool):
 
     async def redirect(url: str) -> None:
         if not interactive:
-            raise RuntimeError(f"{spec['name']} needs sign-in: run the login command or use the panel")
+            raise PermissionError("needs sign-in: run the login command or use the panel")
         listener["thread"] = threading.Thread(target=lambda: listener.setdefault("r", callback.serve()),
                                               daemon=True)
         listener["thread"].start()
@@ -233,7 +242,7 @@ async def open_session(stack, spec: dict, interactive: bool = False):
     kind = spec.get("auth", "oauth")
     if kind == "oauth":
         if not interactive and not signed_in(spec["name"]):
-            raise PermissionError("not signed in")
+            raise PermissionError("needs sign-in: run the login command or use the panel")
         auth = _provider(spec, interactive)
     elif kind == "bearer":
         token = os.environ.get(str(spec.get("token_env") or ""), "")

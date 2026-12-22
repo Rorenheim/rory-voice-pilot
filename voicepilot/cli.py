@@ -1,7 +1,6 @@
 """Testing without the microphone.
 
-  python -m voicepilot.cli route "open baldurs gate"    # which skill and fields, runs nothing
-  python -m voicepilot.cli say "open baldurs gate"      # route and run, in this process
+  python -m voicepilot.cli say "open baldurs gate"      # run it, in this process
   python -m voicepilot.cli stt file.wav                 # speech to text only
   python -m voicepilot.cli api status                   # call the running service
   python -m voicepilot.cli requests [N]                 # last N requests from the request log
@@ -172,16 +171,7 @@ def main(argv: list[str]) -> int:
         print(__doc__)
         return 2
     cmd, rest = argv[0], " ".join(argv[1:])
-    if cmd == "route":
-        from voicepilot.router import router
-        from voicepilot.skills import games
-        from voicepilot.skills.common import use_gpu
-
-        started = time.monotonic()
-        found = router.route(rest, ", ".join(g["name"] for g in games.running()), use_gpu())
-        print(json.dumps({"route": found.kind, "skill": found.skill, "intent": found.intent,
-                          "seconds": round(time.monotonic() - started, 3)}, indent=2))
-    elif cmd == "say":
+    if cmd == "say":
         from voicepilot.daemon import Pilot
 
         pilot = Pilot()

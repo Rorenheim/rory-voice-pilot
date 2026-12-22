@@ -7,7 +7,7 @@ import secrets
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from voicepilot.hud import client as hud_client
-from voicepilot.core import llm, config, events
+from voicepilot.core import health, llm, config, events
 from voicepilot.core import requests as request_log
 from voicepilot.skills import games, messengers, watch
 from voicepilot.skills.common import use_gpu
@@ -51,6 +51,7 @@ def _status() -> dict:
         "llm_keep_alive": cfg.get("llm_keep_alive", "3m"),
         "steam_panel": cfg["steam_panel"],
         "llm_model": cfg["llm_model"],
+        "services_down": health.report(),
         "agent_model": cfg["agent_model"],
         "agent_model_desktop": cfg["agent_model_desktop"],
     }

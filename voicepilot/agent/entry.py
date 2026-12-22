@@ -1,8 +1,8 @@
-"""Where the daemon hands a request to the v3 engine.
+"""Where the daemon hands over a request: the one way in.
 
-Single commands that a rule or a learned command already handles keep the fast path (no model, under
-0.1 s). Everything else, including every multi-step request, becomes an engine task: planned, run step
-by step with typed tools, verified, and stored.
+A few things are answered here without a model: notes and help, the answer to a waiting question, a drafted
+message, and commands the user has taught. Everything else becomes a task: planned (agent/steps.py), run step by
+step with typed tools, checked, and stored.
 """
 
 from __future__ import annotations
@@ -11,15 +11,8 @@ import logging
 import re
 import threading
 
-from voicepilot.core import config
-
 log = logging.getLogger("voicepilot")
 _warm = threading.Lock()
-# Sequencing words: any of these means several actions, so the engine plans them.
-_SEQUENCE = re.compile(r"->|→|>|\b(then|after that|afterwards|and after|once (that'?s|it'?s) done|followed by|"
-                       r"next|finally)\b|\band (also |then )?(open|go|set|change|turn|close|quit|launch|start|"
-                       r"type|click|search|find|join|send|message|pause|resume|switch|enable|disable|make|put|"
-                       r"move|take|play|mute|unmute)\b", re.I)
 _ready = False
 
 
@@ -91,59 +84,67 @@ def answer_for(text: str) -> bool | None:
     return None
 
 
-_OWN_STATE = re.compile(
-    r"\b(bluetooth|earbuds|buds|headphones?|headset|speakers?|sound output|audio output|output device|"
-    r"switch (the )?(sound|audio)|resolution|refresh rate|hdr|monitor|display|screen scale|scaling|"
-    r"e-?mails?|gmail|inbox|calendar|meetings?|appointments?|agenda|schedule|reminders?|"
-    r"what'?s (connected|plugged in|on today)|my (pc|computer|system|hardware|gpu|cpu))\b", re.I)
+_WAKE_CRUMB = re.compile(r"^\W*(?:(?:hey|hi|hay|okay|ok)\s+(?:rory|rori|rorie|lori)|air\s+rory|a\s+rory|errory|errori|"
+                         r"rory|rori)\b[\s,.:;!?-]*", re.I)
 
 
-def use_engine(text: str) -> bool:
-    if not config.load().get("agent_engine", True):
-        return False
-    from voicepilot.notes import voice as quick
+def strip_crumbs(text: str) -> str:
+    """Drop what is left of the wake word, such as "Air Rory", from the start of a request."""
+    out = (text or "").strip()
+    for _ in range(3):
+        shorter = _WAKE_CRUMB.sub("", out, count=1).strip(" ,.!?")
+        if not shorter or shorter == out:
+            break
+        out = shorter
+    return out
 
-    if quick.matches(text):
-        return True  # notes and "what can you do" are answered in run() without the LLM
+
+def _answered(text: str, task, progress, trace: dict) -> tuple[bool, str] | None:
+    """A reply that needs no planning, or None. Every branch is about something already waiting or already taught."""
     from voicepilot.agent import engine
+    from voicepilot.notes import voice as quick
+    from voicepilot.skills import htpc, macros, messengers, watch
 
+    reply = quick.handle(text)
+    if reply is not None:
+        trace.update(route="quick", skill="notes/help")
+        return True, reply
+    yes = answer_for(text)
     waiting = engine.pending_approval()
     if waiting:
-        if waiting.get("kind") == "question" or answer_for(text) is not None:
-            return True  # it answers the waiting task
-        engine.drop_waiting(waiting["task_id"])  # a new command replaces the waiting one
-    elif answer_for(text) is not None and len(text.split()) <= 3:
-        return False  # a bare yes/no with nothing waiting is not a task (the old path handles drafts)
-    from voicepilot.router import planner
-    from voicepilot.skills import htpc, messengers
-
-    text = planner.strip_crumbs(text)
-    if htpc.blocked(text, engine=True) or messengers.pending():
-        return False
-    return True  # one path: the guards above, then the planner decides everything else
+        if waiting.get("kind") == "question" or yes is not None:
+            return resume(waiting["task_id"], True if yes is None else yes, text, task, progress, trace)
+        engine.drop_waiting(waiting["task_id"])  # a new command: the waiting action is dropped, never approved
+    if messengers.pending() or messengers.looks_like_confirm(text):
+        if messengers.looks_like_confirm(text) or (yes and len(text.split()) <= 3):
+            trace.update(route="draft", skill="confirm_send")
+            return messengers.confirm()
+        if messengers.looks_like_cancel(text) or (yes is False and len(text.split()) <= 3):
+            trace.update(route="draft", skill="cancel_send")
+            return messengers.cancel()
+    elif yes is not None and len(text.split()) <= 3:
+        return False, "Nothing is waiting for an answer."
+    if htpc.blocked(text):
+        trace.update(route="blocked", skill="blocked")
+        return False, "That action is blocked."
+    taught = watch.match(text)
+    if taught:
+        trace.update(route="learned", skill="learned", macro=taught.get("command"))
+        return macros.replay(taught)
+    return None
 
 
 def run(text: str, task, progress, trace: dict) -> tuple[bool, str]:
     from voicepilot.agent import engine
 
-    from voicepilot.notes import voice as quick
-
-    reply = quick.handle(text)
-    if reply is not None:
-        trace.update(route="quick", skill="notes/help")
-        speak(reply, task, trace)
-        return True, reply
+    text = strip_crumbs(text)
+    answered = _answered(text, task, progress, trace)
+    if answered is not None:
+        if trace.get("route") != "engine":  # resume() has said its own reply
+            speak(answered[1], task, trace)
+        return answered
     warm()
     trace.update(route="engine", skill="engine")
-    waiting = engine.pending_approval()
-    if waiting:
-        yes = answer_for(text)
-        if waiting.get("kind") == "question":
-            return resume(waiting["task_id"], True if yes is None else yes, text, task, progress, trace)
-        if yes is not None:
-            return resume(waiting["task_id"], yes, text, task, progress, trace)
-        # Not a yes or no: a new command. The waiting action is dropped, never approved by default.
-        engine.drop_waiting(waiting["task_id"])
     ok, reply = engine.run(text, "voice", task.token, progress=progress)
     recent = engine.recent(1)
     if recent:

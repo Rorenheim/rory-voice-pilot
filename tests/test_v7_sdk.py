@@ -28,11 +28,10 @@ class SdkTests(unittest.TestCase):
                 dst.write("raise RuntimeError('boom')")
             sdk.load()
         self.assertEqual(sorted("ok" if v == "ok" else "error" for v in sdk.loaded.values()), ["error", "ok"])
-        names = {t.name for t in steps.allowed_tools("turn on the desk lamp", {}, 0)}
+        names = {t.name for t in steps.allowed_tools("turn on the desk lamp", {})}
         self.assertIn("desk_lamp", names)
         t = capabilities.CAPS["desk_lamp"]
         self.assertEqual(say.done("desk_lamp", {"state": "on"}, t.run(state="on")), "The lamp is on.")
-        self.assertEqual({t.name for t in steps.allowed_tools("is the lamp on", {}, 0)} & {"desk_lamp"}, set())
 
     def test_a_file_others_can_change_is_not_run(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(sdk, "FOLDER", tmp):
@@ -72,10 +71,11 @@ class ContractTests(unittest.TestCase):
             self.assertTrue(capabilities.CAPS[name].needs_approval(args), name)
         self.assertFalse(capabilities.CAPS["network"].needs_approval({"action": "status"}))
 
-    def test_questions_keep_the_reading_half_of_a_tool(self):
-        tools = {t.name: t for t in steps.allowed_tools("what reminders do I have", {}, 0)}
-        self.assertEqual(tools["reminder"].params["action"]["enum"], ["list"])
-        self.assertNotIn("power", tools)
+    def test_a_question_may_use_the_reading_half_of_a_tool(self):
+        with mock.patch("voicepilot.core.llm.json_call", return_value={"asked": [False]}):
+            self.assertEqual(steps._not_asked_for("what reminders do I have", [("reminder", {"action": "list"})], "ask"), [])
+            clear = ("reminder", {"action": "cancel"})
+            self.assertEqual(steps._not_asked_for("what reminders do I have", [clear], "ask"), [clear])
 
 
 if __name__ == "__main__":

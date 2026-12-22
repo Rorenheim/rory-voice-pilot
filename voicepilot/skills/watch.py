@@ -16,7 +16,7 @@ import time
 import evdev
 from evdev import ecodes as e
 
-from voicepilot.core import config, events, llm
+from voicepilot.core import config, events
 from voicepilot.skills import desktop, games
 from voicepilot.perceive import screen
 
@@ -557,7 +557,7 @@ def _score(said: str, phrase: str) -> float:
     return ratio
 
 
-def match(text: str, use_gpu: bool = False) -> dict | None:
+def match(text: str) -> dict | None:
     """Learned command for these words, by fuzzy match only: never a model call, so it can
     run before every command without adding latency."""
     commands = load_commands()
@@ -565,26 +565,3 @@ def match(text: str, use_gpu: bool = False) -> dict | None:
         return None
     best_score, best = max(((_score(text, c.get("command") or ""), c) for c in commands), key=lambda p: p[0])
     return best if best_score >= _MATCH else None
-
-
-def follow(demo: dict, text: str, cancel: threading.Event, use_gpu: bool) -> tuple[bool, str]:
-    from voicepilot.skills import vision
-
-    events.emit("working", f'Following how you did "{demo.get("command")}"…')
-    now = games.running()
-    game = now[0] if now else None
-    goal = (
-        f"{text}. Repeat the method the user demonstrated.\n"
-        f"{demo.get('how') or ''}"
-    )
-    images = []
-    folder = demo.get("dir") or ""
-    screens = demo.get("screens") or []
-    for shot in (screens[:1] + screens[-1:]) if screens else []:
-        path = os.path.join(folder, shot.get("file") or "")
-        if os.path.isfile(path):
-            try:
-                images.append(screen.file_b64(path))
-            except OSError:
-                pass
-    return vision.run(goal, game, use_gpu, cancel, pause_first=bool(game), demo_images=images, demo_how=demo.get("how") or "")

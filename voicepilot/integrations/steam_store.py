@@ -43,7 +43,7 @@ def find(name: str) -> dict:
     try:
         items = [i for i in _search(name) if i.get("type") in ("app", None)]
     except (OSError, ValueError) as error:
-        return {"ok": False, "error": f"the Steam store didn't answer ({type(error).__name__})"}
+        return {"ok": False, "retry": True, "error": f"the Steam store didn't answer ({type(error).__name__})"}
     if not _EXTRAS.search(name):
         items = [i for i in items if not _EXTRAS.search(i["name"])] or items
     want = _norm(name)
@@ -51,6 +51,6 @@ def find(name: str) -> dict:
                                             + (0.5 if _norm(i["name"]).startswith(want) else 0)))
     if not ranked or difflib.SequenceMatcher(None, want, _norm(ranked[0]["name"])).ratio() < 0.5 \
             and want not in _norm(ranked[0]["name"]):
-        return {"ok": False, "unsupported": True, "reason": f"the Steam store has no game called {name}"}
+        return {"ok": False, "outcome": "declined", "reason": f"the Steam store has no game called {name}"}
     best = ranked[0]
     return {"ok": True, "game": best["name"], "appid": int(best["id"]), "price": price(best)}

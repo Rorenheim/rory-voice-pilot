@@ -173,9 +173,6 @@ class SimWorld:
         self.launched.append(name)
         return self._ok("not running", "running", message=f"{name} is starting.")
 
-    def do_open_game(self, game):
-        return self.steam_launch(game)
-
     def steam_close(self, game=""):
         name = self._game(game) if game else self.running
         if not self.running or name != self.running:
@@ -184,44 +181,45 @@ class SimWorld:
         self.running = ""
         return self._ok("running", "not running", message=f"{name} is closed.")
 
-    def do_close_game(self, game=""):
-        return self.steam_close(game)
+    def game_close_current(self):
+        return self.steam_close()
 
     def game_status(self, game):
         name = self._game(game)
         return {"ok": bool(name), "game": name, "installed": bool(name), "running": name == self.running}
 
-    def do_open_app(self, app):
-        name = _pick(app, APPS)
+    def app_start(self, name):
+        said, name = name, _pick(name, APPS)
         if not name:
-            return {"ok": False, "message": f"I can't find an app called {app}."}
+            return {"ok": False, "message": f"I can't find an app called {said}."}
         if name not in self.windows:
             self.windows.append(name)
         self.focused = name
         return {"ok": True, "message": f"Opening {name}."}
 
-    def do_window(self, goal, app=""):
-        if goal == "minimize" and not app:
+    def window_action(self, action, name=""):
+        app = name
+        if action == "minimize" and not app:
             self.focused = ""
             self.windows = ["(minimized) " + w for w in self.windows]
             return {"ok": True, "message": "Minimized everything."}
         name = _pick(app, self.windows)
         if not name:
             return {"ok": False, "message": f"No {app} window is open."}
-        if goal == "close":
+        if action == "close":
             self.windows.remove(name)
             self.focused = self.windows[-1] if self.windows else ""
-        elif goal == "minimize":
+        elif action == "minimize":
             self.windows[self.windows.index(name)] = "(minimized) " + name
         else:
             self.focused = name
-        return {"ok": True, "message": f"{goal.capitalize()}d {name}."}
+        return {"ok": True, "message": f"{action.capitalize()}d {name}."}
 
     def desktop_windows(self):
         return {"ok": True, "windows": self.windows, "focused": self.focused}
 
     def gamescope_focus_app(self, app):
-        return self.do_open_app(app)
+        return self.app_start(app)
 
     def gamescope_list_apps(self):
         return {"ok": True, "apps": [{"name": n} for n in ("Steam", self.running) if n], "focused": self.running}
@@ -318,8 +316,8 @@ class SimWorld:
         self.steam_menu = which
         return {"ok": True}
 
-    def do_discord_mute(self, goal):
-        self.discord = goal
+    def discord_voice(self, action, room=""):
+        self.discord = action
         return {"ok": True}
 
     def audio_route_app(self, app, sink):
@@ -447,23 +445,19 @@ class SimWorld:
     def steam_list_startup_movies(self):
         return {"ok": True, "movies": ["Hades", "Special Delivery", "8 PLATINUM"]}
 
-    def do_game_info(self, game, goal=""):
+    def game_facts(self, game="", question=""):
         return {"ok": True, "message": f"{self._game(game) or game}: ProtonDB rating platinum. Main story takes about "
                 "10 hours."}
 
-    def do_change_setting(self, goal):
-        self.game_settings.append(goal)
+    def game_change(self, goal, game=""):
+        self.game_settings.append(goal + (f" in {game}" if game else ""))
         return self._ok(None, goal, message=f"Changed in the game: {goal}.")
-
-    def do_change_controls(self, goal):
-        self.game_settings.append(goal)
-        return self._ok(None, goal)
 
     def deadlock_set_audio_setting(self, key, value):
         self.game_settings.append(f"{key} {value}")
         return self._ok(None, value)
 
-    def do_screen_task(self, goal):
+    def screen_operate(self, goal):
         self.screen_tasks.append(goal)
         low = _norm(goal)
         for label, target in PAGES[self.page]["clicks"].items():
@@ -476,7 +470,7 @@ class SimWorld:
         return {"ok": False, "message": "I couldn't find that on the screen."}
 
     # capabilities offered as they are
-    def ui_look(self):
+    def ui_look(self, question=""):
         page = PAGES[self.page]
         return {"ok": True, "focused": {"app": self.focused, "title": self.page},
                 "elements": [{"n": i, "text": t} for i, t in enumerate(page["elements"])]}
@@ -591,13 +585,9 @@ class SimWorld:
         self.reminders = kept
         return {"ok": bool(n), "cancelled": n}
 
-    def do_set_volume(self, goal, text=""):
+    def volume_set(self, percent=None, change="", by=None):
         before = self.volume
-        digits = re.search(r"\d+", text or "")
-        if digits:
-            self.volume = int(digits.group())
-        else:
-            self.volume += 10 if goal == "increase" else -10
+        self.volume = int(percent) if percent is not None else self.volume + (by or 10) * (1 if change == "up" else -1)
         self.muted = False
         return self._ok(before, self.volume, message=f"Volume {self.volume}%.")
 
@@ -844,9 +834,9 @@ class SimWorld:
                 self.calls.append((name, args))
             reason = self.fail.get(name) or (self.fail.get("*") if permission != "read" else None)
             if reason is None and name in self.fail_once:
-                reason = self.fail_once.pop(name)
+                raise TimeoutError(self.fail_once.pop(name))
             if reason:
-                return {"ok": False, "error": reason}
+                return {"ok": False, "outcome": "unavailable" if reason in ("not available", "unsupported") else "failed", "reason": reason}
             if fn is None:
                 if permission == "read":
                     return {"ok": True}

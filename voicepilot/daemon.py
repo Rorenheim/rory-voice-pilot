@@ -1,4 +1,4 @@
-"""Rory service wiring: triggers -> capture -> task (speech to text -> router -> skill).
+"""Rory service wiring: triggers -> capture -> task (speech to text -> agent).
 
 One task at a time, and a new command replaces the running one:
   - button press or "Hey Rory" while a task runs: cancel it and listen for the new command
@@ -19,14 +19,12 @@ from voicepilot.core import config, events, llm
 from voicepilot.core import requests as request_log
 from voicepilot.core.progress import Progress, bind
 from voicepilot.core.tasks import TaskManager
-from voicepilot.router import registry, repair, router
-from voicepilot.router.registry import Context
 from voicepilot.skills import games, messengers, watch
 from voicepilot.skills.common import use_gpu
 from voicepilot.voice import audio, sounds, stt, tts
 from voicepilot.voice.barge import BargeIn
 from voicepilot.voice.ptt import Listener
-from voicepilot.voice.wake import WakeWord, strip_wake
+from voicepilot.voice.wake import WakeWord
 
 log = logging.getLogger("voicepilot")
 
@@ -159,7 +157,7 @@ class Pilot:
     def _announce_listening(self, followup: bool) -> None:
         if not followup:
             sounds.play("start")
-        llm.prewarm(use_gpu())  # loads during speech; a no-op if it is already warm
+        llm.prewarm()  # loads during speech; a no-op if it is already warm
         events.set_state("listening")
         events.emit("listening", "Listening for a follow-up…" if followup else "Listening…")
 
@@ -217,18 +215,6 @@ class Pilot:
 
         return self.tasks.submit(run, title=title, source=source)
 
-    def _warm_pad(self, task) -> None:
-        if getattr(task, "held_pad", False):
-            return
-        devices.hold_pad()
-        task.held_pad = True
-
-    def _cool_pad(self, task) -> None:
-        if getattr(task, "held_pad", False):
-            devices.release_pad()
-            task.held_pad = False
-        devices.drop_idle_pad()
-
     def _watch_stall(self, task) -> None:
         stall_s = float(config.load().get("stall_s") or 150)
 
@@ -257,7 +243,7 @@ class Pilot:
             self._help = None
         if latest:
             self.barge.stop()
-        self._cool_pad(task)
+        devices.drop_idle_pad()
         if progress is not None:
             progress.finish(ok, message)
         bind(None)
@@ -367,7 +353,7 @@ class Pilot:
         entry.speak(reply, task, trace)
         return False, reply
 
-    def _handle(self, task, trace, progress, text: str, repaired: bool = False):
+    def _handle(self, task, trace, progress, text: str):
         text = self._help_text(text)
         if text is None:
             self._help = None
@@ -396,93 +382,16 @@ class Pilot:
             if waiting:
                 engine.drop_waiting(waiting["task_id"])
             return True, "Okay, stopped."
-        kind = "new"
-        if not repaired:
-            resolved, kind = conversation.resolve(text)
-            if resolved != text:
-                trace.update(resolved=resolved, followup_kind=kind)
-                text = resolved
-                progress.set_title(text)
+        resolved, kind = conversation.resolve(text)
+        if resolved != text:
+            trace.update(resolved=resolved, followup_kind=kind)
+            text = resolved
+            progress.set_title(text)
         conversation.begin()
-
-        # Follow-ups and corrections go to the engine: it sees the conversation; the old router does not.
-        if not repaired and (kind != "new" or entry.use_engine(text)):
-            return entry.run(text, task, progress, trace)
-        gpu = use_gpu()
-        running = ", ".join(g["name"] for g in games.running())
-        started = time.monotonic()
-        found = router.route(text, running, gpu)
-        trace.update(route=found.kind, intent=found.intent, skill=found.skill,
-                     route_s=round(time.monotonic() - started, 2), gpu=gpu)
-        log.info("route: %s -> %s %s", found.kind, found.skill, found.intent)
-        if found.kind == "blocked":
-            return False, found.message
-        skill = registry.get(found.skill)
-        if skill is None:
-            return False, f"No skill named {found.skill}."
-        if found.macro is not None or found.skill in _WARM_PAD:
-            self._warm_pad(task)
-        task.token.check()
-        if found.macro is not None:
-            trace["_macro"] = found.macro
-            trace["macro"] = found.macro.get("command")
-        ctx = Context(text, found.intent, task.token, progress, trace)
-        progress.stage(skill.stage)
-        from voicepilot.skills import action_cache
-
-        cached = action_cache.lookup(text) if found.skill in action_cache._CACHEABLE else None
-        if cached and not action_cache.matches_route(cached, found.skill, found.intent):
-            cached = None
-        if cached:
-            trace["cache"] = {"skill": cached.get("skill"), "hit": True}
-            progress.stage("acting", "Repeating the last action")
-            ok, message = action_cache.replay(cached)
-            if not ok:
-                cached = None
-        if not cached:
-            ok, message = skill.run(ctx)
-        task.token.check()
-        if not ok and not repaired and repair.DEAD_END.search(message or ""):
-            fixed = repair.fix(text, gpu)
-            if fixed:
-                trace["repaired"] = {"from": text, "to": fixed, "first_result": message}
-                progress.set_title(fixed)
-                return self._handle(task, trace, progress, fixed, repaired=True)
-        if not ok and found.kind in ("llm", "rule") and found.skill in _EXPLORABLE:
-            from voicepilot.router import planner
-
-            from voicepilot.skills import steamdom
-
-            steamish = planner._known_steam(found.skill, text)
-            if steamish and steamdom.available():
-                trace["fallback"] = {"skill": found.skill, "result": message, "retry": "steam"}
-                progress.stage("acting", "Retrying in Steam")
-                ok, message = planner._steam_retry_run(text)
-                task.token.check()
-            elif not steamish:
-                # The ready-made path didn't work: work it out on the screen instead of stopping.
-                trace["fallback"] = {"skill": found.skill, "result": message}
-                trace["skill"] = "explore"
-                progress.stage("acting", "Working it out on screen")
-                self._warm_pad(task)
-                ok, message = planner.explore(text, text, [])
-                task.token.check()
-        if self._help and self._help.get("retrying") and not ok:
+        ok, reply = entry.run(text, task, progress, trace)
+        if not ok and self._help and self._help.get("retrying"):
             return False, "I couldn't do that."
-        if ok:
-            from voicepilot.skills import action_cache, agent, steam_settings
-
-            resolved = steam_settings.match_request(text) if found.skill == "steam_setting" else None
-            steps = list((agent.LAST_RUN or {}).get("steps") or []) if found.skill in ("screen_task", "change_setting") else []
-            action_cache.store(text, found.skill, found.intent, message, resolved=resolved, steps=steps)
-        try:
-            llm.unload(llm.vision_model())
-        except Exception:  # noqa: BLE001
-            pass
-        if ok and message and (skill.speak or trace.get("speak")) and tts.enabled():
-            progress.stage("speaking", message)
-            tts.speak(message, cancel=task.token)
-        return ok, message
+        return ok, reply
 
     def say(self, text: str):
         """Run typed text as a command (panel text box, CLI, tests)."""
@@ -506,16 +415,6 @@ class Pilot:
                 r"\b(open|close|change|set|go|play|launch|start|turn|select|pick|make)\b", said, re.I):
             return f"{original}. {said}"
         return said
-
-
-# Skills whose failure can still be worked out by clicking through the UI.
-_EXPLORABLE = {"open_app", "screen_task", "change_setting", "change_controls", "steam_ui", "open_steam",
-               "steam_settings", "steam_setting", "steam_page", "steam_search", "window", "send_message",
-               "discord_join", "open_website", "open_game_page", "steam_input", "gamescope"}
-
-# Multi-step or pad threads: connect the virtual controller once and keep it until the task ends.
-_WARM_PAD = {"plan", "screen_task", "change_setting", "change_controls", "gamepad", "steam_ui",
-             "gamescope"}
 
 
 def main() -> None:

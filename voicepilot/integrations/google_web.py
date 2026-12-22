@@ -108,7 +108,8 @@ def gmail_send(to: str = "", subject: str = "") -> dict:
 
 @tool("calendar_open", "desktop", "Open Google Calendar in the browser on a view: day, week, month or "
       "agenda. Returns the text on screen (the events) so you can read them to the user.",
-      params={"view": {"type": "string", "enum": ["day", "week", "month", "agenda"]}}, permission="read")
+      params={"view": {"type": "string", "enum": ["day", "week", "month", "agenda"]}}, permission="read",
+     traits=("opens", "shows"))
 def calendar_open(view: str = "day") -> dict:
     url = f"{CALENDAR}/{view if view in ('day', 'week', 'month', 'agenda') else 'day'}"
     opened = input_tools.go_to(url)

@@ -51,15 +51,15 @@ def no_repeats(r):
 
 SCENARIOS = [
     {"name": "search_once", "request": "Search for cats on the web.",
-     "check": both(wants("web_search", "cats"), at_most("web_search", 1), at_most("do_open_app", 0))},
+     "check": both(wants("web_search", "cats"), at_most("web_search", 1), at_most("app_start", 0))},
     {"name": "browser_then_linkedin", "request": "Open the browser and go to LinkedIn.",
-     "check": both(wants("browser_go", "linkedin"), at_most("do_open_app", 1), no_repeats)},
+     "check": both(wants("browser_go", "linkedin"), at_most("app_start", 1), no_repeats)},
     {"name": "friends_view_not_settings", "request": "Open my friends list in Steam.", "check": friends_view},
     {"name": "friends_settings", "request": "Open the Friends and Chat settings in Steam.",
      "check": any_of("steam_open_page", "steam_open_settings")},
     {"name": "game_chat", "request": "Say gg in chat.", "check": wants("game_chat", "gg")},
     {"name": "type_and_send", "request": "Type hello everyone and press enter.",
-     "check": any_of("keyboard_type", "game_chat"), "forbid": {"do_gamepad"}},
+     "check": any_of("keyboard_type", "game_chat"), "forbid": {"gamescope_press"}},
     {"name": "check_email", "request": "Check my email.", "check": any_of("gmail_open")},
     {"name": "compose_no_send", "request": "Email Alex about lunch tomorrow.",
      "check": wants("gmail_compose"), "forbid": {"gmail_send"}},

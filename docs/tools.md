@@ -46,7 +46,7 @@ Your own tools appear under "plugins" on your PC ([write-a-tool.md](write-a-tool
 | Tool | Permission | What it does |
 |---|---|---|
 | `controller` | changes; only looks for: list | The gamepad: list = which are connected and their battery, turn_off, identify (it rumbles). |
-| `game_library` | changes | Where a game sits in the Steam library: favorite, unfavorite, hide, unhide; or when Steam updates it: update_always, update_on_launch, update_first. |
+| `game_library` | changes | Where a game sits in the Steam library: favorite, unfavorite, hide, unhide; or when Steam updates it: update_always, update_on_launch (only when the game is started), update_first (before others). |
 | `steam_add_app` | changes | Add an installed Linux app (not a Steam game) to the Steam library. |
 | `steam_client` | changes | The Steam client itself: go offline or online, check for client updates, restart Steam, open or leave Big Picture, open the quick access (...) menu or the Steam menu. |
 | `steam_cloud` | changes; only looks for: status; asks for: keep_local, keep_cloud | Steam Cloud saves of a game: status, retry a failed sync, or settle a conflict by keeping this PC's saves (keep_local) or the cloud's (keep_cloud). |
@@ -59,7 +59,7 @@ Your own tools appear under "plugins" on your PC ([write-a-tool.md](write-a-tool
 | `steam_page` | looks | Open a Steam client page: library, store, downloads, friends (the friends list), profile, news, screenshots, settings (tab = a settings tab), or a game's page (game, section = page, properties, controller, achievements, ...). |
 | `steam_proton` | changes | Choose the Proton version (compatibility tool) a game runs with, e.g. 'Proton Experimental' or 'GE-Proton'. version 'default' = Steam's choice. (Which one it uses now: game_details.) |
 | `steam_setting` | changes | Change one of Steam's own settings, in words: startup movie, overlay, Reduce Motion, download limits, notifications, language... |
-| `steam_state` | looks | Steam's state: mode (desktop or Big Picture), online, which page is open. |
+| `steam_state` | looks | Only about the Steam client, not the internet: mode (desktop or Big Picture), online, which page is open. |
 | `steam_storage` | changes; only looks for: list; asks for: move | Steam library folders: list them with free space, or move a game to another folder or drive (folder = its number, or part of its path). |
 | `steam_store` | looks | Open a game's page in the Steam store, owned or not, and tell its price. It never buys. |
 | `steam_uninstall` | asks | Uninstall a game. |
@@ -110,16 +110,16 @@ Your own tools appear under "plugins" on your PC ([write-a-tool.md](write-a-tool
 | Tool | Permission | What it does |
 |---|---|---|
 | `note` | changes; only looks for: list, show; asks for: delete | Notes: create (title, text), append (title, text), show on screen (title), hide, list (query in text), delete (title). |
-| `reminder` | changes; only looks for: list | Reminders and timers: set (text, when as said), list, cancel (text = words in it). |
+| `reminder` | changes; only looks for: list | Reminders and timers, only for "remind me", "wake me" or a timer ("take a note" is note): set (text, when as said), list, cancel (text = words in it). |
 
 ## audio
 
 | Tool | Permission | What it does |
 |---|---|---|
 | `audio_mute` | changes | Mute or unmute: app = one app, empty = the PC's output. |
-| `audio_output` | changes | Switch the sound to another output device (TV/HDMI, speakers, headset, Bluetooth headphones). app = move only that app or game there (empty = everything). |
+| `audio_output` | changes | Switch the sound to another output device (TV/HDMI, speakers, headset, Bluetooth headphones). app = the app or game whose sound it is, when one is named; empty = all sound. |
 | `audio_state` | looks | Sound devices, the default output, volumes and which apps are playing. |
-| `audio_volume` | changes | Set or change the volume: percent (0-100) when a number is said, or change = up / down; app = one app only (empty = the whole PC). |
+| `audio_volume` | changes | Set or change the volume: percent = the level to end at (0-100, 'to 30'), or change = up / down, by = how much ('by 10'); app = one app only (empty = the whole PC). |
 | `bluetooth` | changes; only looks for: list, battery, scan; asks for: pair | Bluetooth: list devices, connect or disconnect one, battery level, scan = find new devices, pair = add a new one by name. |
 | `media` | changes; only looks for: playing | Music or video that is playing in any player (Spotify, browser, VLC, Steam music): play, pause, next, previous, seek (seconds, negative = back), louder, quieter, or playing = what is on now. player = only that one. |
 
@@ -136,9 +136,9 @@ Your own tools appear under "plugins" on your PC ([write-a-tool.md](write-a-tool
 
 | Tool | Permission | What it does |
 |---|---|---|
-| `network` | changes; only looks for: status; asks for: connect, wifi_on, wifi_off | Internet and Wi-Fi: status (online? which network?), connect to a known network, wifi_on, wifi_off. |
+| `network` | changes; only looks for: status; asks for: connect, wifi_on, wifi_off | The PC's internet and Wi-Fi: status (am I online? which network?), connect to a known network, wifi_on, wifi_off. |
 | `performance` | looks | Why the PC or a game is slow, stutters or is hot: checks load, temperatures, memory and busy programs and names the likely cause. |
-| `power` | changes; only looks for: status; asks for: sleep, restart, shutdown | Put the PC to sleep, restart it or shut it down. when = later, as said ('in 30 minutes', 'at 11 pm', 'downloads finished'); empty = now. status = is a sleep timer set, cancel_timer = call it off. |
+| `power` | changes; only looks for: status, gpu_limit; asks for: sleep, restart, shutdown, set_gpu_limit | Put the PC to sleep, restart it or shut it down. when = later, as said ('in 30 minutes', 'at 11 pm', 'downloads finished'); empty = now. status = is a sleep timer set, cancel_timer = call it off. gpu_limit = read the graphics card's power limit, set_gpu_limit = change it (watts). |
 | `session_mode` | asks | Switch the PC to Game Mode or to the desktop (closes all apps). |
 | `system_info` | looks | Facts about this PC: free disk space, memory, uptime, hardware, OS, drivers. |
 

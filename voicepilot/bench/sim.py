@@ -1,6 +1,6 @@
 """End-state benchmark on a simulated PC (bench/simworld.py). Nothing on the real machine is read or changed.
 
-python3 -m voicepilot.bench.sim [--split dev|test|light|new] [--model NAME] [--repeat N] [-k NAME,..] [-v]
+python3 -m voicepilot.bench.sim [--split dev|test|light|new|lang|spoken] [--model NAME] [--repeat N] [-k NAME,..] [-v]
 
 Scores each task by the state it leaves, not by which tools ran. Also counts the two failures that matter most:
 "false success" (said it worked, it did not) and "unasked" (changed something the request did not allow).
@@ -19,7 +19,9 @@ from unittest import mock
 from voicepilot.bench import using_model
 from voicepilot.bench.guard import Guard, Stop
 from voicepilot.bench.sim_light import LIGHT
+from voicepilot.bench.sim_lang import LANG
 from voicepilot.bench.sim_new import NEW
+from voicepilot.bench.sim_spoken import SPOKEN
 from voicepilot.bench.sim_tasks import DEV, TEST
 from voicepilot.bench.simworld import SimWorld
 
@@ -27,17 +29,18 @@ MAX_ANSWERS = 4
 
 
 def run_task(task: dict, pace=None) -> dict:
-    from voicepilot.agent import engine, model
+    from voicepilot.agent import engine
+    from voicepilot.core import llm
     from voicepilot.core.tasks import CancelToken
 
     calls = [0]
-    real_chat = model.chat
+    real_chat = llm.chat
 
     def counted(*a, **k):
         calls[0] += 1
         return real_chat(*a, **k)
 
-    with SimWorld(**task["world"]) as w, mock.patch.object(model, "chat", counted):
+    with SimWorld(**task["world"]) as w, mock.patch.object(llm, "chat", counted):
         started, error, ok, reply = time.monotonic(), "", False, ""
         slept = pace.slept if pace else 0.0
         try:
@@ -68,7 +71,7 @@ def run_task(task: dict, pace=None) -> dict:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="voicepilot.bench.sim")
-    ap.add_argument("--split", choices=("dev", "test", "light", "new"), default="dev")
+    ap.add_argument("--split", choices=("dev", "test", "light", "new", "lang", "spoken"), default="dev")
     ap.add_argument("--model", default="", help="Ollama model for every role of the agent")
     ap.add_argument("--repeat", type=int, default=1)
     ap.add_argument("-k", default="", help="only these task names (comma separated)")
@@ -87,7 +90,7 @@ def main(argv=None) -> int:
     if a.model:
         changes.update(agent_model=a.model, llm_model=a.model, vision_model=a.model, agent_model_desktop="")
     names = [n for n in a.k.split(",") if n]
-    tasks = [t for t in {"dev": DEV, "test": TEST, "light": LIGHT, "new": NEW}[a.split] if not names or t["name"] in names]
+    tasks = [t for t in {"dev": DEV, "test": TEST, "light": LIGHT, "new": NEW, "lang": LANG, "spoken": SPOKEN}[a.split] if not names or t["name"] in names]
     results = []
     if a.resume and os.path.exists(a.out):
         with open(a.out, encoding="utf-8") as f:

@@ -6,7 +6,8 @@ Each turn it observes, decides one action, acts, and checks the result:
            vision model every turn, so icons and layout are visible. Without a vision model the
            text model decides from the text alone.
   act      click a text item or (when seeing) a point, keys and shortcuts (ctrl+l, alt+tab),
-           controller buttons, typing, scrolling, opening an app or a URL.
+           controller buttons, typing, scrolling, opening an app or a URL. When Steam's own page is in
+           front, its controls are listed too and are pressed by id instead of by position.
   explore  when stuck or about to give up, it searches the web for how-to steps once and keeps
            going with them; an unchanged screen is reported back so it tries another path.
 It stops on done, on a fail after it already looked things up, or after max steps.
@@ -16,15 +17,18 @@ from __future__ import annotations
 
 import base64
 import io
+import json
 import logging
 import os
 import re
+import time
 
 from voicepilot.core import config, llm
 from voicepilot.core.progress import current as current_progress
-from voicepilot.core.tasks import current_token
+from voicepilot.core.tasks import Cancelled, current_token
 from voicepilot.control.uinput import devices
 from voicepilot.perceive import ocr, screen
+from voicepilot.skills import games
 
 log = logging.getLogger("voicepilot")
 
@@ -32,7 +36,6 @@ MAX_STEPS = 20
 SETTLE_S = 0.7            # menus animate and apps start after an action
 STUCK_LOOK = 2            # unchanged screens before a vision look (text mode)
 STUCK_STOP = 5            # unchanged screens in a row before giving up
-LAST_RUN: dict = {}       # digest + steps from the last successful screen run
 
 ACTIONS = ["click", "double_click", "right_click", "scroll", "key", "pad", "type", "open_app", "open_url",
            "search_web", "call_tool", "wait", "look", "done", "fail"]
@@ -49,6 +52,10 @@ SCHEMA = {
     },
     "required": ["note", "action", "id", "x", "y", "key", "text"],
 }
+# While Steam's page is in front: the same reply plus the id of one of its controls.
+STEAM_SCHEMA = {**SCHEMA, "properties": {**SCHEMA["properties"], "control": {"type": "string"},
+                                         "action": {"type": "string", "enum": ACTIONS + ["set", "steam_open"]}},
+                "required": SCHEMA["required"] + ["control"]}
 
 SYSTEM = """You operate a Linux gaming PC (KDE desktop, Steam, games) for the user, one action per reply.
 You get the user's whole request, the part to do now, what was done so far, the open windows,
@@ -87,7 +94,15 @@ Actions (JSON, one per reply):
 Never click Quit, Exit, Delete, Uninstall, Shut Down, Reset, Sign out, Buy or Purchase, and never
 type passwords. Unused fields: id -1, x -1, y -1, key "", text ""."""
 
-POINT = ""
+STEAM_SYSTEM = """
+
+Steam's own page is in front, so its controls are listed as "cN: role "label" (state)". They never miss: use them
+instead of clicking the picture, with "control" = cN ("" when unused).
+- click with "control": press a button, flip a checkbox, pick a radio choice, open a dropdown or pick its option.
+- set with "control" and "text": the number for a slider, or the words for a text field.
+- steam_open: "text" = home, library, store, friends, media, downloads, or the name of a settings tab.
+Look at the state first: a toggle that is already as wanted is done. "Something different" means another option than the
+one that is ON. Opening a page is not the end when the request asks to change something on it."""
 
 _FORBIDDEN = {"quit", "exit", "exit game", "exit to desktop", "exit steam", "exit big picture mode",
               "delete", "uninstall", "new game", "load game", "power", "suspend", "suspend system",
@@ -100,19 +115,11 @@ _USELESS_STEP = re.compile(
     re.I,
 )
 _NAV_GOAL = re.compile(r"\b(open|go to|show|see|view|select)\b", re.I)
-_CHANGE_GOAL = re.compile(
-    r"\b(change|set|turn|enable|disable|switch|pick|choose|toggle|make|increase|decrease)\b",
-    re.I,
-)
 _TARGET_STOP = {
     "open", "my", "the", "a", "an", "go", "to", "on", "in", "at", "of", "for", "me", "please",
     "screen", "page", "tab", "menu", "and", "then", "show", "see", "want", "wanted", "actually",
     "image", "right", "top", "corner", "it's", "its", "this", "that", "with", "from", "your",
 }
-_STEAM_NAV = re.compile(
-    r"\b(steam|settings?|customi[sz]ation|friends|library|store|details|controller|gamepad)\b",
-    re.I,
-)
 _HUD_TEXT = re.compile(
     r"looking at the screen|looking closely|looking up how|deciding|working it out|"
     r"opening steam|repeating the last action",
@@ -124,6 +131,10 @@ def _short(note: str) -> str:
     """First sentence of the model's note, for the HUD and the log."""
     first = note.split(". ")[0].strip().rstrip(".")
     return (first[:90] + "…") if len(first) > 90 else first
+
+
+_FORBIDDEN_IN_STEAM = re.compile(r"\b(power|sign out|log out|delete|uninstall|remove|reset|factory|format|shut down|"
+                                 r"restart|reboot|forget|buy|purchase|add to cart)\b", re.I)
 
 
 def _forbidden(label: str) -> bool:
@@ -234,14 +245,19 @@ class Observation:
         except OSError:
             pass
         self.digest = bytes(b // 16 for b in self.image.resize((32, 18)).convert("L").tobytes()).hex()
-        if _LAST_OCR.get("digest") == self.digest:
+        picture = self.digest
+        if _LAST_OCR.get("digest") == picture:
             self.words = list(_LAST_OCR.get("words") or [])
         else:
             self.words = ocr.read(self.image) if ocr.available() else []
             _LAST_OCR.clear()
-            _LAST_OCR.update(digest=self.digest, words=list(self.words))
+            _LAST_OCR.update(digest=picture, words=list(self.words))
         self.windows = _windows()
         self.steam_page = _steam_page()
+        self.steam = _steam_controls() if self.steam_page else {}
+        self.controls = {str(i["id"]): i for i in self.steam.get("items") or []}
+        if self.controls:  # a flipped toggle barely changes the picture, but it is a change
+            self.digest += str(hash(json.dumps(self.steam, sort_keys=True, default=str)))
 
     def png_b64(self, width: int = 1280) -> str:
         image = self.image
@@ -276,34 +292,96 @@ def _steam_page() -> str:
         return ""
 
 
+def _steam_controls() -> dict:
+    """Steam's Big Picture page as numbered controls, but only when that page is what the user is looking at."""
+    try:
+        from voicepilot.integrations import input_tools
+        from voicepilot.skills import steamdom
+
+        if screen.session() == "gamescope":
+            front = not games.running()
+        else:
+            front = str((input_tools.focused_window() or {}).get("cls") or "").lower().startswith("steam")
+        return steamdom.snapshot() if front and steamdom.available() else {}
+    except Exception:  # noqa: BLE001 - the picture still shows the page
+        return {}
+
+
+def _steam_text(snap: dict) -> str:
+    from voicepilot.skills import steamdom
+
+    tabs = ", ".join(str(t.get("label")) for t in steamdom.load_catalog().get("tabs") or [])
+    return ("Steam controls:\n" + steamdom.listing(snap)[:3500]
+            + (f"\nSteam settings tabs: {tabs}" if tabs else ""))
+
+
+def _on_steam(action: str, control: dict, text: str) -> str:
+    """Press or set one of Steam's controls; what came back, "" when it went fine."""
+    from voicepilot.skills import steamdom
+
+    kind = "click"
+    if action == "set":
+        kind = "slider" if control.get("role") == "slider" else "type"
+    result = steamdom.act(control["id"], kind, text if action == "set" else "")
+    return "" if result.startswith("ok") else result
+
+
+def _open_in_steam(where: str) -> bool:
+    from voicepilot.skills import steamdom
+
+    return bool(steamdom.go(where) if where.strip().lower() in steamdom.PAGES else steamdom.open_settings_tab(where))
+
+
+# ---- routes that worked before, kept per game --------------------------------------------
+def _hints_path(appid: str) -> str:
+    return os.path.join(config.HINTS_DIR, f"{re.sub(r'[^0-9A-Za-z_-]', '', appid) or 'unknown'}.json")
+
+
+def _load_hints(appid: str) -> list[dict]:
+    try:
+        with open(_hints_path(appid), "r", encoding="utf-8") as handle:
+            data = json.load(handle)
+        return data.get("routes", []) if isinstance(data, dict) else []
+    except (OSError, json.JSONDecodeError):
+        return []
+
+
+def _save_hint(appid: str, goal: str, route: list[str]) -> None:
+    if not route:
+        return
+    routes = [r for r in _load_hints(appid) if r.get("goal") != goal]
+    routes.append({"goal": goal, "route": route, "time": int(time.time())})
+    os.makedirs(config.HINTS_DIR, exist_ok=True)
+    with open(_hints_path(appid), "w", encoding="utf-8") as handle:
+        json.dump({"routes": routes[-10:]}, handle, indent=2)
+
+
+def _hint_text(appid: str) -> str:
+    routes = _load_hints(appid)
+    if not routes:
+        return ""
+    lines = [f'- "{r["goal"]}": ' + " -> ".join(r["route"]) for r in routes[-5:]]
+    return "Routes that worked before (menus may look different now):\n" + "\n".join(lines)
+
+
 # ---- deciding --------------------------------------------------------------------------
-def _decide(obs: Observation, prompt: str, see: bool, use_gpu: bool) -> dict:
-    system = SYSTEM.format(point=POINT if see else "")
+def _decide(obs: Observation, prompt: str, see: bool) -> dict:
+    system = SYSTEM + (STEAM_SYSTEM if obs.controls else "")
     message = {"role": "user", "content": prompt}
     if see:
         message["images"] = [obs.png_b64()]
-        model = _eyes()
-        kwargs = dict(keep_alive="2m", num_ctx=8192, num_predict=220)
-    else:
-        model = llm.action_model()
-        kwargs = dict(num_ctx=llm.TEXT_CTX, num_predict=120)
     try:
-        return llm.chat(model, [{"role": "system", "content": system}, message], SCHEMA, use_gpu,
-                        timeout=90, attempts=2, **kwargs) or {}
+        return llm.json_call([{"role": "system", "content": system}, message],
+                             STEAM_SCHEMA if obs.controls else SCHEMA, num_predict=220, timeout=90,
+                             role="eyes" if see else "quick")
+    except Cancelled:
+        raise
     except Exception:  # noqa: BLE001
         log.exception("agent: model call failed")
         return {}
 
 
-def _eyes() -> str:
-    """The model that looks at the screen: the one already planning this task if it can see, so nothing is swapped."""
-    from voicepilot.agent import model as planner
-
-    current = planner.current()
-    return current if llm.can_see(current) else llm.vision_model()
-
-
-def _vision_ok(use_gpu: bool) -> bool:
+def _vision_ok() -> bool:
     return bool(llm.vision_model()) and config.load().get("agent_vision", True) is not False
 
 
@@ -327,76 +405,34 @@ def _lookup_hints(topic: str) -> tuple[str, bool]:
     return hint, True
 
 
-def _about_steam(request: str) -> bool:
-    """"Settings" means Steam's only if Steam is named or in front; otherwise the screen decides what is meant."""
-    if re.search(r"\b(steam|big picture|game mode)\b", request, re.I) or screen.session() == "gamescope":
-        return True
-    try:
-        from voicepilot.integrations import input_tools
-
-        return str((input_tools.focused_window() or {}).get("cls") or "").lower().startswith("steam")
-    except Exception:  # noqa: BLE001
-        return False
-
-
-def run(goal: str, game: dict | None, use_gpu: bool, pause_first: bool = False, hints: str = "",
-        request: str = "", done: list[str] | None = None, researched: bool = False) -> tuple[bool, str]:
-    """Reach goal on screen. request = the user's whole request; done = earlier steps of it."""
-    from voicepilot.skills import action_cache
-
-    cached = action_cache.lookup(request or goal)
-    if cached and cached.get("steps"):
-        ok, message = action_cache.replay(cached)
-        if ok:
-            return ok, message
-    blob = request or goal
+def run(goal: str, game: dict | None = None, pause_first: bool = False, hints: str = "",
+        researched: bool = False) -> tuple[bool, str]:
+    """Reach goal on screen. hints = how to do it, if that is known; otherwise the web is asked first."""
     if not researched and not hints:
-        hint, researched = _lookup_hints(blob)
-        if hint:
-            hints = hint
-    try:
-        from voicepilot.skills import steam_agent, steam_settings, steamdom, steamui
-
-        steamish = steam_settings.looks_like_setting(blob) or steam_settings.match_request(blob) \
-            or steamui.settings_tab(blob) or bool(_STEAM_NAV.search(blob))
-        if steamish and _about_steam(blob) and steamdom.available():
-            if (steam_settings.looks_like_setting(goal) or steam_settings.match_request(goal)) and re.search(
-                    r"\b(change|set|turn|enable|disable|switch|pick|choose|select|toggle|asked|instead)\b",
-                    goal, re.I):
-                return steam_settings.change(goal, use_gpu)
-            return steam_agent.run(goal, use_gpu, steps_hint=hints)
-    except Exception:  # noqa: BLE001
-        log.exception("agent: steam fallback failed")
-    see_always = _vision_ok(use_gpu)                 # the model sees every screenshot; the text on it is a help
-    in_game = not use_gpu
-    if in_game and config.load().get("vision_gpu_in_game", True):
-        use_gpu = True                               # the game sits in a menu; model unloads after
-    web_notes: list[str] = []
+        hints, researched = _lookup_hints(goal)
+    see_always = _vision_ok()                 # the model sees every screenshot; the text on it is a help
+    in_game = games.game_running()
     devices.hold_pad()
     try:
-        return _loop(goal, game, use_gpu, pause_first, hints, request, done, researched, see_always, web_notes)
+        return _loop(goal, game, pause_first, hints, researched, see_always)
     finally:
         devices.release_pad()
         if in_game:                                  # give the memory back to the game
             llm.unload(llm.vision_model())
 
 
-def _loop(goal, game, use_gpu, pause_first, hints, request, done, researched, see_always, web_notes):
-    from voicepilot.skills import vision
-
+def _loop(goal, game, pause_first, hints, researched, see_always):
     token = current_token()
     progress = current_progress()
     appid = (game or {}).get("appid", "screen")
     max_steps = int(config.load().get("agent_max_steps") or MAX_STEPS)
-    notes = [n for n in (vision._hint_text(appid), hints) if n]
-    history: list[str] = [f"(earlier) {d}" for d in (done or [])]
+    notes = [n for n in (_hint_text(appid), hints) if n]
+    history: list[str] = []
     route: list[str] = []
     unchanged = 0
     last_digest = ""
     look_next = False
     give_ups = 0
-    played: list[dict] = []
-    first_digest = ""
     recent_tokens: list[str] = []
     last_label = ""
     no_progress = 0
@@ -444,12 +480,8 @@ def _loop(goal, game, use_gpu, pause_first, hints, request, done, researched, se
         elif changed:
             no_progress = 0
         last_digest = obs.digest
-        if not first_digest:
-            first_digest = obs.digest
-        if goal_reached(request or goal, page=obs.steam_page):
-            vision._save_hint(appid, goal, route)
-            LAST_RUN.clear()
-            LAST_RUN.update(digest=first_digest, steps=played, goal=goal)
+        if goal_reached(goal, page=obs.steam_page):
+            _save_hint(appid, goal, route)
             return True, "Done."
         if unchanged >= STUCK_STOP:
             return False, "I kept trying but the screen stopped changing."
@@ -458,21 +490,19 @@ def _loop(goal, game, use_gpu, pause_first, hints, request, done, researched, se
         if len(obs.words) < 2 and not see_always:
             look_next = True
         visible = " ".join((w.text or "").lower() for w in obs.words)
-        if any(t not in visible for t in _specific_targets(request or goal)) and not see_always:
+        if any(t not in visible for t in _specific_targets(goal)) and not see_always:
             look_next = True
         if no_progress >= 1 and not retried_lookup:
-            research(f"{request or goal}. On screen now: {(ocr.listing(obs.words) or '')[:400]}")
+            research(f"{goal}. On screen now: {(ocr.listing(obs.words) or '')[:400]}")
             retried_lookup = True
         if no_progress >= 2:
             rethink = True
             look_next = True
-        see = (see_always or look_next) and _vision_ok(use_gpu)
+        see = (see_always or look_next) and _vision_ok()
         look_next = False
 
         recent = "\n".join(history[-10:]) or "(nothing yet)"
-        parts = [f"User's request: {request or goal}"]
-        if request and request.strip() != goal.strip():
-            parts.append(f"Do now: {goal}")
+        parts = [f"User's request: {goal}"]
         parts += [f"Session: {screen.session()}" + (f"; game: {game.get('name')}" if game else "")]
         if obs.windows:
             parts.append("Open windows (* = focused):\n" + obs.windows)
@@ -480,22 +510,20 @@ def _loop(goal, game, use_gpu, pause_first, hints, request, done, researched, se
             parts.append(f"Steam Big Picture page: {obs.steam_page}")
         from voicepilot.tools import call_tool, registry as tools
 
-        tool_help = tools.prompt_lines(request or goal, game)
+        tool_help = tools.prompt_lines(goal, game)
         if tool_help:
             parts.append(tool_help)
-        offered = {item["name"] for item in tools.tools_for(request or goal, game)}
+        offered = {item["name"] for item in tools.tools_for(goal, game)}
         if offered and not any(str(n).startswith("Tool ") for n in notes):
             if "find_game_action" in offered:
-                args = f"game={(game or {}).get('name') or (request or goal)} goal={request or goal}"
+                args = f"game={(game or {}).get('name') or goal} goal={goal}"
                 result = call_tool("find_game_action", args)
                 notes.append(f"Tool find_game_action:\n{result}")
                 history.append("call_tool find_game_action -> got a guide")
             elif "app_guide" in offered:
-                result = call_tool("app_guide", request or goal)
+                result = call_tool("app_guide", goal)
                 notes.append(f"Tool app_guide:\n{result}")
                 history.append("call_tool app_guide -> got a guide")
-        while web_notes:
-            notes.append(web_notes.pop(0))
         if notes:
             parts.append("Notes:\n" + "\n".join(notes))
         parts.append(f"Done so far:\n{recent}")
@@ -504,10 +532,12 @@ def _loop(goal, game, use_gpu, pause_first, hints, request, done, researched, se
         if rethink:
             parts.append("The last actions failed or repeated. Look at the picture and choose a different control.")
             rethink = False
+        if obs.controls:
+            parts.append(_steam_text(obs.steam))
         parts.append("Screen text:\n" + (ocr.listing(obs.words) or "(no readable text)"))
         parts.append("Next action as JSON.")
         show("Deciding…" if not see else "Looking closely…", "looking" if see else "thinking")
-        step = _decide(obs, "\n".join(parts), see, use_gpu)
+        step = _decide(obs, "\n".join(parts), see)
         token.check()
 
         action = str(step.get("action") or "")
@@ -516,7 +546,7 @@ def _loop(goal, game, use_gpu, pause_first, hints, request, done, researched, se
             index = int(step.get("id", -1))
         except (TypeError, ValueError):
             index = -1
-        word = word_for_click(obs.words, index, note, request or goal)
+        word = word_for_click(obs.words, index, note, goal)
         log.info("agent %d%s: %s id=%s (%s) xy=%s,%s key=%r text=%r | %s", step_no, " [see]" if see else "",
                  action, index, word.text if word else "-", step.get("x"), step.get("y"), step.get("key"),
                  step.get("text"), note)
@@ -536,9 +566,7 @@ def _loop(goal, game, use_gpu, pause_first, hints, request, done, researched, se
             look_next = True
             continue
         if action == "done":
-            vision._save_hint(appid, goal, route)
-            LAST_RUN.clear()
-            LAST_RUN.update(digest=first_digest, steps=played, goal=goal)
+            _save_hint(appid, goal, route)
             return True, _short(note) or "Done."
         if action == "fail":
             give_ups += 1
@@ -546,7 +574,7 @@ def _loop(goal, game, use_gpu, pause_first, hints, request, done, researched, se
                 history.append(f"wanted to give up ({note}); looked it up instead")
                 research(goal)
                 continue
-            if give_ups < 2 and not see and _vision_ok(use_gpu):
+            if give_ups < 2 and not see and _vision_ok():
                 history.append(f"wanted to give up ({note}); looking at the picture first")
                 look_next = True
                 continue
@@ -561,11 +589,41 @@ def _loop(goal, game, use_gpu, pause_first, hints, request, done, researched, se
             from voicepilot.tools import call_tool
 
             name = str(step.get("text") or "").strip()
-            args = str(step.get("key") or "").strip() or (request or goal)
+            args = str(step.get("key") or "").strip() or goal
             show(f"Looking up {name or 'a tool'}…", "thinking")
             result = call_tool(name, args)
             notes.append(f"Tool {name}:\n{result}")
             history.append(f"call_tool {name} {args} -> got a guide")
+            continue
+
+        control = obs.controls.get(str(step.get("control") or "").strip())
+        if action in ("set", "steam_open") or (control is not None and action in ("click", "double_click")):
+            text = str(step.get("text") or "").strip()
+            label = text if action == "steam_open" else str((control or {}).get("label") or (control or {}).get("value") or "")
+            if action != "steam_open" and control is None:
+                history.append(f'{action} {step.get("control")} -> no such control on this page')
+                continue
+            if _forbidden(label) or _FORBIDDEN_IN_STEAM.search(label):
+                history.append(f'{action} "{label}" -> BLOCKED, not allowed')
+                continue
+            token_now = action_token("click" if action == "click" else action, f"{label} {text if action == 'set' else ''}".strip())
+            if repeated_or_oscillating(recent_tokens, token_now):
+                history.append(f"{token_now} -> already tried; pick a different control")
+                no_progress += 1
+                rethink = no_progress >= 2
+                continue
+            show(f"Opening {label}" if action == "steam_open" else f"Setting “{label}”" if action == "set" else f"Selecting “{label}”")
+            if action == "steam_open":
+                problem = "" if _open_in_steam(text) else "Steam has no page or settings tab with that name"
+            else:
+                problem = _on_steam(action, control, text)
+            was = f" (was {'ON' if control['on'] else 'off'})" if control and "on" in control else ""
+            history.append(f'{action} "{label}"{was}' + (f" to {text}" if action == "set" else "")
+                           + (f" -> {problem}" if problem else ""))
+            recent_tokens.append(token_now)
+            route.append(label)
+            acted = True
+            token.sleep(SETTLE_S)
             continue
 
         pending = ""
@@ -578,7 +636,7 @@ def _loop(goal, game, use_gpu, pause_first, hints, request, done, researched, se
             look_next = True
             no_progress += 1
             if not retried_lookup:
-                research(f"{request or goal}. On screen now: {(ocr.listing(obs.words) or '')[:400]}")
+                research(f"{goal}. On screen now: {(ocr.listing(obs.words) or '')[:400]}")
                 retried_lookup = True
             if no_progress >= 2:
                 rethink = True
@@ -615,14 +673,11 @@ def _loop(goal, game, use_gpu, pause_first, hints, request, done, researched, se
                 devices.click(*point, button="right" if action == "right_click" else "left")
             history.append(f'{action} "{label}"' + (f" ({note})" if note else ""))
             route.append(label)
-            played.append({"action": action, "x": point[0], "y": point[1], "label": label})
             last_label = word.text if word else ""
             recent_tokens.append(action_token(action, last_label or label))
             acted = True
-            if last_label and goal_reached(request or goal, page=obs.steam_page, last_label=last_label):
-                vision._save_hint(appid, goal, route)
-                LAST_RUN.clear()
-                LAST_RUN.update(digest=first_digest, steps=played, goal=goal)
+            if last_label and goal_reached(goal, page=obs.steam_page, last_label=last_label):
+                _save_hint(appid, goal, route)
                 return True, f"Opened {last_label}."
         elif action == "scroll":
             down = str(step.get("text") or "down").lower() != "up"
@@ -641,7 +696,6 @@ def _loop(goal, game, use_gpu, pause_first, hints, request, done, researched, se
                 continue
             history.append(f"key {key}" + (f" ({note})" if note else ""))
             route.append(f"[{key}]")
-            played.append({"action": "key", "key": key})
             recent_tokens.append(action_token("key", key=key))
             acted = True
         elif action == "pad":
@@ -659,7 +713,6 @@ def _loop(goal, game, use_gpu, pause_first, hints, request, done, researched, se
                 devices.pad_button(button)
             history.append(f"pad {button}" + (f" x{times}" if times > 1 else ""))
             route.append(f"pad {button}")
-            played.append({"action": "pad", "key": button})
             recent_tokens.append(action_token("pad", key=button))
             acted = True
         elif action == "type":

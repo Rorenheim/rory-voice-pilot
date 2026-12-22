@@ -122,11 +122,6 @@ def save_preview(path: str) -> str:
     return digest
 
 
-def file_b64(path: str) -> str:
-    with open(path, "rb") as handle:
-        return base64.b64encode(handle.read()).decode("ascii")
-
-
 def without_pill(image):
     """The screenshot with Rory's own pill blacked out. It names the target of the step ("Clicking Sound"), so it would be
     the first thing found, and clicked, and its animation would count as a change on screen."""

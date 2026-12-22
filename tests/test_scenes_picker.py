@@ -4,7 +4,8 @@ import time
 import unittest
 from unittest import mock
 
-from voicepilot.agent import engine, model, scenes, steps, store
+from voicepilot.core import llm
+from voicepilot.agent import engine, scenes, steps, store
 from voicepilot.bench.simworld import SimWorld
 from voicepilot.core.tasks import CancelToken
 from voicepilot.skills import pick
@@ -22,7 +23,7 @@ def did(*calls):
 
 def says(*planned):
     """The model plans these steps, whatever it is asked."""
-    return mock.patch.object(model, "json_call", lambda *a, **k: {
+    return mock.patch.object(llm, "json_call", lambda *a, **k: {
         "parts": ["x"], "steps": [{"tool": n, "args": a} for n, a in planned], "reply": "ok"})
 
 

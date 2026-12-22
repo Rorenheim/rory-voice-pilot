@@ -207,19 +207,6 @@ def is_page_request(said: str) -> bool:
     return bool(tab) and tab in PAGE_TABS and not re.search(r"\b(settings?|options?|preferences?)\b", (said or "").lower())
 
 
-def settings_tab(said: str) -> str:
-    """A settings tab the user asked to open, ignoring main pages unless settings were named."""
-    tab = tab_key(said)
-    if not tab:
-        return ""
-    low = (said or "").lower()
-    if tab in PAGE_TABS and not re.search(r"\bsettings?\b", low):
-        return ""
-    if re.search(r"\b(profile|avatar)\b", low) and not re.search(r"\bsettings?\b", low):
-        return ""
-    return tab
-
-
 def _pages() -> list[dict]:
     try:
         with urllib.request.urlopen(_DEBUG + "/json", timeout=1.5) as response:
@@ -436,36 +423,6 @@ def _tab_ready(tab: str, blob: str) -> bool:
     return _settings_open(blob) and _text_has(blob, ready)
 
 
-def close_settings() -> tuple[bool, str]:
-    """Leave Steam settings and return to the previous page or Home."""
-    route = current_route() or ""
-    if not route.startswith("/settings"):
-        blob = visible_text().lower()
-        if "startup movie" not in blob and "connected controllers" not in blob and "settings" not in blob:
-            return True, "Steam settings are already closed."
-    navigate("/library/home")
-    deadline = time.monotonic() + 2.5
-    while time.monotonic() < deadline:
-        now = current_route() or ""
-        if now and not now.startswith("/settings"):
-            return True, "Closed Steam settings."
-        time.sleep(0.2)
-    from voicepilot.skills import steamdom
-
-    if steamdom.available():
-        steamdom.back()
-        time.sleep(0.3)
-        now = current_route() or ""
-        if now and not now.startswith("/settings"):
-            return True, "Closed Steam settings."
-        steamdom.go("home")
-        time.sleep(0.4)
-        now = current_route() or ""
-        if now and not now.startswith("/settings"):
-            return True, "Closed Steam settings."
-    return False, "Could not close Steam settings."
-
-
 def open_settings() -> tuple[bool, str]:
     execute_url("steam://open/settings")
     execute_url("steam://settings")
@@ -581,15 +538,3 @@ def open_page(target: str) -> tuple[bool, str]:
             execute_url(url)
             return True, f"Opening Steam {name}."
     return desktop.open_steam(target)
-
-
-def show_connected_controllers() -> tuple[bool, str]:
-    ok, message = open_tab("controller")
-    if not ok:
-        return ok, message
-    if click_label("Show connected controllers") or click_label("Show Connected Controllers"):
-        return True, "Showing connected controllers."
-    blob = visible_text()
-    if "connected" in blob.lower() and "controller" in blob.lower():
-        return True, "Controller settings are open."
-    return True, message

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import glob
 import logging
 import os
 import re
@@ -14,12 +13,10 @@ from voicepilot.core import config
 from voicepilot.skills import desktop, games
 from voicepilot.perceive import screen
 from voicepilot.control import session
-from voicepilot.control.uinput import devices
 
 log = logging.getLogger("voicepilot")
 
 _SHOT_DIR = os.path.join(config.HOME, "Pictures", "Voice Pilot")
-_WATTS = re.compile(r"(\d+)\s*w?", re.I)
 
 
 def _steam(url: str) -> None:
@@ -38,30 +35,6 @@ def _game(said: str, gpu_resolve) -> dict | None:
     if now:
         return now[0]
     return None
-
-
-def steam_input(said: str, resolve) -> tuple[bool, str]:
-    game = _game(said, resolve)
-    if game:
-        _steam(f"steam://controllerconfig/{game['appid']}")
-        return True, f"Opening Steam Input for {game['name']}."
-    _steam("steam://open/controllerconfig")
-    return True, "Opening Steam controller settings."
-
-
-def steam_game_page(said: str, resolve, page: str) -> tuple[bool, str]:
-    game = _game(said, resolve)
-    if game is None:
-        return False, "No game is running, and I could not match that name."
-    page = (page or "store").lower()
-    if "control" in page or "layout" in page or "input" in page:
-        _steam(f"steam://controllerconfig/{game['appid']}")
-        return True, f"Opening the controller layout for {game['name']}."
-    if "propert" in page:
-        _steam(f"steam://nav/games/details/{game['appid']}")
-        return True, f"Opening Steam properties for {game['name']}."
-    _steam(f"steam://nav/games/details/{game['appid']}")
-    return True, f"Opening the Steam page for {game['name']}."
 
 
 def _gamescope_hdr_enabled() -> bool | None:
@@ -146,101 +119,12 @@ def hdr(goal: str) -> tuple[bool, str]:
     return True, f"HDR {'on' if want else 'off'} on {name}. It switches back in {display.REVERT_S} seconds unless you say keep it."
 
 
-def _power_cap() -> dict | None:
-    """The graphics card's power limit in watts: now, lowest and highest. None if the driver doesn't report a range."""
-    for folder in sorted(glob.glob("/sys/class/drm/card[0-9]*/device/hwmon/hwmon*")):
-        try:
-            values = {}
-            for key, name in (("now", "power1_cap"), ("low", "power1_cap_min"), ("high", "power1_cap_max")):
-                with open(os.path.join(folder, name), encoding="ascii") as handle:
-                    values[key] = int(handle.read()) // 1_000_000
-            return values
-        except (OSError, ValueError):
-            continue
-    return None
-
-
-def power_limit(goal: str, amount: str) -> tuple[bool, str]:
-    """Read the limit, or change it through the LACT service (changing it needs root, which LACT has)."""
-    cap = _power_cap()
-    if cap is None:
-        return False, "This graphics card doesn't report a power limit."
-    match = _WATTS.search(amount or goal or "")
-    if not match:
-        return True, f"GPU power limit is {cap['now']} W."
-    watts = int(match.group(1))
-    if not cap["low"] <= watts <= cap["high"]:
-        return False, f"The power limit has to be between {cap['low']} and {cap['high']} W. It is {cap['now']} W."
-    active = subprocess.run(["systemctl", "is-active", "--quiet", "lactd"], timeout=4).returncode == 0
-    if not active:
-        return False, f"Changing the power limit needs the LACT service, which isn't running. The limit is {cap['now']} W."
-    done = subprocess.run(["lact", "cli", "power-limit", "set", str(watts)], capture_output=True, text=True, timeout=8)
-    now = (_power_cap() or cap)["now"]
-    if done.returncode != 0 or now != watts:
-        return False, f"The power limit was not changed. It is {now} W."
-    return True, f"GPU power limit set to {watts} W."
-
-
 def screenshot() -> tuple[bool, str]:
     os.makedirs(_SHOT_DIR, exist_ok=True)
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     path = os.path.join(_SHOT_DIR, f"voice-pilot-{stamp}.png")
     screen.save(path)
     return True, f"Screenshot saved to {path}."
-
-
-def running_status() -> tuple[bool, str]:
-    names = ", ".join(game["name"] for game in games.running()) or "no Steam game"
-    return True, f"Running {names}. Session is {screen.session()}."
-
-
-def pause_game(resume: bool = False) -> tuple[bool, str]:
-    now = games.running()
-    if not now:
-        return False, "No game is running."
-    devices.key("esc")
-    time.sleep(0.8)
-    try:
-        screen.grab()
-    except RuntimeError:
-        pass
-    verb = "Resumed" if resume else "Paused"
-    return True, f"{verb} {now[0]['name']} with Esc."
-
-
-def lsfg_status() -> tuple[bool, str]:
-    home = config.HOME
-    lib = os.path.join(home, ".local", "lib", "liblsfg-vk.so")
-    layer = os.path.join(home, ".local", "share", "vulkan", "implicit_layer.d", "VkLayer_LS_frame_generation.json")
-    installed = os.path.isfile(lib) and os.path.isfile(layer)
-    plugins = []
-    plugin_root = os.path.join(home, "homebrew", "plugins")
-    for name, label in (("decky-lsfg-vk", "LSFG"), ("Decky-Framegen", "Framegen")):
-        if os.path.isdir(os.path.join(plugin_root, name)):
-            plugins.append(label)
-    plugin_text = ", ".join(plugins) if plugins else "no Framegen plugin"
-    if installed:
-        return True, f"LSFG is installed. Plugins present: {plugin_text}. Toggling it still needs the plugin UI."
-    return True, f"LSFG is not installed. Plugins present: {plugin_text}."
-
-
-def plugin_hint(name: str) -> tuple[bool, str]:
-    key = (name or "").lower()
-    hints = {
-        "css": "CSS Loader themes stay a panel action for now. I will not switch themes by voice.",
-        "theme": "CSS Loader themes stay a panel action for now. I will not switch themes by voice.",
-        "animation": "Animation Changer stays a panel action for now.",
-        "vibrant": "vibrantDeck stays a panel action for now.",
-        "storage": "Storage Cleaner stays a panel action for now. I will not delete files by voice.",
-        "cleaner": "Storage Cleaner stays a panel action for now. I will not delete files by voice.",
-    }
-    for needle, message in hints.items():
-        if needle in key:
-            return True, message
-    return True, (
-        "I can look up ProtonDB or HowLongToBeat, open SteamGridDB, report LSFG, "
-        "and change volume. Theme and cleanup plugins stay in their panels."
-    )
 
 
 def open_site(kind: str, said: str, resolve) -> tuple[bool, str]:
@@ -260,31 +144,6 @@ def open_site(kind: str, said: str, resolve) -> tuple[bool, str]:
     return True, f"Opening {label} for {game['name']}."
 
 
-def blocked(text: str, engine: bool = False) -> str | None:
-    """engine: the request goes to the tools, which ask before power off, restart and uninstall."""
-    said = (text or "").lower()
-    if not engine and re.search(r"\b(power off|shut ?down|reboot|restart the (pc|computer|system)|uninstall)\b", said):
-        return "That action is blocked."
-    if re.search(r"\b(quit to desktop|exit to desktop)\b", said):
-        return "That action is blocked."
-    return None
-
-
-def app_volume(goal: str, amount: str, app: str) -> tuple[bool, str]:
-    """Mute or unmute one output device if it was named, otherwise the system volume."""
-    from voicepilot.integrations import audio
-
-    text = f"{goal} {amount}".strip().lower()
-    muting = re.search(r"\b(un)?mute\b", text)
-    needle = (app or "").strip().lower()
-    try:
-        sinks = audio.snapshot()["sinks"] if muting and needle else []
-    except Exception:  # noqa: BLE001 - no sound server: the system volume says so itself
-        sinks = []
-    match = next((s for s in sinks if needle in f"{s['name']} {s.get('description') or ''}".lower()), None)
-    if match is None:
-        return desktop.set_volume(goal, amount)
-    off = bool(muting.group(1))
-    done = subprocess.run(["pactl", "set-sink-mute", match["name"], "0" if off else "1"], capture_output=True, timeout=4)
-    name = match.get("description") or match["name"]
-    return done.returncode == 0, f"{'Unmuted' if off else 'Muted'} {name}." if done.returncode == 0 else f"{name} was not changed."
+def blocked(text: str) -> bool:
+    """Leaving the session throws away what is open; power off and uninstall are tools, and those ask first."""
+    return bool(re.search(r"\b(quit|exit) to desktop\b", text or "", re.I))

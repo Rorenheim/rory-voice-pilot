@@ -86,17 +86,17 @@ def _squash(text: str) -> str:
 def refuse(field: dict, mode: str) -> dict | None:
     """Why nothing may be typed here, or None."""
     if field.get("password"):
-        return {"ok": False, "unsupported": True, "secret": True,
+        return {"ok": False, "outcome": "declined", "secret": True,
                 "reason": "that is a password field. I don't type, read or keep passwords"}
     if not field.get("known"):
         return None if mode == "type" else {
-            "ok": False, "unsupported": True, "reason": "I can't tell which text field is active here, so I won't delete anything"}
+            "ok": False, "outcome": "declined", "reason": "I can't tell which text field is active here, so I won't delete anything"}
     if field.get("terminal"):
-        return None if mode == "type" else {"ok": False, "unsupported": True, "reason": "I only type in a terminal, I don't edit there"}
+        return None if mode == "type" else {"ok": False, "outcome": "declined", "reason": "I only type in a terminal, I don't edit there"}
     if not field.get("text_field"):
-        return {"ok": False, "unsupported": True, "reason": "no text field is active. Click into one first"}
+        return {"ok": False, "outcome": "failed", "reason": "no text field is active. Click into one first"}
     if mode != "type" and "text" not in field:
-        return {"ok": False, "unsupported": True, "reason": "I can't read this field, so I won't delete anything in it"}
+        return {"ok": False, "outcome": "declined", "reason": "I can't read this field, so I won't delete anything in it"}
     return None
 
 

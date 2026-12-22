@@ -6,32 +6,12 @@ import logging
 import re
 
 from voicepilot.core import config, events, llm
-from voicepilot.voice import tts
 from voicepilot.skills import websearch
 
 log = logging.getLogger("voicepilot")
 
 MAX_REPLY = 500
-_QUESTION = re.compile(
-    r"^\W*(answer me\b|what(?:'s| is| are| was| were)?\b|who(?:'s| is| are)?\b|"
-    r"when\b|where\b|why\b|how(?: do| does| did| can| to| long| much| many)?\b|"
-    r"tell me\b|is |are |can |does |do |will |did )",
-    re.I,
-)
 _ANSWER_ME = re.compile(r"^\W*answer me\b[\s,:-]*", re.I)
-_DEVICE = re.compile(
-    r"\b(volume|mute|unmute|screenshot|hdr|discord|steam|pause|resume|minimize|"
-    r"maximize|open |close |launch |start |type |write |join |leave |deafen|"
-    r"controller|power limit|framegen|lsfg|running|overlay|fps|frame rate|"
-    r"what's running|whats running)\b",
-    re.I,
-)
-_GAME_FACT = re.compile(r"\b(how long|hltb|will this run|protondb|proton db)\b", re.I)
-_COMPLAINT = re.compile(
-    r"\b(why (?:did|do|you)|i didn'?t ask|i did not ask|not what i asked|"
-    r"you (?:clicked|opened|pressed)|wrong (?:one|page|tab|screen))\b",
-    re.I,
-)
 _THINK = re.compile(r"<think>.*?</think>", re.S | re.I)
 _REASONING = re.compile(
     r"\b(the user is asking|i need to|let me (review|check|think)|the notes provided|"
@@ -46,23 +26,6 @@ SUMMARY_SCHEMA = {
     "properties": {"summary": {"type": "string"}},
     "required": ["summary"],
 }
-
-
-def looks_like_question(text: str) -> bool:
-    said = (text or "").strip()
-    if not said:
-        return False
-    if _ANSWER_ME.search(said) or _COMPLAINT.search(said):
-        return True
-    if _GAME_FACT.search(said):
-        return False
-    if _DEVICE.search(said) and not _QUESTION.search(said):
-        return False
-    return bool(_QUESTION.search(said))
-
-
-def looks_like_game_fact(text: str) -> bool:
-    return bool(_GAME_FACT.search(text or ""))
 
 
 def question_text(text: str) -> str:
@@ -91,11 +54,9 @@ def clean_reply(text: str) -> str:
     return limit_reply(said)
 
 
-def _summarize(question: str, context: str, use_gpu: bool) -> str:
+def _summarize(question: str, context: str) -> str:
     cfg = config.load()
-    data = llm.chat(
-        cfg["llm_model"],
-        [
+    data = llm.json_call([
             {"role": "system", "content":
              "Answer the question from the web pages. Return JSON {\"summary\": \"...\"}. "
              "summary is the answer itself, read aloud to the user: one short sentence, "
@@ -106,20 +67,13 @@ def _summarize(question: str, context: str, use_gpu: bool) -> str:
             {"role": "user", "content": f"Question: {question}\n\nWeb pages:\n{(context or '(none)')[:3500]}"},
         ],
         SUMMARY_SCHEMA,
-        use_gpu,
         timeout=90,
-        num_predict=160,
+        num_predict=160, role="quick",
     )
     return clean_reply(str(data.get("summary") or ""))
 
 
-def speak_reply(text: str) -> None:
-    events.emit("working", "Speaking…")
-    if not tts.speak(text):
-        log.info("tts unavailable; toast only")
-
-
-def answer(question: str, use_gpu: bool, speak: bool = True) -> tuple[bool, str]:
+def answer(question: str, speak: bool = True) -> tuple[bool, str]:
     asked = question_text(question)
     if not asked:
         return False, "What should I look up?"
@@ -128,7 +82,7 @@ def answer(question: str, use_gpu: bool, speak: bool = True) -> tuple[bool, str]
     events.emit("working", "Reading web pages…")
     context = websearch.fetch_context(hits, pages=3)
     try:
-        summary = _summarize(asked, context, use_gpu)
+        summary = _summarize(asked, context)
     except Exception:
         log.exception("answer summary failed")
         summary = ""
@@ -141,14 +95,14 @@ def answer(question: str, use_gpu: bool, speak: bool = True) -> tuple[bool, str]
     return True, summary
 
 
-def game_fact(kind: str, game_name: str, use_gpu: bool) -> tuple[bool, str]:
+def game_fact(kind: str, game_name: str) -> tuple[bool, str]:
     name = (game_name or "").strip()
     kind = (kind or "info").lower()
     if not name:
         if "how long" in kind or "hltb" in kind:
             return False, "Name a game, or start one first."
         if "run" in kind or "proton" in kind:
-            return answer("Proton Steam Play compatibility", use_gpu, speak=True)
+            return answer("Proton Steam Play compatibility", speak=True)
         return False, "Name a game, or start one first."
     if "how long" in kind or "hltb" in kind or "hours" in kind:
         query = f"{name} HowLongToBeat how long to beat"
@@ -158,4 +112,4 @@ def game_fact(kind: str, game_name: str, use_gpu: bool) -> tuple[bool, str]:
         query = f"{name} latest patch notes"
     else:
         query = f"{name} ProtonDB HowLongToBeat"
-    return answer(query, use_gpu, speak=True)
+    return answer(query, speak=True)

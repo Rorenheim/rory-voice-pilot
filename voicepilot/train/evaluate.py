@@ -27,7 +27,7 @@ def _norm(value):
 
 
 def main(argv=None) -> int:
-    from voicepilot.agent import model
+    from voicepilot.core import llm
     from voicepilot.bench import using_model
 
     ap = argparse.ArgumentParser()
@@ -45,7 +45,7 @@ def main(argv=None) -> int:
             want = row["messages"][-1]
             prompt = row["messages"][:-1]
             schema = json.loads(row["format"]) if row.get("format") else None
-            got = model.chat(prompt, tools=row.get("tools"), schema=schema)
+            got = llm.chat(prompt, tools=row.get("tools"), schema=schema)
             if want.get("tool_calls"):
                 tool_rows += 1
                 w = want["tool_calls"][0]["function"]

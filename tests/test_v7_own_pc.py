@@ -5,8 +5,9 @@ import tempfile
 import unittest
 from unittest import mock
 
-from voicepilot.integrations import clipboard, steam
-from voicepilot.skills import games, htpc
+from voicepilot import capabilities
+from voicepilot.integrations import clipboard, performance, steam
+from voicepilot.skills import games
 
 
 class Games(unittest.TestCase):
@@ -24,18 +25,25 @@ class Games(unittest.TestCase):
 
 
 class PowerLimit(unittest.TestCase):
+    CARD = {"now": 291, "low": 261, "high": 350}
+
     def test_only_within_the_cards_range(self):
-        with mock.patch.object(htpc, "_power_cap", lambda: {"now": 291, "low": 261, "high": 350}), \
-                mock.patch.object(htpc.subprocess, "run") as run:
-            for said in ("set it to 100 watts", "999 w"):
-                self.assertFalse(htpc.power_limit(said, "")[0])
-            self.assertEqual(htpc.power_limit("", ""), (True, "GPU power limit is 291 W."))
+        with mock.patch.object(performance, "_power_cap", lambda: self.CARD), \
+                mock.patch.object(performance.subprocess, "run") as run:
+            for watts in (100, 999):
+                self.assertEqual(performance.gpu_power(watts)["outcome"], "declined")
+            self.assertEqual(performance.gpu_power()["watts"], 291)
             run.assert_not_called()
 
-    def test_a_change_that_did_not_stick_is_a_failure(self):
-        with mock.patch.object(htpc, "_power_cap", lambda: {"now": 291, "low": 261, "high": 350}), \
-                mock.patch.object(htpc.subprocess, "run", lambda *a, **k: mock.Mock(returncode=0)):
-            self.assertFalse(htpc.power_limit("300 w", "")[0])
+    def test_a_change_that_did_not_stick_is_not_done(self):
+        with mock.patch.object(performance, "_power_cap", lambda: self.CARD), \
+                mock.patch.object(performance.subprocess, "run", lambda *a, **k: mock.Mock(returncode=0)):
+            self.assertEqual(performance.gpu_power(300)["outcome"], "unverified")
+
+    def test_setting_it_asks_first(self):
+        t = capabilities.CAPS["power"]
+        self.assertTrue(t.needs_approval({"action": "set_gpu_limit", "watts": 300}))
+        self.assertFalse(t.needs_approval({"action": "gpu_limit"}))
 
 
 class Clipboard(unittest.TestCase):

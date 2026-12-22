@@ -8,7 +8,7 @@ config "cloud": {"provider": "" | "anthropic" | "openai" | "codex", "model": "",
   compatible: any server with the OpenAI chat format, at config cloud.base_url (cloud/compatible.py).
 cloud.scope decides whether the small text calls go there too ("all") or stay on the local model ("agent").
 
-chat() has the same contract as voicepilot.agent.model.chat: {"content": str, "tool_calls": [...]}."""
+chat() has the same contract as voicepilot.core.llm.chat: {"content": str, "tool_calls": [...]}."""
 
 from __future__ import annotations
 

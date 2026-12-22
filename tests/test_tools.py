@@ -103,6 +103,8 @@ class AgentToolCallTest(unittest.TestCase):
             words=[SimpleNamespace(text="Options", cx=0.5, cy=0.5)],
             windows="",
             steam_page="",
+            steam={},
+            controls={},
         )
         decisions = [
             {"action": "call_tool", "note": "need Cuphead guide", "id": -1, "x": -1, "y": -1,
@@ -127,11 +129,10 @@ class AgentToolCallTest(unittest.TestCase):
              mock.patch.object(agent.llm, "unload"), \
              mock.patch.object(agent.screen, "session", return_value="desktop"), \
              mock.patch.object(agent.ocr, "listing", return_value='[0] Options @ (0.50, 0.50)'), \
-             mock.patch("voicepilot.skills.action_cache.lookup", return_value=None), \
              mock.patch("voicepilot.skills.steamdom.available", return_value=False), \
              mock.patch.object(agent, "_lookup_hints", return_value=("", True)), \
-             mock.patch("voicepilot.skills.vision._hint_text", return_value=""), \
-             mock.patch("voicepilot.skills.vision._save_hint"), \
+             mock.patch.object(agent, "_hint_text", return_value=""), \
+             mock.patch.object(agent, "_save_hint"), \
              mock.patch("voicepilot.tools.registry.prompt_lines", return_value="Tools: game_guide"), \
              mock.patch("voicepilot.tools.registry.tools_for", return_value=[{"name": "find_game_action"}]), \
              mock.patch("voicepilot.tools.call_tool", return_value="Cuphead Options menu") as tool:

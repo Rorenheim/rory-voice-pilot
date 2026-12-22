@@ -11,12 +11,12 @@ import json
 import os
 import re
 import logging
-import threading
 import time
 
 from voicepilot import memory
-from voicepilot.agent import context, model, store
+from voicepilot.agent import context, store
 from voicepilot.agent import tools as registry
+from voicepilot.core import llm, outcome
 from voicepilot.core.tasks import Cancelled
 
 log = logging.getLogger("voicepilot")
@@ -131,7 +131,7 @@ def _done_before(task_id: int, tool: str) -> bool:
     for row in store.rows("SELECT data FROM events WHERE task_id=? AND kind='tool'", task_id):
         data = store.loads(row["data"], {})
         result = data.get("result") or {}
-        if data.get("tool") == tool and result.get("ok") and result.get("verified") is not False \
+        if data.get("tool") == tool and outcome.of(result) == outcome.DONE \
                 and not result.get("repeat"):
             return True
     return False
@@ -183,10 +183,6 @@ def _conversation() -> str:
     return f"Conversation so far (for context; do only the Request):\n{text}\n\n" if text else ""
 
 
-_QUESTION = re.compile(r"^\W*(what|which|who|whose|is|are|am|do|does|did|how (many|much|long)|when|where|"
-                       r"any|list|show me what)\b", re.I)
-
-
 # ---- execution -----------------------------------------------------------------------------
 def _compact(value, limit: int = 900) -> str:
     text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, default=str)
@@ -236,7 +232,7 @@ def _doing(t, args: dict) -> str:
     if n == "steam_open_page":
         return f"Opening Steam {a.get('page') or ''} {a.get('tab') or ''}".strip()
     words = n.split("_", 1)[-1].replace("_", " ") if n.split("_", 1)[0] in ("steam", "audio", "gamescope",
-                                                                          "notes", "do", "memory") else n.replace("_", " ")
+                                                                          "notes", "memory") else n.replace("_", " ")
     main = next((str(v) for k, v in a.items() if k in ("game", "app", "target", "friend", "title", "query",
                                                      "sink", "page", "goal", "text") and v), "")
     return (f"{words[:1].upper()}{words[1:]}" + (f": {main[:40]}" if main else "")).strip()
@@ -254,8 +250,8 @@ def _app_for(t, args: dict) -> str:
         return "Game Mode"
     if n.startswith("notes_"):
         return "Notes"
-    if n == "do_open_app":
-        return str(a.get("app") or a.get("target") or "")[:24]
+    if n in ("app_open", "app_start"):
+        return str(a.get("name") or "")[:24]
     if n in ("game_chat",) or t.domain == "game":
         game = a.get("game")
         if not game:
@@ -275,7 +271,6 @@ _APPROVALS = {
     "steam_invite_to_game": "Invite {friend} to {game}?",
     "steam_uninstall": "Uninstall {game}?",
     "steam_verify_files": "Verify the game files of {game}? It can take a few minutes.",
-    "do_confirm_send": "Send it?",
     "gmail_send": "Send the email to {to}?",
     "calendar_create": "Add {title!q} to your calendar for {start}?",
     "notes_delete": "Delete the note {title!q}?",
@@ -289,6 +284,8 @@ _APPROVALS = {
 
 def _approval_text(t, args: dict) -> str:
     """The question for a sensitive action, saying exactly what will happen."""
+    if t.name == "power" and args.get("action") == "set_gpu_limit":
+        return f"Set the graphics card's power limit to {args.get('watts')} W?"
     if t.name == "power":
         from voicepilot.core import watchers
 
@@ -333,10 +330,9 @@ def _which_game(task_id: int, step: dict, said: str, token, progress):
         return found["game"]["name"]
     if found["status"] == "none":
         near = found.get("nearest")
-        return {"ok": False, "unsupported": True,
-                "reason": f"{said} isn't in your library" + (f"; the closest game you have is {near['name']}"
-                                                            if near else ""),
-                "note": "Do not install, buy or search the web for it; tell the user and ask which game they meant."}
+        return outcome.declined(f"{said} isn't in your library" + (f"; the closest game you have is {near['name']}"
+                                                                    if near else ""), missing="game",
+                                note="Do not install, buy or search the web for it; tell the user and ask which game they meant.")
     options = found["options"]
     names = [g["name"] for g in options]
     question = (f"Did you mean {names[0]}?" if len(names) == 1
@@ -352,8 +348,8 @@ def _which_game(task_id: int, step: dict, said: str, token, progress):
     elif yes and len(options) == 1:
         game = options[0]
     else:
-        return {"ok": False, "reason": f"you said it wasn't {names[0]}" if len(names) == 1 else "no game chosen",
-                "note": "Ask the user which game they meant; do not guess another one."}
+        return outcome.declined(f"you said it wasn't {names[0]}" if len(names) == 1 else "no game chosen",
+                                note="Ask the user which game they meant; do not guess another one.")
     games.learn_alias(said, game)
     return game["name"]
 
@@ -382,20 +378,20 @@ def _run_tool(task_id: int, step: dict, t, args: dict, token, progress, tried: d
     if t.name in LAUNCH:
         earlier = _launched(task_id, t.name, args)
         if earlier is not None:
-            return {"ok": True, "repeat": True, "change": False, "earlier": _compact(earlier, 300),
+            return {**outcome.done(), "repeat": True, "change": False, "earlier": _compact(earlier, 300),
                     "note": "Already opened in this task; it is not opened again. Look at it with screen_observe, "
                     "or go on with the next action (type, press keys, click)."}
     if tried.get(key) == "ok":
-        return {"ok": True, "repeat": True, "change": t.permission != "read",
+        return {**outcome.done(), "repeat": True, "change": t.permission != "read",
                 "note": "You already have this exact result above. Use it: change something, call another "
                 "tool, or call step_done with what it shows."}
     if tried.get(key) == "failed":
-        return {"ok": False, "error": "this exact call already failed; use a different approach"}
+        return outcome.failed("this exact call already failed; use a different approach")
     if t.permission == "blocked":
-        return {"ok": False, "error": "not allowed"}
+        return outcome.declined("not allowed")
     problem = _schema_error(t, args)
     if problem:  # fix the call before the user is asked about it or anything runs
-        return {"ok": False, "error": f"invalid arguments, nothing was done: {problem}. Fix them and call again."}
+        return outcome.failed(f"invalid arguments, nothing was done: {problem}. Fix them and call again.")
     if isinstance(args, dict) and args.get("game") and _ABOUT_INSTALLED(t.name):
         game = _which_game(task_id, step, str(args["game"]), token, progress)
         if isinstance(game, dict) and "ok" in game:
@@ -404,7 +400,7 @@ def _run_tool(task_id: int, step: dict, t, args: dict, token, progress, tried: d
         key = f"{t.name}:{json.dumps(args, sort_keys=True)}"
     asks = t.needs_approval(args)
     if asks and _done_before(task_id, t.name):
-        return {"ok": True, "repeat": True, "change": False,
+        return {**outcome.done(), "repeat": True, "change": False,
                 "note": "Already done once in this task with the user's approval; it is not repeated. "
                 "Use its result, try something else, or report what is still wrong."}
     if asks:
@@ -413,7 +409,7 @@ def _run_tool(task_id: int, step: dict, t, args: dict, token, progress, tried: d
         _event(task_id, "approval", {"tool": t.name, "args": args, "yes": reply.get("yes")})
         if not reply.get("yes"):
             memory.feedback(task_id, "declined", f"{t.name} {args}", t.name)
-            return {"ok": False, "error": "the user declined" + (" (no answer)" if reply.get("timeout") else "")}
+            return outcome.declined("the user declined" + (" (no answer)" if reply.get("timeout") else ""), by_user=True)
     if progress is not None:
         app = _app_for(t, args)
         if app and hasattr(progress, "set_app"):
@@ -423,29 +419,8 @@ def _run_tool(task_id: int, step: dict, t, args: dict, token, progress, tried: d
 
     back = undo.before(t, args)
     started = time.monotonic()
-    try:
-        result = t.run(**args)
-    except Cancelled:
-        raise
-    except TypeError as error:
-        result = {"ok": False, "error": f"bad arguments: {error}"}
-    except Exception as error:  # noqa: BLE001
-        log.exception("tool %s failed", t.name)
-        result = {"ok": False, "error": f"{type(error).__name__}: {error}"}
-    if not isinstance(result, dict):
-        result = {"ok": True, "result": result}
-    verified = None
-    if result.get("ok") and t.verify is not None:
-        token.check()
-        time.sleep(0.3)  # let the change settle before reading it back
-        try:
-            verified, observed = t.verify(args, result)
-        except Exception as error:  # noqa: BLE001
-            verified, observed = False, f"check failed: {error}"
-        verified = None if verified is None else bool(verified)  # None: accepted, but nothing reports the effect
-        result["verified"] = verified
-        result["check"] = observed
-    ok = bool(result.get("ok")) and verified is not False
+    result = t.call(args, settle_s=0.3)
+    ok = result["ok"]
     if ok and t.permission != "read":
         tried.clear()  # the world changed: a call that failed before may work now, and reads are stale
     if ok:
@@ -551,14 +526,14 @@ def _unfixed_problems(task_id: int) -> list[str]:
         t = registry.get(d.get("tool", ""))
         if r.get("problems"):
             open_problems = [str(p) for p in r["problems"]]
-        elif t is not None and t.permission != "read" and r.get("ok") and r.get("verified") is not False \
+        elif t is not None and t.permission != "read" and outcome.of(r) == outcome.DONE \
                 and r.get("before") != r.get("after"):
             open_problems = []
     return open_problems
 
 
-def _goal_check(task_id: int, request: str, observations: list[str]) -> dict:
-    if _asks_for_change(request):
+def _goal_check(task_id: int, request: str, observations: list[str], wants_change: bool) -> dict:
+    if wants_change:
         unfixed = _unfixed_problems(task_id)
         if unfixed:  # found the cause but never changed anything: not done, whatever the model thinks
             goal = {"achieved": False, "missing": "fix what was found: " + "; ".join(unfixed)[:180]}
@@ -567,7 +542,7 @@ def _goal_check(task_id: int, request: str, observations: list[str]) -> dict:
     schema = {"type": "object", "properties": {"achieved": {"type": "boolean"}, "missing": {"type": "string"}},
               "required": ["achieved", "missing"]}
     try:
-        data = model.json_call([
+        data = llm.json_call([
             {"role": "system", "content": GOAL_CHECK},
             {"role": "user", "content": f"Request: {request}\nSteps:\n" + "\n".join(observations[-10:])
                                         + "\nEvidence:\n" + ("\n".join(_evidence(task_id)) or "(none)")}], schema, 120)
@@ -614,32 +589,6 @@ def _evidence(task_id: int) -> list[str]:
     return out[-8:]
 
 
-_CHANGE_WORDS = re.compile(
-    r"\b(set|change|turn|enable|disable|switch|make|put|move|install|uninstall|pause|resume|mute|unmute|open|"
-    r"close|quit|launch|start|stop|fix|repair|route|limit|cap|increase|decrease|raise|lower|apply|remove|delete|"
-    r"send|join|leave|type|go( to)?|navigate|play|skip|restart|update|use|select|pick|choose|bind|map|save|"
-    r"remember|forget|add|create|rename|clear|reset|toggle|activate|deactivate)\b", re.I)
-
-
-_INSPECT = re.compile(r"^\W*(please )?(check|verify|inspect|look( at)?|is|are|does|do|did|was|which|what|"
-                      r"why|how|show|list|tell me|find out|see|can you see)\b", re.I)
-
-
-def _asks_for_change(request: str) -> bool:
-    text = re.sub(r"\bset ?up\b", "", request or "", flags=re.I)  # "is it set up right" asks, it doesn't set
-    return bool(_CHANGE_WORDS.search(text))
-
-
-def _only_inspects(request: str, tools: list = ()) -> bool:
-    m = _INSPECT.search(request or "")
-    if not m or _asks_for_change(request):
-        return False
-    # "verify the game files", "check for updates": the verb is the name of a tool's action, not a look-only ask
-    verb = (m.group(2) or "").split()[0].lower()
-    return not any(t.permission != "read" and verb in t.name.lower().split("_")
-                   for t in context.best_match(request, list(tools)))
-
-
 def _changed_anything(task_id: int) -> bool:
     for row in store.rows("SELECT data FROM events WHERE task_id=? AND kind='tool'", task_id):
         d = store.loads(row["data"], {})
@@ -651,7 +600,7 @@ def _changed_anything(task_id: int) -> bool:
 
 _CLAIMS = re.compile(r"\b(done|dismissed|closed|completed?|finished|succeeded|successfully|is (now )?(open|gone|"
                      r"closed|set|on|off|muted)|has been \w+ed|i (closed|dismissed|opened|set|changed|turned)"
-                     r"( it)?)\b", re.I)
+                     r"( it)?|i(?:'ve| have) (?:just |now )?(?!(?:found|looked|checked|heard|seen|not|that|got|it|tried|been)\b)\w+(?:ed|t|de|en))\b", re.I)
 
 
 def _learn(task_id: int, request: str, env: dict, domains: list[str], steps: list[dict],
