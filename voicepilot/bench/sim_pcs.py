@@ -169,7 +169,7 @@ class _OnThisPc:
         return self._ok(False, True, device=name)
 
     def audio_switch_output(self, device):
-        name = simworld._pick(device, simworld.SINKS)
+        name = simworld._pick(device, simworld.SINKS + [b["name"] for b in self.bluetooth_devices()["devices"] if b["audio"]])  # as the real one: a paired headset is connected first
         if not name:
             return {"ok": False, "error": f"no output device matches {device}", "devices": simworld.SINKS}
         if name in self.bluetooth:

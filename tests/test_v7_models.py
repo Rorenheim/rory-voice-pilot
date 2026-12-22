@@ -23,14 +23,21 @@ class Choice(unittest.TestCase):
             self.addCleanup(p.stop)
 
     def test_big_model_only_when_it_fits(self):
-        self.setting()
+        self.setting(bigger_model=True)
         for free, want in ((12, "qwen3.5:9b"), (5, "qwen3.5:4b")):
             self.memory(24, free)
             model.choose({"session": "desktop"})
             self.assertEqual(model.current(), want)
 
+    def test_the_bigger_model_is_off_unless_switched_on(self):
+        self.assertIs(config.DEFAULTS["bigger_model"], False)
+        self.setting(bigger_model=False)
+        self.memory(24, 24)
+        model.choose({"session": "desktop"})
+        self.assertEqual(model.current(), "qwen3.5:4b")
+
     def test_small_model_next_to_a_game(self):
-        self.setting()
+        self.setting(bigger_model=True)
         self.memory(24, 20)
         model.choose({"session": "desktop", "running_game": "Hades"})
         self.assertEqual(model.current(), "qwen3.5:4b")

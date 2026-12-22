@@ -20,7 +20,7 @@ _CONFIG_KEYS = {
     "inference", "vision_gpu_in_game", "mic", "llm_model", "vision_model", "agent_model", "cpu_threads_in_game",
     "whisper_threads", "max_record_s", "vision_max_steps", "ptt", "wake_word", "sound_cues", "voiceover",
     "end_silence_s", "start_silence_s", "debug", "whisper_model", "stt_quality", "enabled", "llm_keep_alive", "hud",
-    "hud_scale", "agent_model_desktop", "steam_panel", "thread_idle_s",
+    "hud_scale", "agent_model_desktop", "bigger_model", "steam_panel", "thread_idle_s",
 }
 pilot = None
 
@@ -55,6 +55,7 @@ def _status() -> dict:
         "services_down": health.report(),
         "agent_model": cfg["agent_model"],
         "agent_model_desktop": cfg["agent_model_desktop"],
+        "bigger_model": bool(cfg.get("bigger_model")),
     }
 
 

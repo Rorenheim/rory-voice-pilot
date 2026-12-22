@@ -84,7 +84,8 @@ class BluetoothTests(unittest.TestCase):
         self.assertTrue(t.needs_approval({"action": "pair"}))
         self.assertFalse(t.needs_approval({"action": "battery"}))
         self.assertIn("JBL Flip 6", engine._approval_text(t, {"action": "pair", "device": "JBL Flip 6"}))
-        self.assertEqual(steps._tidy("bluetooth", {"action": "pair"}, "pair a new device")["action"], "scan")
+        with mock.patch("voicepilot.capabilities.needs._call", return_value={"devices": []}):  # nothing near: look first, no yes for nothing
+            self.assertEqual(t.open({"action": "pair"}, "pair a new device")[1]["action"], "scan")
         with SimWorld() as w, mock.patch.object(engine, "_wait_for_user", return_value={"yes": False}):
             self.assertFalse(run_step(engine.create("x", "test"), "bluetooth", action="pair", device="JBL Flip 6")["ok"])
             self.assertNotIn("JBL Flip 6", w.bluetooth)

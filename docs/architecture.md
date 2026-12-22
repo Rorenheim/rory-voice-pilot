@@ -68,7 +68,7 @@ This is how FPS is protected:
 - The text model stays loaded for `llm_keep_alive` (3 min) after the last command, so follow-ups skip the 2 to 4 s load. Then it unloads.
 - The intent, vision and agent roles share one model name when possible, so there is only one load. All calls use the same context size, because Ollama reloads a model if the options differ.
 - `inference: auto` means GPU when no game is running. Next to a game it means GPU only if the model and some spare memory fit beside it, otherwise the CPU with `cpu_threads_in_game` threads. The vision model may use the GPU in-game, because it runs while a game sits in a menu.
-- On the desktop with no game, a bigger model (`agent_model_desktop`) is used if it fits in the free video memory (`core/hardware.py`). In a game, the small one.
+- With `bigger_model` switched on (off by default), a bigger model (`agent_model_desktop`) is used on the desktop with no game, if it fits in the free video memory (`core/hardware.py`). In a game, the small one.
 - The service itself runs at `Nice=10`, idle I/O class, `MemoryHigh=2G`, `MemoryMax=3G`.
 - Switching Rory off (`enabled: false`) stops the mic and wake word and unloads every model.
 

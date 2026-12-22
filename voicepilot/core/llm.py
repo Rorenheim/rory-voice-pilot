@@ -67,8 +67,8 @@ def use(name: str | None) -> None:
 
 
 def choose(snap: dict) -> None:
-    """Per task: the bigger model on the desktop when it fits, the small one next to a game."""
-    big = _setting("agent_model_desktop")
+    """Per task: the bigger model on the desktop when the user switched it on and it fits, else the small one."""
+    big = _setting("agent_model_desktop") if config.load().get("bigger_model") else ""
     if big and not snap.get("running_game") and snap.get("session") != "gamescope":
         from voicepilot.core import hardware
 
@@ -380,7 +380,7 @@ def unload(name: str) -> None:
 
 def release_all() -> None:
     """Drop every model Rory uses (Rory switched off, or a game needs the memory)."""
-    for name in {_setting(k) for k in ("llm_model", "vision_model", "agent_model", "agent_model_desktop")} | {current()}:
+    for name in {_setting(k) for k in ("llm_model", "vision_model", "agent_model", *(("agent_model_desktop",) if config.load().get("bigger_model") else ()))} | {current()}:
         unload(name)
 
 

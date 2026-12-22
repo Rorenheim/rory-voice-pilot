@@ -14,6 +14,7 @@ import urllib.parse
 
 from voicepilot.agent import tools as registry
 from voicepilot.agent.tools import Tool
+from voicepilot.capabilities import needs
 from voicepilot.core import outcome
 from voicepilot.core.outcome import failed, unavailable
 
@@ -64,7 +65,7 @@ def call(name: str, /, **args) -> dict:
 
 def cap(name: str, group: str, description: str, params: dict | None = None, required: list | None = None,
         permission: str = "read", reads: tuple = (), asks: tuple = (), **about):
-    """about: if_asked, traits, wish, leave_out, tidy (see agent/tools.Tool)."""
+    """about: if_asked, traits, wish, leave_out, open, tidy (see agent/tools.Tool)."""
     def register(fn):
         def run(**args):
             return fn(**{k: v for k, v in args.items() if k in (params or {})})
@@ -91,6 +92,8 @@ def _said_number(args, request, part=""):
     counts = args["setting"] in _TUNE and _TUNE[args["setting"]][2] is int  # "overlay on level 2" is 2, not on
     if len(said) == 1 and planned != said and value not in (_OFF if counts else _ON | _OFF):
         return {**args, "value": said[0]}
+    if not said and re.fullmatch(r"[<>=]+ ?\d+", value):  # ">0" for "night mode on"
+        return {**args, "value": "on"}
     if not planned and value not in _ON | _OFF | _TUNE_WORDS and _SAID_OFF.search(words):  # "default", "back to normal"
         return {**args, "value": "off"}
     return args
@@ -200,9 +203,11 @@ def _power_time(args, request, _part=""):
     return {**args, "when": later} if later else args
 
 
-def _pair_which(args, request, _part=""):
-    """Without a name there is nothing to ask a yes for yet: look for new devices first."""
-    return {**args, "action": "scan"} if args.get("action") == "pair" and not args.get("device") else args
+def _app_said(args, request, _part=""):
+    """An app nobody mentioned: it is about all the sound."""
+    app = {w for w in _norm(args.get("app")).split() if len(w) > 2}
+    said = set(_norm(request).split())
+    return args if not app or app & said or said & {"game", "games", "app"} else {**args, "app": ""}
 
 
 def _which_browser(args, request, _part=""):
@@ -276,7 +281,7 @@ def _discord(action, room=""):
 
 @cap("message_draft", "apps", "Write a Telegram or Discord message to someone. It is only drafted: the user says 'send it' "
      "afterwards. (Steam friends: use steam_message.)", {"app": enum("Telegram", "Discord"), "contact": S, "text": S},
-     ["app", "contact", "text"], "reversible")
+     ["app", "contact", "text"], "reversible", open=needs.message)
 def _message_draft(app, contact, text):
     return call("message_compose", app=app, contact=contact, text=text)
 
@@ -289,7 +294,7 @@ def _windows():
 # ---- games
 
 @cap("game_launch", "games", "Start an installed game.", {"game": S}, ["game"], "reversible",
-     traits=("on_game",))
+     traits=("on_game",), open=needs.game)
 def _game_launch(game):
     return call("steam_launch", game=game)
 
@@ -336,7 +341,7 @@ def _games_list(which="installed", max_hours=None):
 
 
 @cap("game_details", "games", "Facts Steam has about one of the user's games: which Proton version it uses, size on disk, "
-     "install folder, launch options, cloud saves, whether it is running.", {"game": S}, ["game"])
+     "install folder, launch options, cloud saves, whether it is running.", {"game": S}, ["game"], open=needs.game)
 def _game_details(game):
     d = call("steam_get_game", game=game)
     if not d.get("ok"):
@@ -351,7 +356,7 @@ def _game_details(game):
 
 @cap("game_close", "games", "Quit, exit or close a running game (game empty = the one running now).", {"game": S}, [],
      "reversible",
-     traits=("on_game",))
+     traits=("on_game",), open=needs.close)
 def _game_close(game=""):
     return call("steam_close", game=game) if game else call("game_close_current")
 
@@ -363,7 +368,7 @@ def _game_info(game, question=""):
 
 
 @cap("game_setting", "games", "Change a setting inside a game (graphics, resolution, in-game audio, fps...).",
-     {"game": S, "setting": S, "value": S}, ["setting"], "reversible")
+     {"game": S, "setting": S, "value": S}, ["setting"], "reversible", open=needs.game_value)
 def _game_setting(setting, value="", game=""):
     goal = f"set {setting} to {value}" if value else setting
     return call("game_change", goal=goal, game=game)
@@ -433,7 +438,7 @@ def _steam_library_view(show="all games"):
 @cap("steam_collection", "steam", "The collections in the Steam library: list them, add a game to one or remove it, create or delete one. "
      "(Opening one: steam_library_view.)",
      {"action": enum("list", "add", "remove", "create", "delete"), "name": S, "game": S}, ["action"], "reversible",
-     reads=("list",), asks=("delete",), tidy=_collection_said)
+     reads=("list",), asks=("delete",), tidy=_collection_said, open=needs.collection)
 def _steam_collection(action, name="", game=""):
     if action == "list":
         return call("steam_list_collections")
@@ -464,7 +469,7 @@ def _steam_store(game):
 
 @cap("steam_storage", "steam", "Steam library folders: list them with free space, or move a game to another folder or drive "
      "(folder = its number, or part of its path).",
-     {"action": enum("list", "move"), "game": S, "folder": S}, ["action"], "reversible", reads=("list",), asks=("move",))
+     {"action": enum("list", "move"), "game": S, "folder": S}, ["action"], "reversible", reads=("list",), asks=("move",), open=needs.folder)
 def _steam_storage(action, game="", folder=""):
     out = call("steam_list_install_folders")
     if action == "list" or not out.get("ok"):
@@ -500,7 +505,7 @@ def _steam_setting_value(setting):
      "sleep time, download limits, notifications, controller rumble, game recording, language... It opens the right page itself. "
      "(Volume: audio_volume. HDR, night mode, fps limit: display_tune.)",
      {"change": S}, ["change"], "reversible",
-     if_asked="names a setting of Steam to change, and not only wants the settings opened", wish="change", tidy=_setting_said)
+     if_asked="names a setting of Steam to change, and not only wants the settings opened", wish="change", tidy=_setting_said, open=needs.steam_value)
 def _steam_setting(change):
     return call("steam_set_setting", request=change)
 
@@ -509,7 +514,7 @@ def _steam_setting(change):
      "game = only that game's; empty = all of them.",
      {"action": enum("list", "pause", "resume", "queue", "sooner", "later", "remove"), "game": S}, ["action"], "reversible",
      reads=("list",),
-     if_asked={"remove": "wants a download removed or cancelled"})
+     if_asked={"remove": "wants a download removed or cancelled"}, open=needs.pause)
 def _steam_download(action, game=""):
     if str(game).strip().lower() in ("all", "everything", "all of them", "downloads", "all downloads"):
         game = ""
@@ -532,12 +537,12 @@ def _steam_install(game):
 
 
 @cap("steam_uninstall", "steam", "Uninstall a game.", {"game": S}, ["game"], "sensitive",
-     if_asked="says to uninstall or delete this game, not just to close it", traits=("on_game",))
+     if_asked="says to uninstall or delete this game, not just to close it", traits=("on_game",), open=needs.game)
 def _steam_uninstall(game):
     return call("steam_uninstall", game=game)
 
 
-@cap("steam_verify", "steam", "Verify a game's files (repairs broken ones).", {"game": S}, ["game"], "sensitive")
+@cap("steam_verify", "steam", "Verify a game's files (repairs broken ones).", {"game": S}, ["game"], "sensitive", open=needs.game)
 def _steam_verify(game):
     return call("steam_verify_files", game=game)
 
@@ -582,7 +587,7 @@ def _steam_friends(online_only=True):
 
 
 @cap("steam_message", "steam", "Send a Steam chat message to a friend.", {"friend": S, "text": S},
-     ["friend", "text"], "sensitive")
+     ["friend", "text"], "sensitive", open=needs.message)
 def _steam_message(friend, text):
     return call("steam_send_message", friend=friend, text=text)
 
@@ -598,7 +603,7 @@ def _steam_state():
      "updates it: update_always, update_on_launch (only when the game is started), update_first (before others).",
      {"game": S, "action": enum("favorite", "unfavorite", "hide", "unhide", "update_always", "update_on_launch",
                                 "update_first")}, ["game", "action"], "reversible",
-     traits=("on_game",))
+     traits=("on_game",), open=needs.updates)
 def _game_library(game, action):
     if action.startswith("update_"):
         return call("steam_set_auto_update", game=game, when=action.removeprefix("update_"))
@@ -608,7 +613,7 @@ def _game_library(game, action):
 
 
 @cap("game_progress", "games", "The user's own progress in a game: hours played, last played, achievements.",
-     {"game": S}, ["game"])
+     {"game": S}, ["game"], open=needs.game)
 def _game_progress(game):
     return call("steam_get_progress", game=game)
 
@@ -619,7 +624,7 @@ def _steam_add_app(app):
     return call("steam_add_shortcut", app=app)
 
 
-@cap("steam_invite", "steam", "Invite a Steam friend to the running game.", {"friend": S}, ["friend"], "sensitive")
+@cap("steam_invite", "steam", "Invite a Steam friend to the running game.", {"friend": S}, ["friend"], "sensitive", open=needs.friend)
 def _steam_invite(friend):
     return call("steam_invite_to_game", friend=friend)
 
@@ -640,7 +645,7 @@ def _controller(action):
 @cap("media", "audio", "Music or video that is playing in any player (Spotify, browser, VLC, Steam music): play, pause, next, "
      "previous, seek (seconds, negative = back), louder, quieter, or playing = what is on now. player = only that one.",
      {"action": enum("play", "pause", "next", "previous", "seek", "louder", "quieter", "shuffle_on", "shuffle_off", "playing"),
-      "player": S, "seconds": I}, ["action"], "reversible", reads=("playing",))
+      "player": S, "seconds": I}, ["action"], "reversible", reads=("playing",), open=needs.pause)
 def _media(action, player="", seconds=0):
     steam = "steam" in str(player).lower()
     if not steam and not action.startswith("shuffle"):
@@ -840,7 +845,7 @@ def _note(action, title="", text=""):
 @cap("reminder", "notes", "Reminders and timers, only for \"remind me\", \"wake me\" or a timer (\"take a note\" is note): set (text, when as said), "
      "list, cancel (text = words in it).",
      {"action": enum("set", "list", "cancel"), "text": S, "when": S}, ["action"], "reversible",
-     reads=("list",), if_asked={"set": "wants to be reminded or woken, or wants a timer; not just a note taken"})
+     reads=("list",), if_asked={"set": "wants to be reminded or woken, or wants a timer; not just a note taken"}, open=needs.reminder)
 def _reminder(action, text="", when=""):
     if action == "set":
         return call("reminder_set", text=text or "reminder", when=when or text)  # "a timer for 20 minutes" says when
@@ -888,7 +893,7 @@ def _audio_mute(mute, app=""):
 
 @cap("audio_output", "audio", "Switch the sound to another output device (TV/HDMI, speakers, headset, "
      "Bluetooth headphones). app = the app or game whose sound it is, when one is named; empty = all sound.",
-     {"device": S, "app": S}, ["device"], "reversible")
+     {"device": S, "app": S}, ["device"], "reversible", open=needs.output, tidy=_app_said)
 def _audio_output(device, app=""):
     if app:
         return call("audio_route_app", app=app, sink=device)
@@ -899,7 +904,7 @@ def _audio_output(device, app=""):
      "pair = add a new one by name.",
      {"action": enum("list", "connect", "disconnect", "battery", "scan", "pair"), "device": S}, ["action"], "reversible",
      reads=("list", "battery", "scan"), asks=("pair",),
-     if_asked={"pair": "says to pair or add a new device, not just to connect one they already have"}, tidy=_pair_which)
+     if_asked={"pair": "says to pair or add a new device, not just to connect one they already have"}, open=needs.bluetooth)
 def _bluetooth(action, device=""):
     if action == "battery":
         return call("bluetooth_battery", device=device)
@@ -941,7 +946,7 @@ def _display_option(action, name="", value=""):
 
 @cap("display_set", "display", "Change the screen: resolution ('1080p', '4k', '2560x1440'), refresh (Hz), "
      "hdr (turn HDR on or off), scale (desktop only).", {"resolution": S, "refresh": I, "hdr": B, "scale": {"type": "number"}},
-     [], "reversible", tidy=_screen_numbers, traits=("device",))
+     [], "reversible", tidy=_screen_numbers, traits=("device",), open=needs.resolution)
 def _display_set(resolution="", refresh=None, hdr=None, scale=None):
     if _session() != "gamescope":
         args = {k: v for k, v in (("resolution", resolution), ("refresh", refresh), ("hdr", hdr),
@@ -993,7 +998,7 @@ _OFF = {"0", "false", "off", "no", "none", "disable", "disabled", "unlimited", "
      "vibrance (0-100), underscan (0-50, when a TV cuts off the edges), fake_hdr (on/off: HDR look for SDR games), "
      "sdr_brightness (nits, in HDR), blur, composite (on/off: force compositing), reshade (an effect's name or off), overlay (performance overlay, 0 = off to 4).",
      {"setting": enum("hdr", *_TUNE), "value": S}, ["setting", "value"], "reversible",
-     leave_out=lambda: {} if _session() == "gamescope" else {"setting": ("fake_hdr",)}, tidy=_said_number, traits=("device",))
+     leave_out=lambda: {} if _session() == "gamescope" else {"setting": ("fake_hdr",)}, tidy=_said_number, traits=("device",), open=needs.picture)
 def _display_tune(setting, value):
     value = str(value).strip(" \t.,:;!'\"")
     if setting == "hdr":

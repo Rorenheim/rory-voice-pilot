@@ -29,8 +29,9 @@ DEFAULTS = {
     "vision_model": "qwen3.5:4b",
     # Plans multi-step requests, fixes misheard names and drives the screen (sees screenshots).
     "agent_model": "qwen3.5:4b",
-    # Used instead of agent_model on the desktop while no game runs and it fits in the free video
-    # memory; "" = always agent_model.
+    # bigger_model switches agent_model_desktop on: it then replaces agent_model on the desktop while no game runs
+    # and it fits in the free video memory. Off unless the user wants it: slower and about 7.5 GB.
+    "bigger_model": False,
     "agent_model_desktop": "qwen3.5:9b",
     # Main agent and screenshot calls in the cloud instead of Ollama (voicepilot/cloud). provider: "" = local,
     # "anthropic" (API key), "openai" (API key), "codex" (ChatGPT plan via the Codex CLI). model "" = provider

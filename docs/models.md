@@ -13,11 +13,11 @@ Set in `~/.config/voice-pilot/config.json`.
 | `llm_model` | `qwen3.5:4b` | Understands a request, picks tool groups |
 | `vision_model` | `qwen3.5:4b` | Looks at screenshots |
 | `agent_model` | `qwen3.5:4b` | Plans and runs multi-step requests |
-| `agent_model_desktop` | `qwen3.5:9b` | Used instead of `agent_model` on the desktop when no game runs. Empty means always `agent_model`. |
+| `agent_model_desktop` | `qwen3.5:9b` | Used instead of `agent_model` on the desktop when no game runs, but only with `bigger_model` switched on. |
 
 **`qwen3.5:4b` is enough.** It's about 3.3 GB on disk and 4.3 GB of VRAM loaded. One model for all three jobs means one load, and that matters when a game wants your VRAM.
 
-**`qwen3.5:9b` is the default on the desktop** when the card has 10 GB or more. On the simulated PC it gets a few more requests right and takes about twice as long ([numbers](benchmarks.md)). It is only used while no game runs and it fits in the free video memory; otherwise Rory falls back to the 4B by itself.
+**A bigger model is optional and off by default.** Settings, Models, "Bigger model on the desktop" lets `qwen3.5:9b` (or another one you pick) take over while no game runs and it fits in the free video memory. It needs about 7.5 GB and takes about twice as long ([numbers](benchmarks.md)).
 
 You choose, Rory doesn't overwrite it:
 

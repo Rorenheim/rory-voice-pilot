@@ -38,7 +38,7 @@ def _models() -> list:
     best = hardware.recommended()
     for role in ("agent_model", "agent_model_desktop", "llm_model", "vision_model"):
         name = str(config.load().get(role) or "")
-        if not name:
+        if not name or role == "agent_model_desktop" and not config.load().get("bigger_model"):
             continue
         state, detail = OK, name
         if name not in installed and f"{name}:latest" not in installed:

@@ -161,7 +161,11 @@ def _special(name: str, a: dict, result: dict) -> str:
         return f"{label} is {value.lower()}." if value.lower() in ("on", "off") else f"{label} is set to {value}."
     if name == "game_setting":
         value = str(a.get("value") or "").strip()
-        return f"{str(a.get('setting') or 'The setting').capitalize()} is " + (f"set to {value}." if value else "changed.")
+        where = f" in {a['game']}" if a.get("game") else " in the game"
+        if result.get("verified") is True and value:
+            return f"{str(a.get('setting') or 'The setting').capitalize()} is set to {value}."
+        return (f"I set {a.get('setting') or 'it'} to {value}{where}" if value else f"I changed something{where} for \"{a.get('setting')}\"") \
+            + ", but I couldn't check it afterwards."
     if name == "power" and result.get("message"):
         return result["message"]
     if name == "scene":
@@ -190,9 +194,12 @@ def done(name: str, args: dict, result: dict) -> str:
         text += f" {result['note']}"
     if result.get("note") and result.get("verified") is None and "accepted" in str(result.get("check") or ""):
         text += f" {result['note']}"
+    elif "verified" in result and result["verified"] is None and not result.get("message") and not name.startswith(("ui_", "web_")):
+        text += UNCHECKED
     return text
 
 
+UNCHECKED = " I couldn't check whether it worked."
 DONE_BEFORE = " (already done, leave it: "  # what the screen agent is told about the steps before it; not for the user
 
 

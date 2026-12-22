@@ -69,8 +69,7 @@ def fits(model: str, in_game: bool = False) -> bool:
 
 
 def recommended() -> dict:
-    """Models for this PC. agent_model_desktop is used while no game runs; "" = agent_model everywhere.
-    On the simulated PC the 9B gets a little more right and the 4B is more than twice as fast (docs/benchmarks.md)."""
+    """Models for this PC. agent_model_desktop only matters when the user switched bigger_model on."""
     total, _free = vram()
     return {"agent_model": "qwen3.5:4b", "llm_model": "qwen3.5:4b", "vision_model": "qwen3.5:4b",
             "agent_model_desktop": "qwen3.5:9b" if total >= 10 else ""}

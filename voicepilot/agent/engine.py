@@ -159,6 +159,15 @@ def _wait_for_user(task_id: int, step_id: int, kind: str, question: str, token, 
     raise NeedsUser(question)
 
 
+def is_no(text: str) -> bool:
+    """Only a no ("nope", "never mind, leave it"), not a no with a new wish in it ("no, just hide it")."""
+    from voicepilot.agent import entry
+
+    rest = re.sub(r"\b(no|nope|nah|not|don'?t|never ?mind|forget( about)?( it| that)?|leave it|cancel|stop|thanks?|thank you|please|it|that|okay|ok)\b|\W", "",
+                  text.lower())
+    return not rest and (entry.answer_for(text) is False or bool(re.search(r"forget|leave|never|cancel", text, re.I)))
+
+
 # ---- planning ------------------------------------------------------------------------------
 def _memory_text(found: dict) -> str:
     parts = []
@@ -427,7 +436,9 @@ def _run_tool(task_id: int, step: dict, t, args: dict, token, progress, tried: d
         _event(task_id, "approval", {"tool": t.name, "args": args, "yes": reply.get("yes")})
         if not reply.get("yes"):
             memory.feedback(task_id, "declined", f"{t.name} {args}", t.name)
-            return outcome.declined("the user declined" + (" (no answer)" if reply.get("timeout") else ""), by_user=True)
+            text = str(reply.get("text") or "")
+            return outcome.declined("the user declined" + (" (no answer)" if reply.get("timeout") else ""), by_user=True,
+                                    **({"instead": text} if text and not is_no(text) else {}))
     if progress is not None:
         app = _app_for(t, args)
         if app and hasattr(progress, "set_app"):

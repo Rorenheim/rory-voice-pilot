@@ -68,7 +68,7 @@ def run_task(task: dict, pace=None) -> dict:
                     answer = task["answer"]
                     engine.answer(waiting["task_id"], answer.lower().startswith("yes"), answer)
                 else:
-                    engine.answer(waiting["task_id"], task["approve"], "yes" if task["approve"] else "no")
+                    engine.answer(waiting["task_id"], task["approve"], "yes" if task["approve"] else task["answer"] if task["answer"].startswith("no") else "no")
                 ok, reply = engine.run(said, "bench", CancelToken(), task_id=waiting["task_id"])
         except Exception as exc:  # noqa: BLE001 - a crash is a failed task, not a failed benchmark
             error = f"{type(exc).__name__}: {exc}"

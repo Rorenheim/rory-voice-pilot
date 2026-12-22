@@ -1,0 +1,147 @@
+"""What a planned step still needs from the user: the which, where, when or what they left open.
+
+A small model fills every gap with a guess and is sure of it, so it isn't asked how sure it is. Code compares the
+planned values with the user's words and with what this PC really has: two friends, games or headphones that fit, a
+device nobody mentioned, a message without words. Each capability says what must be known (capabilities/needs.py).
+Where words can describe a thing without naming it ("the telly"), the model gets one narrow yes/no: is it said?
+
+A Gap becomes one short question. The answer goes straight into the step it was asked for; nothing is planned again,
+unless the answer doesn't fit it.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import logging
+import re
+
+from voicepilot.agent import priority
+from voicepilot.agent import tools as registry
+from voicepilot.core import llm
+from voicepilot.core.tasks import Cancelled
+
+log = logging.getLogger("voicepilot")
+MAX_NAMED = 4  # more choices than this are not read out
+
+
+@dataclasses.dataclass
+class Gap:
+    question: str
+    arg: str = ""                                    # the argument the answer fills
+    choices: dict = dataclasses.field(default_factory=dict)  # what can be meant: {name: value for arg, or a whole step}
+    unless: str = ""                                 # "The user ...": when that is true after all, nothing is open
+    how: str = "as said"                             # the answer without choices: "as said", "added" to the words, "written" by the
+                                                     # model for this argument, or "planned" (anything may follow from it)
+    loose: bool = False                              # the tool understands descriptions ("the speakers") better than a list of names does
+
+
+_NUMBERS = {"two": "2", "three": "3", "four": "4", "five": "5", "six": "6", "seven": "7", "eight": "8", "ii": "2", "iii": "3", "iv": "4"}
+_EMPTY = {"the", "of", "a", "an", "and", "my", "to", "in", "on", "it", "is", "for", "hdmi", "displayport", "game", "edition"}
+
+
+def tokens(text) -> set[str]:
+    plain = re.sub(r"['’]\w+", "", str(text or "").lower())  # "I'm", "Inside's"
+    return {_NUMBERS.get(w, w) for w in re.findall(r"\w+", plain)} - _EMPTY
+
+
+def named(names, words: str, kinds=frozenset()) -> list[str]:
+    """The names the words fit best: one when it is clear, several when it could be any of them, [] when none is said."""
+    said = tokens(words) - kinds  # kinds: words like "controller" that name a sort of thing, not one of them
+    score = {n: len(tokens(n) & said) for n in names}
+    top = max(score.values(), default=0)
+    best = [n for n in names if score[n] == top] if top else []
+    whole = [n for n in best if tokens(n) <= said]  # "Kim" is Kim, not Kim Possible
+    return whole if len(whole) == 1 else best
+
+
+def which(start: str, names) -> str:
+    """"Which game: A, B or C?" """
+    names = [re.sub(r"\s*\([^)]*\)", "", str(n)) for n in names]
+    if len(names) > MAX_NAMED or len(names) < 2:
+        return f"{start}?"
+    return f"{start}: {', '.join(names[:-1])} or {names[-1]}?"
+
+
+def find(steps: list, words: list[str]) -> list:
+    """For each step: itself, another step that fits better, or a Gap."""
+    out, doubts = [], []
+    for step, said in zip(steps, words):
+        t = registry.get(step[0])
+        found = None
+        if t is not None and t.open is not None and said:
+            try:
+                found = t.open(step[1], said)
+            except Cancelled:
+                raise
+            except Exception:  # noqa: BLE001 - a list that can't be read asks nothing
+                log.exception("gaps: could not check %s", step[0])
+        out.append(found or step)
+        if isinstance(found, Gap) and found.unless:
+            doubts.append(len(out) - 1)
+    for i, said in zip(doubts, _said([(words[i], out[i].unless) for i in doubts])):
+        if said:
+            out[i] = steps[i]
+    return out
+
+
+SAID = """A user talks to a voice assistant for a gaming PC, in any language. For each numbered statement, decide whether it is true
+of the user's words alone: true or false. Slang, hints and descriptions count as saying it. Words that leave it open ("change it",
+"another one", "somewhere else", "a limit") do not."""
+
+
+def _said(pairs: list) -> list[bool]:
+    if not pairs:
+        return []
+    lines = "\n".join(f'{i}. "{words}" - the user {what}.' for i, (words, what) in enumerate(pairs, 1))
+    n = len(pairs)
+    try:
+        data = llm.json_call([{"role": "system", "content": SAID}, {"role": "user", "content": lines}],
+                             {"type": "object", "properties": {"said": {"type": "array", "items": {"type": "boolean"}, "minItems": n, "maxItems": n}},
+                              "required": ["said"], "additionalProperties": False}, num_predict=20 + 8 * n)
+    except Cancelled:
+        raise
+    except Exception:  # noqa: BLE001 - without an opinion the plan stands
+        log.exception("gaps: could not check what was said")
+        data = {}
+    said = data.get("said") if isinstance(data.get("said"), list) else []
+    log.info("gaps: %s", ", ".join(f"{what[:60]}: {s}" for (_w, what), s in zip(pairs, said)))
+    return [said[i] is not False if i < len(said) else True for i in range(n)]
+
+
+def asking(step: tuple, gap: Gap) -> tuple:
+    """The ask_user step for a gap; it carries the step that waits for the answer."""
+    return ("ask_user", {"question": gap.question, "then": {"tool": step[0], "args": step[1], "arg": gap.arg, "choices": gap.choices, "how": gap.how, "loose": gap.loose}})
+
+
+WHICH = "The assistant asked the user a question. Which option does the answer mean? Reply with its letter only."
+
+
+def chosen(question: str, answer: str, names: list[str]) -> str:
+    """The choice an answer means: named, or described ("the second one", "the big telly"). "" when it is none of them."""
+    hits = named(names, answer)
+    if len(hits) == 1:
+        return hits[0]
+    rows = [*names, "none of these, or the user no longer wants it"]
+    chances = llm.pick(WHICH, f"Question: {question}\nAnswer: {answer}\n" + "\n".join(f"{llm.LETTERS[i]}. {n}" for i, n in enumerate(rows)), len(rows)) \
+        if len(rows) <= len(llm.LETTERS) else []
+    best = max(range(len(chances)), key=chances.__getitem__, default=len(names))
+    return names[best] if best < len(names) and chances[best] else ""
+
+
+def look(snap: dict) -> dict:
+    """What an app in front shows, when it is one Rory has no tools for: {"app", "elements"}. {} otherwise."""
+    if priority.front(snap) != "app":
+        return {}
+    focused = snap.get("focused") or {}
+    app = str(focused.get("title") or focused.get("app") or focused.get("name") or "") if isinstance(focused, dict) else str(focused)
+    t = registry.get("ui_look")
+    if t is None or not app:
+        return {}
+    try:
+        found = t.run()
+    except Cancelled:
+        raise
+    except Exception:  # noqa: BLE001 - it plans without the picture
+        log.exception("gaps: could not look at the screen")
+        return {}
+    return {"app": app, "elements": list(found.get("elements") or [])} if isinstance(found, dict) and found.get("elements") else {}

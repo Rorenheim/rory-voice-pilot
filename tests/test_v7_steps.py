@@ -19,9 +19,10 @@ class Planner:
     """llm.json_call replacement: hands out plans in order; other JSON calls get a fixed answer.
     asked: whether the user asked for a step that must be asked for (True, False, or a function of the statement)."""
 
-    def __init__(self, *plans, answer="It is 50%.", achieved=True, kind="do", parts=("x",), asked=True, risky=False):
+    def __init__(self, *plans, answer="It is 50%.", achieved=True, kind="do", parts=("x",), asked=True, risky=False, said=True):
         self.plans, self.prompts, self.schemas, self.doubts = list(plans), [], [], []
         self.answer, self.achieved, self.kind, self.parts, self.risky = answer, achieved, kind, list(parts), risky
+        self.said = said  # whether the words already say what a step needs
         self.asked = asked if callable(asked) else lambda _statement: asked
 
     def __call__(self, messages, schema, num_predict=500, local=False, **_):
@@ -35,6 +36,8 @@ class Planner:
             listed = [line for line in messages[-1]["content"].splitlines() if re.match(r"\d+\. The user ", line)]
             self.doubts += listed
             return {"asked": [self.asked(line) for line in listed]}
+        if "said" in props:
+            return {"said": [self.said] * props["said"]["minItems"]}
         if "risky" in props:
             return {"risky": self.risky}
         if "achieved" in props:
@@ -43,17 +46,10 @@ class Planner:
 
 
 class StepsTests(unittest.TestCase):
-    def go(self, request, *plans, world=None, answers=(), pick=None, **kw):
-        """pick: the label (its start) of the option the model prefers when a step is weighed; None = the plan itself."""
-        self.model, self.weighed = Planner(*plans, **kw), []
-
-        def choice(_system, user, n, *_a, **_k):
-            rows = [line[3:] for line in user.splitlines() if re.match(r"[A-Z]\. ", line)][-n:]
-            self.weighed.append(rows)
-            at = next((i for i, r in enumerate(rows) if pick and r.startswith(pick)), 0)
-            return [0.9 if i == at else 0.1 / n for i in range(n)]
+    def go(self, request, *plans, world=None, answers=(), **kw):
+        self.model = Planner(*plans, **kw)
         with SimWorld(**(world or {})) as w, mock.patch("voicepilot.core.llm.json_call", self.model), \
-                mock.patch("voicepilot.core.llm.pick", choice), mock.patch.object(steps, "RETRY_WAIT_S", 0), mock.patch.object(engine.time, "sleep"):
+                mock.patch.object(steps, "RETRY_WAIT_S", 0), mock.patch.object(engine.time, "sleep"):
             ok, reply = steps.run(request, "test", CancelToken())
             for said in answers:
                 waiting = engine.pending_approval()
@@ -275,20 +271,16 @@ class StepsTests(unittest.TestCase):
         self.assertEqual(set(w.downloads.values()), {"paused"})
 
     def test_an_open_request_is_asked_about_once_before_anything_changes(self):
-        w, ok, reply = self.go("set it to 80", [step("audio_volume", percent=80)], [step("audio_volume", percent=80)],
-                               pick="ask", answers=["the volume"])
-        self.assertTrue(ok, reply)
-        self.assertEqual((w.volume, self.ran(w).count("volume_set")), (80, 1))
-        self.assertEqual(len(self.weighed), 1, "asked again after the answer")
+        change = step("game_setting", setting="something")
+        w, ok, reply = self.go("change something", [change], [change], said=False, answers=["turn the subtitles on"])
+        self.assertEqual(self.ran(w).count("game_change"), 1, reply)
+        self.assertIn("The user answered: turn the subtitles on", self.model.prompts[-1])
 
-    def test_what_was_not_meant_for_rory_changes_nothing(self):
-        w, _, _ = self.go("set it to 80", [step("audio_volume", percent=80)], pick="nothing")
-        self.assertEqual(len(self.weighed), 1)
-        self.assertNotIn("volume_set", self.ran(w))
-
-    def test_a_look_up_is_not_weighed(self):
-        self.go("how loud is it", [step("audio_state")])
-        self.assertEqual(self.weighed, [])
+    def test_nothing_is_claimed_that_was_not_checked(self):
+        _, _, reply = self.go("turn the subtitles on in the game", [step("game_setting", setting="subtitles", value="on")])
+        self.assertTrue(reply.startswith("Subtitles is set to on"), reply)
+        self.assertIn("couldn't check", say.done("game_setting", {"setting": "subtitles", "value": "on"}, {"ok": True}))
+        self.assertIn("couldn't check", say.done("audio_mute", {"mute": True}, {"ok": True, "verified": None}))
 
     def test_values_are_never_guessed(self):
         w, ok, _ = self.go("limit the fps", [step("display_tune", setting="fps_limit", value="something")],

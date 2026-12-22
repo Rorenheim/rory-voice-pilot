@@ -642,10 +642,12 @@ function SettingsPage(props) {
         rgOptions: modelOptions(st.agent_model), selectedOption: st.agent_model,
         onChange: (opt) => set({ agent_model: opt.data }),
       })),
-      h(PanelSectionRow, null, h(DropdownItem, {
-        label: "Agent while no game runs", description: "A bigger model for the desktop, used when it fits in the free video memory.",
-        rgOptions: [{ data: "", label: "Same as above" }].concat(modelOptions(st.agent_model_desktop)),
-        selectedOption: st.agent_model_desktop || "",
+      h(Toggle, { label: "Bigger model on the desktop", checked: !!st.bigger_model,
+        description: "Off: the agent model above does everything. On: a bigger, slower one takes over while no game runs and it fits in the video memory.",
+        onChange: (v) => set({ bigger_model: v }) }),
+      st.bigger_model && h(PanelSectionRow, null, h(DropdownItem, {
+        label: "Which bigger model",
+        rgOptions: modelOptions(st.agent_model_desktop), selectedOption: st.agent_model_desktop,
         onChange: (opt) => set({ agent_model_desktop: opt.data }),
       }))),
     h(PanelSection, { title: "When they run" },

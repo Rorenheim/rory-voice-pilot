@@ -51,6 +51,7 @@ class Tool:
     traits: tuple = ()                                # screen, opens, shows, looks, on_game (see agent/steps.py)
     wish: str = ""                                    # the argument that takes the request in the user's own words
     leave_out: object = None                          # () -> {argument: choices that don't exist right now}
+    open: object = None                               # (args, the words for this step) -> what the user still has to say (agent/gaps.py)
     tidy: object = None                               # (args, request, the words for this step or "") -> args; the user's own numbers and names win
 
     def rule(self, args: dict | None) -> str:

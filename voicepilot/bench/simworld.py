@@ -393,8 +393,11 @@ class SimWorld:
         return self._ok(None, name)
 
     def steam_invite_to_game(self, friend, game=""):
-        self.invited.append(friend)
-        return {"ok": True, "friend": friend}
+        name = _pick(friend, FRIENDS)
+        if not name:
+            return {"ok": False, "error": f"no friend called {friend}"}
+        self.invited.append(name)
+        return {"ok": True, "friend": name}
 
     def steam_get_controllers(self):
         return {"ok": True, "controllers": ["DualSense Wireless Controller"]}
@@ -672,7 +675,8 @@ class SimWorld:
         return {"ok": True, "mode": mode, "submitted": bool(submit), "verified": True}
 
     def bluetooth_devices(self):
-        return {"ok": True, "devices": [{"name": n, "connected": c} for n, c in self.bluetooth.items()]}
+        return {"ok": True, "devices": [{"name": n, "connected": c, "audio": bool(re.search(r"headset|speaker|soundbar|buds|jbl", f"{KINDS.get(n, '')} {n}", re.I))}
+                                         for n, c in self.bluetooth.items()]}
 
     def bluetooth_battery(self, device=""):
         rows = [{"name": n, "percent": 80 if "Xbox" in n else 55, "connected": c,
