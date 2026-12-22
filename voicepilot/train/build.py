@@ -36,6 +36,7 @@ Request: {request}"""
 
 # ---- paraphrases
 def _ollama(model: str, prompt: str, schema: dict) -> dict:
+    from voicepilot.bench import make_room
     from voicepilot.core import config
 
     body = {"model": model, "stream": False, "think": False, "format": schema, "keep_alive": "2m",
@@ -43,6 +44,7 @@ def _ollama(model: str, prompt: str, schema: dict) -> dict:
             "messages": [{"role": "user", "content": prompt}]}
     url = config.load()["ollama_url"].rstrip("/") + "/api/chat"
     req = urllib.request.Request(url, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
+    make_room(model)
     with urllib.request.urlopen(req, timeout=300) as res:
         content = (json.load(res).get("message") or {}).get("content") or "{}"
     try:

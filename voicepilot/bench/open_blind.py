@@ -15,7 +15,7 @@ import os
 import random
 import re
 
-from voicepilot.bench import sim_open, using_model
+from voicepilot.bench import make_room, sim_open, using_model
 from voicepilot.bench.sim_pcs import PCS
 
 VOICES = ["half asleep on the couch, mumbling, with filler words", "in the middle of a game, short and hectic", "a parent who doesn't know technical words",
@@ -35,29 +35,12 @@ def ask(model: str, system: str, user: str, schema: dict, temperature: float) ->
     body = {"model": model, "stream": False, "think": False, "format": schema, "options": {"temperature": temperature, "num_predict": 300, "num_ctx": 4096},
             "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}], "keep_alive": "3m"}
     request = urllib.request.Request("http://127.0.0.1:11434/api/chat", json.dumps(body).encode(), {"Content-Type": "application/json"})
+    make_room(model)
     with urllib.request.urlopen(request, timeout=240) as response:
         try:
             return json.loads(json.load(response)["message"]["content"])
         except ValueError:
             return {}
-
-
-def unload(model: str) -> None:
-    """Both models at once fill a 24 GB card and take the desktop down with them: one leaves before the other comes."""
-    import time
-    import urllib.request
-
-    def call(path: str, body: dict | None = None) -> dict:
-        data = json.dumps(body).encode() if body else None
-        with urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:11434/api/{path}", data, {"Content-Type": "application/json"}), timeout=60) as r:
-            return json.load(r)
-
-    call("generate", {"model": model, "keep_alive": 0})
-    for _ in range(60):
-        if model not in [m.get("name") for m in call("ps").get("models") or []]:
-            return
-        time.sleep(0.5)
-    raise SystemExit(f"{model} doesn't leave the GPU: stopped before loading a second model")
 
 
 def situation(slot: dict) -> str:
@@ -104,7 +87,6 @@ def main() -> int:
                 pace.wait() if hasattr(pace, "wait") else None
                 out = ask(a.writer, WRITE, f"Speaker: {dice.choice(VOICES)}.\nSituation: {situation(s)}.\nThe wish: {s['means']}.\n{HOW[s['card']['kind']]}", line, 0.9)
                 drafts[s["slot"]] = str(out.get("said") or "").strip().strip('"')
-            unload(a.writer)
             for s in batch:
                 text = drafts[s["slot"]]
                 tries[s["slot"]] = tries.get(s["slot"], 0) + 1
@@ -115,7 +97,6 @@ def main() -> int:
                 elif tries[s["slot"]] >= 4:
                     print(f"\n{s['slot']}: no wording found, using the wish itself")
                     words[s["slot"]] = s["means"]
-            unload(a.judge)
             with open(path, "w", encoding="utf-8") as f:
                 json.dump(words, f, indent=1)
             slots = [s for s in slots if s["slot"] not in words]

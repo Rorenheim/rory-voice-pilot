@@ -19,6 +19,7 @@ import time
 import urllib.request
 
 from voicepilot import bench
+from voicepilot.bench import make_room
 from voicepilot.bench import steam as base
 
 GENERATOR = os.environ.get("VP_HELDOUT_MODEL", "qwen3.8:27b")
@@ -60,6 +61,7 @@ def _chat(prompt: str, seed: int, temperature: float = 0.9, keep: str = "5m") ->
             "options": {"seed": seed, "temperature": temperature, "num_ctx": 4096, "num_predict": 900}}
     req = urllib.request.Request(f"{OLLAMA}/api/chat", json.dumps(body).encode(),
                                  {"Content-Type": "application/json"})
+    make_room(GENERATOR)
     with urllib.request.urlopen(req, timeout=600) as r:
         return json.loads(r.read())["message"]["content"]
 

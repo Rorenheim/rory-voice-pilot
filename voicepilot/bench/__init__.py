@@ -78,9 +78,54 @@ class Pace:
 
     def wrap(self, fn):
         def paced(*args, **kwargs):
+            make_room(args[0]["model"])
             self.wait()
             return fn(*args, **kwargs)
         return paced
+
+
+BIG_GB = 5.0            # a model file above this is big: only one of those is loaded at a time
+TOGETHER_GB = 12.0      # and all loaded models together stay below this
+
+
+def _ollama(path: str, body: dict | None = None) -> dict:
+    data = json.dumps(body).encode() if body else None
+    request = urllib.request.Request(f"http://127.0.0.1:11434/api/{path}", data, {"Content-Type": "application/json"})
+    with urllib.request.urlopen(request, timeout=60) as res:
+        return json.load(res)
+
+
+def _too_much(model: str, loaded: list[str], sizes: dict[str, float]) -> list[str]:
+    """Which loaded models have to leave before this one is used. A model of unknown size counts as big."""
+    def size(name: str) -> float:
+        return sizes.get(name, BIG_GB + 1)
+
+    others = [m for m in loaded if m != model]
+    leave = [m for m in others if size(model) > BIG_GB and size(m) > BIG_GB]
+    stay = sorted((m for m in others if m not in leave), key=size)
+    while stay and size(model) + sum(map(size, stay)) > TOGETHER_GB:
+        leave.append(stay.pop())
+    return leave
+
+
+def make_room(model: str, patience_s: float = 30) -> None:
+    """Call before every model call of a benchmark. Two big models at once filled the graphics memory on 2026-12-22
+    and took the desktop down. If a model does not leave, the benchmark ends instead of loading the next one."""
+    import time
+
+    model = model if ":" in model else model + ":latest"
+    names = lambda: [m["name"] for m in _ollama("ps").get("models") or []]  # noqa: E731
+    loaded = names()
+    if not [m for m in loaded if m != model]:
+        return
+    leave = _too_much(model, loaded, {m["name"]: m["size"] / 1e9 for m in _ollama("tags").get("models") or []})
+    for name in leave:
+        _ollama("generate", {"model": name, "keep_alive": 0})
+    end = time.monotonic() + patience_s
+    while left := set(leave) & set(names()):
+        if time.monotonic() > end:
+            raise SystemExit(f"{', '.join(sorted(left))} doesn't leave the graphics memory: benchmark stopped before loading {model}")
+        time.sleep(0.5)
 
 
 @contextmanager

@@ -119,6 +119,7 @@ def capture() -> int:
 
 
 def _ask(model: str, image_path: str, label: str) -> tuple[tuple[int, int] | None, float]:
+    from voicepilot.bench import make_room
     from voicepilot.core import config
 
     prompt = (f'This is a screenshot. Find the control labelled "{label}". Answer with its center as JSON '
@@ -132,6 +133,7 @@ def _ask(model: str, image_path: str, label: str) -> tuple[tuple[int, int] | Non
                           "required": ["x", "y"]}
     url = config.load()["ollama_url"].rstrip("/") + "/api/chat"
     req = urllib.request.Request(url, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
+    make_room(model)
     started = time.monotonic()
     with urllib.request.urlopen(req, timeout=300) as res:
         content = (json.load(res).get("message") or {}).get("content") or ""
