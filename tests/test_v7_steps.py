@@ -157,6 +157,14 @@ class StepsTests(unittest.TestCase):
         self.assertEqual(self.ran(w), ["audio_set_device_mute"] * 2)
         self.assertEqual(len(self.model.prompts), 1)  # no model call was needed for the retry
 
+    def test_a_change_that_may_have_happened_is_never_sent_twice(self):
+        w, ok, reply = self.go("take a note: buy batteries", [step("note", action="create", text="buy batteries")],
+                               [step("note", action="create", text="buy batteries")], [],
+                               world={"lost_once": {"notes_create": "no answer"}})
+        self.assertFalse(ok)
+        self.assertEqual(self.ran(w), ["notes_create"])
+        self.assertIn("haven't tried again", reply)
+
     def test_a_lasting_failure_is_told_and_the_rest_is_done(self):
         w, ok, reply = self.go("turn hdr off and set the volume to 20",
                                [step("display_set", hdr=False), step("audio_volume", percent=20)],

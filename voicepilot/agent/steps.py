@@ -799,6 +799,9 @@ def _carry_out(job: Run, tools: list, by_name: dict, background: str) -> tuple[b
             job.drop_pending()
             problem = "Plan the step that does what the user said last, instead of the one they turned down."
             continue
+        if result["outcome"] == outcome.UNCLEAR:
+            refused.add(name)  # it may have happened: neither once more, nor in another way
+            continue
         if result["outcome"] == outcome.DECLINED:
             continue  # said no, or doesn't exist: the other parts still get done, nothing works around it
         if job.repairs >= MAX_REPAIRS:
@@ -905,7 +908,7 @@ def _try_on_screen(job: Run, by_name: dict) -> bool:
     if job.on_screen or job.lost or "screen_task" not in by_name or job.dropped or job.actions >= MAX_ACTIONS \
             or job.kind == "ask":
         return False
-    if any(_is(o, outcome.DECLINED) for o in job.outcomes) or any(o["tool"] == "screen_task" for o in job.outcomes):
+    if any(_is(o, outcome.DECLINED, outcome.UNCLEAR) for o in job.outcomes) or any(o["tool"] == "screen_task" for o in job.outcomes):
         return False
     failed = [o for o in job.outcomes if not o["ok"] and not _covered(job, o)]
     good = [o for o in job.outcomes if o["ok"] and not _is_read(o)]
@@ -950,7 +953,7 @@ def _before_and_after(made: dict, odd: tuple) -> tuple[list, str] | None:
 
 
 def _repair(job: Run) -> str:
-    bad = [o for o in job.outcomes if not o["ok"] and not _is(o, outcome.DECLINED)]
+    bad = [o for o in job.outcomes if not o["ok"] and not _is(o, outcome.DECLINED, outcome.UNCLEAR)]
     if not bad:
         return ""
     last = job.repairing = bad[-1]
@@ -965,7 +968,7 @@ def _still_open(job: Run) -> str:
     """Planned steps ran, but something was only looked up, or a failure was not looked at yet."""
     if job.reply:
         return ""
-    failed = [o for o in job.outcomes if not o["ok"] and not _is(o, outcome.DECLINED) and not _covered(job, o)]
+    failed = [o for o in job.outcomes if not o["ok"] and not _is(o, outcome.DECLINED, outcome.UNCLEAR) and not _covered(job, o)]
     fixed = {o["tool"] for o in job.outcomes if o["ok"]}
     if failed and not _screen_cannot(job, failed[-1]) and failed[-1]["tool"] not in fixed and job.repairs < MAX_REPAIRS and failed[-1] is job.outcomes[-1]:
         job.repairs += 1

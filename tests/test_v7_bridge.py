@@ -55,7 +55,7 @@ class BridgeTests(unittest.TestCase):
         br, _ = self.bridge([first, second])
         r = br.call("x", "click", {})
         self.assertFalse(r["ok"])
-        self.assertIn("check whether it happened", r["reason"])
+        self.assertEqual(r["outcome"], "unclear")
         self.assertEqual(second.calls, [])
         end = time.monotonic() + 5
         while not br.available("x") and time.monotonic() < end:

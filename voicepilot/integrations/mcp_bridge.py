@@ -27,7 +27,7 @@ from concurrent.futures import Future
 from concurrent.futures import TimeoutError as FutureTimeout
 
 from voicepilot.core import health
-from voicepilot.core.outcome import failed, unavailable
+from voicepilot.core.outcome import failed, unavailable, unclear
 from voicepilot.core.tasks import Cancelled
 
 log = logging.getLogger("voicepilot")
@@ -325,7 +325,8 @@ class Bridge:
                 link.session = None
                 link.up.clear()
                 self._signal(link.lost)
-                return failed(f"{server} did not answer in {CALL_TIMEOUT_S} s", retry=read_only)
+                why = f"{server} did not answer in {CALL_TIMEOUT_S} s"
+                return failed(why, retry=True) if read_only else unclear(why)
             except Cancelled:
                 future.cancel()
                 raise
@@ -335,8 +336,8 @@ class Bridge:
                 link.up.clear()
                 self._signal(link.lost)
                 if not read_only or attempt:
-                    return failed(f"the connection to {server} dropped during {tool}; check whether it happened",
-                                  retry=read_only)
+                    why = f"the connection to {server} dropped during {tool}"
+                    return failed(why, retry=True) if read_only else unclear(why)
         return unavailable(f"{server} is not reachable")
 
 

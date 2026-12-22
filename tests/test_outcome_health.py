@@ -29,9 +29,25 @@ class Outcomes(unittest.TestCase):
         def boom(error):
             def run():
                 raise error
-            return tool(run).call({})
+            t = tool(run)
+            t.permission = "read"
+            return t.call({})
         self.assertTrue(boom(TimeoutError("slow"))["retry"])
         self.assertNotIn("retry", boom(ValueError("bad")))
+
+    def test_a_change_that_timed_out_is_unclear_unless_it_never_left(self):
+        def boom(error, **about):
+            return tool(mock.Mock(side_effect=error), **about).call({})
+        for error in (TimeoutError("slow"), ConnectionResetError("gone")):
+            result = boom(error)
+            self.assertEqual((result["outcome"], result["ok"], result.get("retry")), ("unclear", False, None))
+        self.assertEqual(boom(ConnectionRefusedError("nobody there"))["outcome"], "failed")
+        self.assertTrue(boom(ConnectionRefusedError("nobody there"))["retry"])
+
+    def test_reading_back_settles_an_unclear_change(self):
+        for good, kind, again in ((True, "done", None), (False, "failed", True), (None, "unclear", None)):
+            result = tool(mock.Mock(side_effect=TimeoutError("slow")), verify=lambda _a, _r, g=good: (g, "seen")).call({})
+            self.assertEqual((result["outcome"], result["ok"], result.get("retry")), (kind, good is True, again))
 
     def test_a_crash_is_a_failed_step_and_a_stop_is_a_stop(self):
         self.assertEqual(tool(lambda: 1 / 0).call({})["outcome"], "failed")

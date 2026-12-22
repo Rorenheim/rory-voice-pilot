@@ -5,6 +5,8 @@ planner acts on it alone, never on the wording:
   unverified   it ran, but reading the state back does not show it   -> another way may be tried
   unavailable  the tool, or the service or session it needs, isn't there -> left out of the next plan, others go on
   declined     a no: the user refused, a rule forbids it, or what they named doesn't exist -> nothing works around it
+  unclear      it was sent, and nobody knows whether it happened (a timeout, a lost connection) -> never sent again,
+               and nothing else does the same thing instead
   failed       it went wrong; retry=True marks a hiccup worth one more try as it is, otherwise another way
 
 "ok" is true for done only. "reason" says why, as a clause for the user. Everything else in a result is the
@@ -15,11 +17,12 @@ from __future__ import annotations
 
 import concurrent.futures
 import re
+import socket
 import subprocess
 import urllib.error
 
-DONE, UNVERIFIED, UNAVAILABLE, DECLINED, FAILED = "done", "unverified", "unavailable", "declined", "failed"
-ALL = (DONE, UNVERIFIED, UNAVAILABLE, DECLINED, FAILED)
+DONE, UNVERIFIED, UNAVAILABLE, DECLINED, UNCLEAR, FAILED = "done", "unverified", "unavailable", "declined", "unclear", "failed"
+ALL = (DONE, UNVERIFIED, UNAVAILABLE, DECLINED, UNCLEAR, FAILED)
 BRIEF = (TimeoutError, ConnectionError, subprocess.TimeoutExpired, concurrent.futures.TimeoutError, urllib.error.URLError)
 
 
@@ -43,17 +46,31 @@ def declined(reason: str, **data) -> dict:
     return _not_done(DECLINED, reason, data)
 
 
+def unclear(reason: str, **data) -> dict:
+    return _not_done(UNCLEAR, reason, data)
+
+
 def failed(reason: str, retry: bool = False, **data) -> dict:
     return _not_done(FAILED, reason, {**({"retry": True} if retry else {}), **data})
 
 
-def from_error(error: BaseException) -> dict:
-    """A tool raised. An error type can say more: retry = True, or outcome = "unavailable"."""
+def _never_sent(error: BaseException) -> bool:
+    """Nobody was there to receive it, so nothing can have happened."""
+    inner = getattr(error, "reason", None) if isinstance(error, urllib.error.URLError) else error
+    return isinstance(inner, (ConnectionRefusedError, socket.gaierror))
+
+
+def from_error(error: BaseException, reads: bool = True) -> dict:
+    """A tool raised. An error type can say more: retry = True, or outcome = "unavailable".
+    reads=False: the tool changes something. After a timeout it may have happened, so it is not simply sent again."""
     text = " ".join(str(error).split()) or type(error).__name__
     kind = getattr(error, "outcome", FAILED)
     if kind != FAILED:
         return _not_done(kind, text, {})
-    return failed(text, retry=bool(getattr(error, "retry", isinstance(error, BRIEF))))
+    retry = getattr(error, "retry", None)
+    if retry is None and not reads and isinstance(error, BRIEF) and not _never_sent(error):
+        return unclear(text)
+    return failed(text, retry=bool(isinstance(error, BRIEF) if retry is None else retry))
 
 
 def settle(result) -> dict:

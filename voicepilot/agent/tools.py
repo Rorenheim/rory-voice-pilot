@@ -85,8 +85,9 @@ class Tool:
             return outcome.failed(f"bad arguments: {error}")
         except Exception as error:  # noqa: BLE001 - one crashing tool is one failed step
             log.warning("tool %s failed: %s: %s", self.name, type(error).__name__, error, exc_info=not isinstance(error, outcome.BRIEF))
-            return outcome.from_error(error)
-        if self.verify is None or not result["ok"]:
+            result = outcome.from_error(error, reads=self.only_reads(args))
+        unclear = result["outcome"] == outcome.UNCLEAR
+        if self.verify is None or not (result["ok"] or unclear):
             return result
         if settle_s:
             current_token().sleep(settle_s)  # let the change settle before reading it back
@@ -97,6 +98,13 @@ class Tool:
         except Exception as error:  # noqa: BLE001
             log.warning("tool %s: its check failed: %s", self.name, error)
             good, seen = None, f"check failed: {error}"
+        if unclear:  # the read-back settles it, if it can
+            if good is None:
+                return result
+            if not good:
+                return outcome.failed(str(seen or "it did not go through")[:200], retry=True)  # it surely did not happen
+            result.pop("reason", None)
+            result.update(outcome.done())
         result["verified"] = None if good is None else bool(good)  # None: accepted, but nothing reports the effect
         result.setdefault("check", seen)
         if good is not None and not good:

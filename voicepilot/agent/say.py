@@ -213,6 +213,8 @@ def failed(name: str, args: dict, result: dict) -> str:
         return "I couldn't do the rest on the screen" + (f": {why}." if why else ".")
     what = _fill(TRY.get(name) or name.replace("_", " "), args)
     what = what[:1].lower() + what[1:] if not re.match(r"\{(?!action)", TRY.get(name, "")) else what
+    if kind == outcome.UNCLEAR:
+        return f"I tried to {what}, but I don't know whether it went through. I haven't tried again."
     if kind == outcome.UNVERIFIED:
         return f"I tried to {what}, but it doesn't look done" + (f": {why}." if why else ".")
     return f"I couldn't {what}" + (f": {why}." if why else ".")

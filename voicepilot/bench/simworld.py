@@ -88,7 +88,8 @@ class SimWorld:
         self.windows = list(windows) or ["Steam"]
         self.focused = self.windows[-1]
         self.fail = dict(fail or {})        # internal tool name (or "*") -> reason every change fails with
-        self.fail_once = dict(state.pop("fail_once", None) or {})
+        self.fail_once = dict(state.pop("fail_once", None) or {})  # nothing was sent, it works the second time
+        self.lost_once = dict(state.pop("lost_once", None) or {})  # it happened, but the answer never came
         self.volume, self.muted, self.sink = 50, False, "TV (HDMI)"
         self.app_volume, self.app_muted = {}, {}
         self.bluetooth = {"Pixel Buds Pro": False, "Xbox Wireless Controller": True}
@@ -137,7 +138,7 @@ class SimWorld:
 
     def _state(self) -> dict:
         self._saved()
-        skip = {"before", "calls", "start", "fail", "fail_once", "focused", "_patches", "_tmp", "_old_db"} | self.not_state
+        skip = {"before", "calls", "start", "fail", "fail_once", "lost_once", "focused", "_patches", "_tmp", "_old_db"} | self.not_state
         return {k: copy.deepcopy(v) for k, v in vars(self).items() if k not in skip}
 
     def _saved(self) -> None:
@@ -853,7 +854,7 @@ class SimWorld:
                 self.calls.append((name, args))
             reason = self.fail.get(name) or (self.fail.get("*") if permission != "read" else None)
             if reason is None and name in self.fail_once:
-                raise TimeoutError(self.fail_once.pop(name))
+                raise ConnectionRefusedError(self.fail_once.pop(name))
             if reason:
                 return {"ok": False, "outcome": "unavailable" if reason in ("not available", "unsupported") else "failed", "reason": reason}
             if fn is None:
@@ -861,9 +862,12 @@ class SimWorld:
                     return {"ok": True}
                 return {"ok": False, "error": f"{name} is not simulated"}
             try:
-                return fn(**args)
+                result = fn(**args)
             except TypeError as error:
                 return {"ok": False, "error": f"bad arguments: {error}"}
+            if name in self.lost_once:
+                raise TimeoutError(self.lost_once.pop(name))
+            return result
         return run
 
     def __enter__(self):
