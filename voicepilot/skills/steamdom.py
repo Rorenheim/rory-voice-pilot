@@ -439,10 +439,33 @@ _NESTED = re.compile(r"\b(details|advanced|configure|manage|management|preferenc
 _GENERIC = re.compile(r"^(details|configure|manage|edit|set\.\.\.|view|customi[sz]e)$", re.I)
 
 
+# Steam's own status bar and web view, seen when a submenu has nothing of its own to read.
+_TOP_BAR = re.compile(r"^(controller details|update available|view notifications|internet settings|view account|"
+                      r"search for games or profiles.*|https?://.*|.* hdmi/dp audio)$", re.I)
+# Controls whose text on the page isn't their name: (settings tab, text) -> what people call it.
+_CALLED = {("Display", "SMALLER"): "User Interface Scale", ("Display", "COOL"): "Night Mode Tint",
+           ("Display", "and"): "Night Mode Start Time", ("Display", "MIN"): "Color Vibrance",
+           ("Accessibility", "SMALLER TEXT"): "Text Size", ("System", "Select preferred language"): "Language",
+           ("Compatibility", "Default compatibility tool:"): "Default Compatibility Tool"}
+_CLOCK = re.compile(r"^\d{1,2}(:\d{2})? ?(AM|PM)$", re.I)
+
+
+def called(tab: str, control: dict) -> str:
+    """The name a person would use for a control."""
+    label = (control.get("label") or "").strip()
+    if (tab, label) in _CALLED:
+        return _CALLED[tab, label]
+    if tab == "Display" and _CLOCK.match(label):
+        return "Night Mode End Time"
+    if control.get("role") == "combobox" and re.search(r"\btime$", label, re.I) and tab == "System":
+        return "Time Zone"
+    return nested_name(control)
+
+
 def _controls_from(snap: dict, nested: str = "") -> list[dict]:
     controls = []
     for item in snap.get("items") or []:
-        if item.get("role") == "tab" or item.get("label") == "Search for games or profiles...":  # Steam's top bar
+        if item.get("role") == "tab" or _TOP_BAR.match(item.get("label") or ""):
             continue
         row = {k: v for k, v in item.items() if k in ("role", "label", "section", "desc", "row")}
         if nested:
@@ -462,12 +485,20 @@ def _crawl_nested(tab: str, snap: dict) -> list[dict]:
         name = nested_name(item)
         if name.lower() not in (n.lower() for n in names) and not ((item.get("label") or "") == "Details" and "Details" in seen_labels(names, snap)):
             names.append(name)
+    own = {(c["role"], c["label"], c.get("section")) for c in _controls_from(snap)}
     for name in names[:12]:
         if not open_settings_tab(tab) or not open_nested(name):
             continue
         time.sleep(0.4)
-        extra.extend(_controls_from(snapshot(), nested=name))
-        if not dismiss_dialog() and steamui.current_route() != snap.get("route"):
+        inside = [c for c in _controls_from(snapshot(), nested=name)
+                  if (c["role"], c["label"], c.get("section")) not in own]  # "Advanced View" repeats the whole page
+        extra.append({"role": "page", "label": name, "nested": name, "section": ""})
+        extra.extend(inside)
+        plain = next((i for i in snapshot().get("items") or [] if i.get("label") == "Basic View"), None)
+        if plain and name == "Advanced View":  # a switch, not a page: leave it as it was
+            act(plain["id"])
+            time.sleep(0.2)
+        elif not dismiss_dialog() and steamui.current_route() != snap.get("route"):
             back()
             time.sleep(0.4)
     return extra

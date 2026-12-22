@@ -1,0 +1,1446 @@
+{
+"tabs": [
+{
+"label": "System",
+"route": "/settings/system",
+"controls": [
+{
+"role": "combobox",
+"label": "Select preferred language",
+"section": "System"
+},
+{
+"role": "button",
+"label": "Apply",
+"section": "Updates",
+"row": "Software Updates"
+},
+{
+"role": "combobox",
+"label": "OS Update Channel",
+"section": "Beta Participation"
+},
+{
+"role": "combobox",
+"label": "Steam Client Update Channel",
+"section": "Beta Participation"
+},
+{
+"role": "checkbox",
+"label": "24-hour clock",
+"section": "System Settings"
+},
+{
+"role": "combobox",
+"label": "Central European Time",
+"section": "System Settings"
+},
+{
+"role": "checkbox",
+"label": "Show Switch To Desktop option when not logged in",
+"section": "System Settings"
+},
+{
+"role": "checkbox",
+"label": "Enable Developer Mode",
+"section": "System Settings"
+},
+{
+"role": "button",
+"label": "Third-Party Licenses and Source Code",
+"section": "Steam"
+},
+{
+"role": "button",
+"label": "Run Diagnostics",
+"section": "Advanced",
+"row": "Steam Runtime System Information"
+},
+{
+"role": "button",
+"label": "Create Report",
+"section": "Advanced",
+"row": "System Report"
+},
+{
+"role": "button",
+"label": "Run",
+"section": "Advanced",
+"row": "Run storage device maintenance tasks"
+},
+{
+"role": "button",
+"label": "Factory Reset",
+"section": "Advanced",
+"row": "Reset to factory state"
+}
+]
+},
+{
+"label": "Internet",
+"route": "/settings/internet",
+"controls": [
+{
+"role": "checkbox",
+"label": "Enable Wi-Fi",
+"section": "Internet"
+},
+{
+"role": "button",
+"label": "Enter Offline Mode",
+"section": "Advanced Settings",
+"row": "Offline Mode"
+},
+{
+"role": "button",
+"label": "Configure",
+"section": "Advanced Settings",
+"row": "HTTP Proxy"
+},
+{
+"role": "button",
+"label": "Delete",
+"section": "Advanced Settings",
+"row": "Delete Web Browser Data"
+},
+{
+"role": "page",
+"label": "Other network...",
+"nested": "Other network...",
+"section": ""
+},
+{
+"role": "page",
+"label": "HTTP Proxy",
+"nested": "HTTP Proxy",
+"section": ""
+},
+{
+"role": "checkbox",
+"label": "Enable HTTP Proxy",
+"section": "Proxy settings",
+"nested": "HTTP Proxy"
+},
+{
+"role": "button",
+"label": "Continue",
+"section": "Proxy settings",
+"row": "Cancel",
+"nested": "HTTP Proxy"
+},
+{
+"role": "button",
+"label": "Cancel",
+"section": "Proxy settings",
+"row": "Continue",
+"nested": "HTTP Proxy"
+}
+]
+},
+{
+"label": "Storage",
+"route": "/settings/storage",
+"controls": [
+{
+"role": "combobox",
+"label": "Items",
+"section": "Storage"
+}
+]
+},
+{
+"label": "Bluetooth",
+"route": "/settings/bluetooth",
+"controls": [
+{
+"role": "checkbox",
+"label": "Bluetooth",
+"section": "Bluetooth"
+},
+{
+"role": "checkbox",
+"label": "Show all devices",
+"section": "Bluetooth"
+}
+]
+},
+{
+"label": "Display",
+"route": "/settings/display",
+"controls": [
+{
+"role": "checkbox",
+"label": "Enable Adaptive Brightness",
+"section": "Display"
+},
+{
+"role": "button",
+"label": "Adjust Display Colors",
+"section": "Display"
+},
+{
+"role": "checkbox",
+"label": "Automatically Set Resolution",
+"section": "Display Scaling"
+},
+{
+"role": "combobox",
+"label": "Resolution",
+"section": "Display Scaling"
+},
+{
+"role": "combobox",
+"label": "Maximum Game Resolution",
+"section": "Display Scaling",
+"desc": "Press  for more info"
+},
+{
+"role": "checkbox",
+"label": "Automatically Scale User Interface",
+"section": "Display Scaling"
+},
+{
+"role": "checkbox",
+"label": "Automatically Scale Image",
+"section": "Display Scaling"
+},
+{
+"role": "slider",
+"label": "SMALLER",
+"section": "Display Scaling",
+"desc": "LARGER"
+},
+{
+"role": "checkbox",
+"label": "Schedule Night Mode",
+"section": "Night Mode"
+},
+{
+"role": "combobox",
+"label": "and",
+"section": "Night Mode",
+"desc": "6AM"
+},
+{
+"role": "combobox",
+"label": "9PM",
+"section": "Night Mode",
+"desc": "and"
+},
+{
+"role": "checkbox",
+"label": "Enable Night Mode (until morning)",
+"section": "Night Mode"
+},
+{
+"role": "slider",
+"label": "COOL",
+"section": "Night Mode",
+"desc": "WARM"
+},
+{
+"role": "slider",
+"label": "Primary Hue",
+"section": "Night Mode"
+},
+{
+"role": "slider",
+"label": "Peak Saturation",
+"section": "Night Mode"
+},
+{
+"role": "button",
+"label": "Reset",
+"section": "Night Mode",
+"row": "Basic View"
+},
+{
+"role": "button",
+"label": "Basic View",
+"section": "Night Mode",
+"row": "Reset"
+},
+{
+"role": "slider",
+"label": "Magnifier Scale",
+"section": "Advanced",
+"desc": "150%"
+},
+{
+"role": "checkbox",
+"label": "External display safe mode",
+"section": "Advanced"
+},
+{
+"role": "checkbox",
+"label": "Disable GPU Blocklist",
+"section": "Advanced"
+},
+{
+"role": "checkbox",
+"label": "Enable HDR",
+"section": "Advanced"
+},
+{
+"role": "slider",
+"label": "SDR content brightness (on HDR)",
+"section": "Advanced"
+},
+{
+"role": "checkbox",
+"label": "Use Native Color Temperature",
+"section": "Advanced"
+},
+{
+"role": "combobox",
+"label": "RGB Output Range",
+"section": "Advanced"
+},
+{
+"role": "page",
+"label": "Adjust Display Colors",
+"nested": "Adjust Display Colors",
+"section": ""
+},
+{
+"role": "slider",
+"label": "MIN",
+"section": "",
+"desc": "MAX",
+"nested": "Adjust Display Colors"
+},
+{
+"role": "slider",
+"label": "Color Temperature",
+"section": "",
+"desc": "6500K",
+"nested": "Adjust Display Colors"
+}
+]
+},
+{
+"label": "Power",
+"route": "/settings/power",
+"controls": [
+{
+"role": "combobox",
+"label": "Dim display after",
+"section": "When Idle"
+},
+{
+"role": "combobox",
+"label": "Start screensaver after",
+"section": "When Idle"
+},
+{
+"role": "combobox",
+"label": "Sleep after",
+"section": "When Idle"
+}
+]
+},
+{
+"label": "Audio",
+"route": "/settings/audio",
+"controls": [
+{
+"role": "slider",
+"label": "Volume",
+"section": "Output",
+"desc": "Output Device"
+},
+{
+"role": "combobox",
+"label": "Output Device",
+"section": "Output"
+},
+{
+"role": "slider",
+"label": "Microphone Volume",
+"section": "Voice",
+"desc": "Input Device"
+},
+{
+"role": "combobox",
+"label": "Input Device",
+"section": "Voice"
+},
+{
+"role": "checkbox",
+"label": "Enable UI sounds",
+"section": "General"
+},
+{
+"role": "button",
+"label": "Reset",
+"section": "General",
+"row": "Reset audio settings"
+}
+]
+},
+{
+"label": "Controller",
+"route": "/settings/controller/:type/:controllerIndex",
+"controls": [
+{
+"role": "button",
+"label": "Details",
+"section": "Connected Controllers",
+"row": "Steam Controller"
+},
+{
+"role": "button",
+"label": "Add Controller",
+"section": "Connected Controllers",
+"row": "Add a new controller"
+},
+{
+"role": "button",
+"label": "Details",
+"section": "Steam Controller Adapters",
+"row": "Steam Controller Puck"
+},
+{
+"role": "button",
+"label": "Show Advanced Settings",
+"section": "Advanced Settings",
+"row": "Advanced Settings"
+},
+{
+"role": "page",
+"label": "Steam Controller",
+"nested": "Steam Controller",
+"section": ""
+},
+{
+"role": "button",
+"label": "Steam Controller",
+"section": "Steam Controller",
+"nested": "Steam Controller"
+},
+{
+"role": "input",
+"label": "Steam Controller",
+"section": "Steam Controller",
+"nested": "Steam Controller"
+},
+{
+"role": "button",
+"label": "Ping",
+"section": "Steam Controller",
+"row": "Identify Controller",
+"nested": "Steam Controller"
+},
+{
+"role": "checkbox",
+"label": "Game rumble",
+"section": "Steam Controller",
+"nested": "Steam Controller"
+},
+{
+"role": "checkbox",
+"label": "Steam haptics",
+"section": "Steam Controller",
+"nested": "Steam Controller"
+},
+{
+"role": "checkbox",
+"label": "Use Nintendo Button Layout",
+"section": "Advanced Settings",
+"nested": "Steam Controller"
+},
+{
+"role": "checkbox",
+"label": "Universal Face Button Glyphs",
+"section": "Advanced Settings",
+"desc": "Face button glyphs will be replaced with a universal style in Big Picture Mode.",
+"nested": "Steam Controller"
+},
+{
+"role": "button",
+"label": "Begin Test",
+"section": "Advanced Settings",
+"row": "Test Device Inputs",
+"nested": "Steam Controller"
+},
+{
+"role": "button",
+"label": "Open",
+"section": "Advanced Settings",
+"row": "Calibration & Advanced Settings",
+"nested": "Steam Controller"
+},
+{
+"role": "button",
+"label": "Forget",
+"section": "Hardware",
+"nested": "Steam Controller"
+},
+{
+"role": "button",
+"label": "Forget",
+"section": "Hardware",
+"nested": "Steam Controller"
+},
+{
+"role": "page",
+"label": "Show Advanced Settings",
+"nested": "Show Advanced Settings",
+"section": ""
+},
+{
+"role": "button",
+"label": "Advanced Settings",
+"section": "Advanced Settings",
+"nested": "Show Advanced Settings"
+},
+{
+"role": "combobox",
+"label": "Idle Gamepad Shutdown Timeout",
+"section": "External Gamepad Settings",
+"nested": "Show Advanced Settings"
+},
+{
+"role": "button",
+"label": "Edit",
+"section": "Non-Game Controller Layouts",
+"row": "Desktop Layout",
+"nested": "Show Advanced Settings"
+},
+{
+"role": "button",
+"label": "Edit",
+"section": "Non-Game Controller Layouts",
+"row": "Desktop Layout",
+"nested": "Show Advanced Settings"
+},
+{
+"role": "button",
+"label": "Start",
+"section": "Controller Firmware",
+"row": "Force update all connected Steam Controllers",
+"nested": "Show Advanced Settings"
+}
+]
+},
+{
+"label": "Keyboard",
+"route": "/settings/keyboard",
+"controls": [
+{
+"role": "combobox",
+"label": "Current Keyboard Theme",
+"section": "Keyboard"
+},
+{
+"role": "button",
+"label": "Show Keyboard",
+"section": "Keyboard",
+"row": "Digital"
+},
+{
+"role": "button",
+"label": "Visit the Points Shop",
+"section": "Keyboard",
+"row": "Find More Keyboard Themes"
+},
+{
+"role": "combobox",
+"label": "Haptics",
+"section": "Keyboard"
+},
+{
+"role": "combobox",
+"label": "Initial Location (Desktop)",
+"section": "Keyboard"
+},
+{
+"role": "combobox",
+"label": "Initial Location (Overlay)",
+"section": "Keyboard"
+},
+{
+"role": "button",
+"label": "Edit",
+"section": "Active Keyboards",
+"row": "Select Available Keyboards"
+},
+{
+"role": "radio",
+"label": "English QWERTY",
+"section": "Active Keyboards",
+"desc": "Current Layout"
+},
+{
+"role": "checkbox",
+"label": "Enable Trigger Click",
+"section": "Trackpad Typing",
+"desc": "Use Left and Right Triggers to select highlighted keys under left and right cursors."
+},
+{
+"role": "slider",
+"label": "Trackpad Sensitivity",
+"section": "Trackpad Typing",
+"desc": "1x"
+},
+{
+"role": "input",
+"label": "text",
+"section": "Quick Chat Options"
+},
+{
+"role": "input",
+"label": "text",
+"section": "Quick Chat Options"
+},
+{
+"role": "input",
+"label": "text",
+"section": "Quick Chat Options"
+},
+{
+"role": "input",
+"label": "text",
+"section": "Quick Chat Options"
+},
+{
+"role": "input",
+"label": "text",
+"section": "Quick Chat Options"
+},
+{
+"role": "input",
+"label": "text",
+"section": "Quick Chat Options"
+},
+{
+"role": "input",
+"label": "text",
+"section": "Quick Chat Options"
+},
+{
+"role": "input",
+"label": "text",
+"section": "Quick Chat Options"
+},
+{
+"role": "page",
+"label": "Select Available Keyboards",
+"nested": "Select Available Keyboards",
+"section": ""
+}
+]
+},
+{
+"label": "Customization",
+"route": "/settings/customization",
+"controls": [
+{
+"role": "checkbox",
+"label": "Shuffle Startup Movie",
+"section": "Startup Movie",
+"desc": "Choose a random movie every time Steam starts"
+},
+{
+"role": "checkbox",
+"label": "Use as Wake Movie",
+"section": "Startup Movie",
+"desc": "Play the selected movie when resuming from sleep"
+},
+{
+"role": "radio",
+"label": "Startup",
+"section": "Startup Movie",
+"desc": "Default"
+},
+{
+"role": "radio",
+"label": "Hades",
+"section": "Startup Movie",
+"desc": "From Points Shop"
+},
+{
+"role": "radio",
+"label": "Special Delivery",
+"section": "Startup Movie",
+"desc": "From Points Shop"
+},
+{
+"role": "radio",
+"label": "Frog Deck",
+"section": "Startup Movie",
+"desc": "From Points Shop"
+},
+{
+"role": "radio",
+"label": "Dead Cells",
+"section": "Not Downloaded",
+"desc": "From Points Shop"
+},
+{
+"role": "radio",
+"label": "Deck Special",
+"section": "Not Downloaded",
+"desc": "From Points Shop"
+},
+{
+"role": "button",
+"label": "Visit the Points Shop",
+"section": "Not Downloaded",
+"row": "Find More Startup Movies"
+},
+{
+"role": "combobox",
+"label": "Current Screensaver",
+"section": "Screensaver"
+},
+{
+"role": "button",
+"label": "Preview",
+"section": "Screensaver",
+"row": "Test your screensaver selection"
+},
+{
+"role": "checkbox",
+"label": "Show screensavers when playing a game",
+"section": "Screensaver"
+},
+{
+"role": "button",
+"label": "View Power Settings",
+"section": "Screensaver",
+"row": "Configure screensaver timeouts"
+}
+]
+},
+{
+"label": "Accessibility",
+"route": "/settings/accessibility",
+"controls": [
+{
+"role": "slider",
+"label": "SMALLER TEXT",
+"section": "Accessibility",
+"desc": "LARGER TEXT"
+},
+{
+"role": "checkbox",
+"label": "High Contrast Mode",
+"section": "Accessibility",
+"desc": "Make Steam text, buttons and icons more distinct from the background."
+},
+{
+"role": "checkbox",
+"label": "Reduce Motion",
+"section": "Accessibility",
+"desc": "Disable certain Steam animations, effects and transitions to reduce on-screen movement."
+},
+{
+"role": "combobox",
+"label": "Color Filter",
+"section": "Accessibility",
+"desc": "Modify display colors, both in-game and in Steam."
+},
+{
+"role": "checkbox",
+"label": "Mono Audio",
+"section": "Accessibility",
+"desc": "Combine all channels into one audio channel that plays on all speakers."
+}
+]
+},
+{
+"label": "Security",
+"route": "/settings/security",
+"controls": [
+{
+"role": "checkbox",
+"label": "On system wake and power up",
+"section": "Lock Screen"
+},
+{
+"role": "checkbox",
+"label": "When switching to desktop mode",
+"section": "Lock Screen"
+}
+]
+},
+{
+"label": "Notifications",
+"route": "/settings/notifications",
+"controls": [
+{
+"role": "combobox",
+"label": "Show Notification Toasts...",
+"section": "Notifications",
+"desc": "Notifications will be displayed as they arrive. You can customize individual types below."
+},
+{
+"role": "checkbox",
+"label": "Play a sound when a notification toast is displayed",
+"section": "Notifications"
+},
+{
+"role": "checkbox",
+"label": "When I unlock an achievement",
+"section": "Client Notifications"
+},
+{
+"role": "checkbox",
+"label": "When I unlock an achievement",
+"section": "Client Notifications"
+},
+{
+"role": "checkbox",
+"label": "When I connect or disconnect a controller",
+"section": "Client Notifications"
+},
+{
+"role": "checkbox",
+"label": "When I connect or disconnect a controller",
+"section": "Client Notifications"
+},
+{
+"role": "checkbox",
+"label": "When a controller's battery is low",
+"section": "Client Notifications"
+},
+{
+"role": "checkbox",
+"label": "When a controller's battery is low",
+"section": "Client Notifications"
+},
+{
+"role": "checkbox",
+"label": "On wake when multiple users are signed in",
+"section": "Client Notifications"
+},
+{
+"role": "checkbox",
+"label": "On wake when multiple users are signed in",
+"section": "Client Notifications"
+},
+{
+"role": "checkbox",
+"label": "When a friend joins a game",
+"section": "Friend Notifications"
+},
+{
+"role": "checkbox",
+"label": "When a friend joins a game",
+"section": "Friend Notifications"
+},
+{
+"role": "checkbox",
+"label": "When a friend comes online",
+"section": "Friend Notifications"
+},
+{
+"role": "checkbox",
+"label": "When a friend comes online",
+"section": "Friend Notifications"
+},
+{
+"role": "checkbox",
+"label": "When I receive a direct chat message",
+"section": "Friend Notifications"
+},
+{
+"role": "checkbox",
+"label": "When I receive a direct chat message",
+"section": "Friend Notifications"
+},
+{
+"role": "checkbox",
+"label": "When I receive a chat room notification",
+"section": "Friend Notifications"
+},
+{
+"role": "checkbox",
+"label": "When I receive a chat room notification",
+"section": "Friend Notifications"
+},
+{
+"role": "radio",
+"label": "Always",
+"section": "Friend Notifications",
+"desc": "Only when minimized"
+},
+{
+"role": "radio",
+"label": "Only when minimized",
+"section": "Friend Notifications",
+"desc": "Only when minimized"
+},
+{
+"role": "radio",
+"label": "Never",
+"section": "Friend Notifications",
+"desc": "Only when minimized"
+},
+{
+"role": "combobox",
+"label": "There's a major sale",
+"section": "Store News"
+},
+{
+"role": "combobox",
+"label": "I receive a friend invitation",
+"section": "Personal Activity"
+},
+{
+"role": "combobox",
+"label": "A discussion I subscribed to has a reply",
+"section": "Personal Activity"
+},
+{
+"role": "combobox",
+"label": "I receive a new item in my inventory",
+"section": "Personal Activity"
+},
+{
+"role": "combobox",
+"label": "I receive a gift",
+"section": "Personal Activity"
+},
+{
+"role": "combobox",
+"label": "I receive a new trade offer",
+"section": "Personal Activity"
+},
+{
+"role": "combobox",
+"label": "I receive a reply from Steam Support",
+"section": "Personal Activity"
+},
+{
+"role": "combobox",
+"label": "I receive a Steam Turn notification",
+"section": "Personal Activity"
+},
+{
+"role": "combobox",
+"label": "I receive an invite to a Playtest or Limited Launch",
+"section": "Personal Activity"
+},
+{
+"role": "combobox",
+"label": "A developer on Steam sends a review copy of a game or applic",
+"section": "Personal Activity"
+},
+{
+"role": "combobox",
+"label": "I receive Steam Community Awards",
+"section": "Personal Activity"
+},
+{
+"role": "combobox",
+"label": "My annual Steam Replay is now available",
+"section": "Personal Activity"
+},
+{
+"role": "combobox",
+"label": "An item on my wishlist is on sale",
+"section": "Wishlist Activity"
+},
+{
+"role": "combobox",
+"label": "An item on my wishlist has released (including full release ",
+"section": "Wishlist Activity"
+},
+{
+"role": "combobox",
+"label": "A demo for an item on my wishlist has released",
+"section": "Wishlist Activity"
+},
+{
+"role": "combobox",
+"label": "I receive an invite to a Steam Family",
+"section": "Steam Family Activity"
+},
+{
+"role": "combobox",
+"label": "A child in my family requests a purchase",
+"section": "Steam Family Activity"
+},
+{
+"role": "combobox",
+"label": "A child in my family requests access to Steam features",
+"section": "Steam Family Activity"
+},
+{
+"role": "combobox",
+"label": "A child in my family requests additional playtime",
+"section": "Steam Family Activity"
+},
+{
+"role": "combobox",
+"label": "A publisher or developer I followed has released (including ",
+"section": "Developer / Game News"
+},
+{
+"role": "combobox",
+"label": "A publisher or developer I followed has released a demo",
+"section": "Developer / Game News"
+},
+{
+"role": "combobox",
+"label": "Game-specific event notifications",
+"section": "Developer / Game News"
+},
+{
+"role": "combobox",
+"label": "A season pass I own ships new content",
+"section": "Developer / Game News"
+},
+{
+"role": "combobox",
+"label": "A game I follow has shipped new content from their roadmap",
+"section": "Developer / Game News"
+},
+{
+"role": "checkbox",
+"label": "Opt out from all email marketing communications",
+"section": "Email Opt-out"
+}
+]
+},
+{
+"label": "Friends & Chat",
+"route": "/settings/friends",
+"controls": [
+{
+"role": "checkbox",
+"label": "Append nicknames to friends' names",
+"section": "Friends & Chat",
+"desc": "Nickname"
+},
+{
+"role": "checkbox",
+"label": "Group friends together by game",
+"section": "Friends & Chat"
+},
+{
+"role": "checkbox",
+"label": "Hide offline friends in custom categories",
+"section": "Friends & Chat"
+},
+{
+"role": "checkbox",
+"label": "Hide categorized friends in Online/Offline Friends",
+"section": "Friends & Chat"
+},
+{
+"role": "checkbox",
+"label": "Ignore 'Away' status when sorting friends",
+"section": "Friends & Chat"
+},
+{
+"role": "checkbox",
+"label": "Sign in to friends when this device starts",
+"section": "Friends & Chat"
+},
+{
+"role": "checkbox",
+"label": "Enable Animated Avatars & Animated Avatar Frames in your Fri",
+"section": "Friends & Chat"
+},
+{
+"role": "checkbox",
+"label": "Compact friends list & chat view",
+"section": "Friends & Chat"
+},
+{
+"role": "checkbox",
+"label": "Compact favorite friends area",
+"section": "Friends & Chat"
+},
+{
+"role": "checkbox",
+"label": "Dock chats to the friends list",
+"section": "Chat"
+},
+{
+"role": "checkbox",
+"label": "Open a new window for new chats (rather than a tab)",
+"section": "Chat"
+},
+{
+"role": "checkbox",
+"label": "Don't embed images and other media in-line",
+"section": "Chat"
+},
+{
+"role": "checkbox",
+"label": "Remember my open chats",
+"section": "Chat"
+},
+{
+"role": "checkbox",
+"label": "Disable spellcheck in chat message entry",
+"section": "Chat"
+},
+{
+"role": "checkbox",
+"label": "Disable animated room effects",
+"section": "Chat"
+},
+{
+"role": "button",
+"label": "Manage",
+"section": "Chat",
+"row": "Chat Filtering"
+},
+{
+"role": "radio",
+"label": "Small",
+"section": "Chat Font Size",
+"desc": "Default"
+},
+{
+"role": "radio",
+"label": "Default",
+"section": "Chat Font Size",
+"desc": "Default"
+},
+{
+"role": "radio",
+"label": "Large",
+"section": "Chat Font Size",
+"desc": "Default"
+},
+{
+"role": "page",
+"label": "Chat Filtering",
+"nested": "Chat Filtering",
+"section": ""
+}
+]
+},
+{
+"label": "Downloads",
+"route": "/settings/downloads",
+"controls": [
+{
+"role": "combobox",
+"label": "Download region",
+"section": "Downloads"
+},
+{
+"role": "checkbox",
+"label": "Limit download speed",
+"section": "Downloads"
+},
+{
+"role": "checkbox",
+"label": "Display download rates in bits per second",
+"section": "Downloads"
+},
+{
+"role": "combobox",
+"label": "Game update timing",
+"section": "Game Updates"
+},
+{
+"role": "checkbox",
+"label": "Schedule auto-updates",
+"section": "Game Updates"
+},
+{
+"role": "checkbox",
+"label": "Allow downloads during gameplay",
+"section": "Game Updates"
+},
+{
+"role": "checkbox",
+"label": "Throttle downloads while streaming",
+"section": "Game Updates"
+},
+{
+"role": "checkbox",
+"label": "Game File Transfer over Local Network",
+"section": "Game Updates"
+},
+{
+"role": "combobox",
+"label": "Allow transfers from this device to",
+"section": "Game Updates"
+}
+]
+},
+{
+"label": "Cloud",
+"route": "/settings/cloud",
+"controls": [
+{
+"role": "checkbox",
+"label": "Enable Steam Cloud",
+"section": "Cloud",
+"desc": "Enable Steam Cloud synchronization for applications which support it"
+},
+{
+"role": "checkbox",
+"label": "Screenshot Management",
+"section": "Cloud",
+"desc": "Open the Screenshot Manager after closing a game if screenshots were taken"
+}
+]
+},
+{
+"label": "In Game",
+"route": "/settings/ingame",
+"controls": [
+{
+"role": "button",
+"label": "Shift+Tab",
+"section": "Hotkeys",
+"row": "Main Menu shortcut key(s)"
+},
+{
+"role": "button",
+"label": "Shift+Ctrl+Tab",
+"section": "Hotkeys",
+"row": "Quick Access Menu shortcut key(s)"
+},
+{
+"role": "checkbox",
+"label": "Include Steam UI elements in screenshots",
+"section": "Screenshots"
+},
+{
+"role": "combobox",
+"label": "Steam Networking",
+"section": "More",
+"desc": "Allow games using Steam Networking to share my IP address for a faster connection"
+}
+]
+},
+{
+"label": "Compatibility",
+"route": "/settings/compatibility",
+"controls": [
+{
+"role": "combobox",
+"label": "Default compatibility tool:",
+"section": "Steam Play"
+},
+{
+"role": "checkbox",
+"label": "Show all compatibility tools",
+"section": "Steam Play"
+}
+]
+},
+{
+"label": "Family",
+"route": "/settings/family",
+"controls": []
+},
+{
+"label": "Remote Play",
+"route": "/settings/remoteplay",
+"controls": [
+{
+"role": "checkbox",
+"label": "Enable Remote Play",
+"section": "Remote Play"
+},
+{
+"role": "button",
+"label": "Pair Steam Link",
+"section": "Computers & Devices",
+"row": "Computers & Devices"
+},
+{
+"role": "combobox",
+"label": "Allow Direct Connection (IP sharing)",
+"section": "Connection Options"
+},
+{
+"role": "button",
+"label": "Set PIN",
+"section": "Connection Options"
+},
+{
+"role": "checkbox",
+"label": "Enable Advanced Host Options",
+"section": "Advanced Host Options"
+},
+{
+"role": "checkbox",
+"label": "Enable Advanced Client Options",
+"section": "Advanced Client Options"
+},
+{
+"role": "button",
+"label": "View FAQ",
+"section": "Learn More",
+"row": "Learn More about Remote Play"
+}
+]
+},
+{
+"label": "Game Recording",
+"route": "/settings/gamerecording",
+"controls": [
+{
+"role": "radio",
+"label": "Recording Off",
+"section": "Game Recording",
+"desc": "Steam will not record your gameplay."
+},
+{
+"role": "radio",
+"label": "Record in Background",
+"section": "Game Recording",
+"desc": "Steam will not record your gameplay."
+},
+{
+"role": "radio",
+"label": "Record Manually",
+"section": "Game Recording",
+"desc": "Steam will not record your gameplay."
+},
+{
+"role": "button",
+"label": "View FAQ",
+"section": "Game Recording",
+"row": "Learn More about Game Recording"
+}
+]
+},
+{
+"label": "Home",
+"route": "/settings/home",
+"controls": [
+{
+"role": "checkbox",
+"label": "Big Art Mode",
+"section": "Home"
+},
+{
+"role": "checkbox",
+"label": "Show personalized store content on my Home",
+"section": "Home"
+},
+{
+"role": "checkbox",
+"label": "Only show product updates in What's New",
+"section": "What's New Settings"
+}
+]
+},
+{
+"label": "Library",
+"route": "/settings/library",
+"controls": [
+{
+"role": "checkbox",
+"label": "Show Steam Deck compatibility information in library",
+"section": "Library"
+},
+{
+"role": "checkbox",
+"label": "Show number of copies in Steam Family library",
+"section": "Library"
+},
+{
+"role": "button",
+"label": "Add game",
+"section": "Activate a product on Steam",
+"row": "Add to Library"
+}
+]
+},
+{
+"label": "Store",
+"route": "/settings/store",
+"controls": [
+{
+"role": "button",
+"label": "Manage",
+"section": "Store",
+"row": "Mature Content"
+},
+{
+"role": "button",
+"label": "Manage",
+"section": "Store",
+"row": "Exclude from My Store"
+},
+{
+"role": "button",
+"label": "Manage",
+"section": "Store",
+"row": "Discovery Queue Content"
+},
+{
+"role": "button",
+"label": "Manage",
+"section": "Store",
+"row": "New On Steam Queue Content"
+},
+{
+"role": "button",
+"label": "Manage",
+"section": "Store",
+"row": "Platform Preference"
+},
+{
+"role": "button",
+"label": "Manage",
+"section": "Store",
+"row": "Steam Deck Feedback"
+},
+{
+"role": "button",
+"label": "Manage",
+"section": "Store",
+"row": "Live Broadcasts"
+},
+{
+"role": "page",
+"label": "Mature Content",
+"nested": "Mature Content",
+"section": ""
+},
+{
+"role": "page",
+"label": "Exclude from My Store",
+"nested": "Exclude from My Store",
+"section": ""
+},
+{
+"role": "page",
+"label": "Discovery Queue Content",
+"nested": "Discovery Queue Content",
+"section": ""
+},
+{
+"role": "page",
+"label": "New On Steam Queue Content",
+"nested": "New On Steam Queue Content",
+"section": ""
+},
+{
+"role": "page",
+"label": "Platform Preference",
+"nested": "Platform Preference",
+"section": ""
+},
+{
+"role": "page",
+"label": "Steam Deck Feedback",
+"nested": "Steam Deck Feedback",
+"section": ""
+},
+{
+"role": "page",
+"label": "Live Broadcasts",
+"nested": "Live Broadcasts",
+"section": ""
+}
+]
+}
+]
+}
