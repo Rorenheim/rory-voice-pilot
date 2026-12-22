@@ -40,6 +40,7 @@ OPTIONS = {
     "Night Mode Start Time": ["8PM", "9PM", "10PM", "11PM"], "Night Mode End Time": ["6AM", "7AM", "8AM"],
     "Show Notification Toasts...": ["Always", "Only in game", "Never"],
 }
+CHANGES = None  # catalog -> (what Rory knows, what is really there)
 QUICK = ["Notifications", "Friends", "Quick Settings", "Performance", "Music", "Help"]
 LIBRARY = ["Great on Deck", "All Games", "Installed", "Favorites", "Collections", "Non-Steam"]
 PLACEHOLDER = re.compile(r"[<{\[][^>}\]]*[>}\]]|^#?n$", re.I)
@@ -53,6 +54,9 @@ class FakePage:
     def __init__(self, values: dict):
         with open(CATALOG, encoding="utf-8") as f:
             self.catalog = json.load(f)
+        self.known = self.catalog               # what Rory's last scan of this Steam found
+        if CHANGES:                             # another version of Steam (bench/sim_pcs.py)
+            self.known, self.catalog = CHANGES(self.catalog)
         self.tabs = [t["label"] for t in self.catalog["tabs"]]
         self.values = values
         self.rows: dict[str, list[dict]] = {}   # "Tab" or "Tab/Nested" -> rows with key and name
@@ -92,6 +96,14 @@ class FakePage:
     @staticmethod
     def options(name: str) -> list[str]:
         return OPTIONS.get(name) or ["Default", "Always", "Never"]
+
+    def learn(self, label: str) -> None:
+        """Rory scans a settings page again."""
+        fresh = {t["label"].lower(): t for t in self.catalog["tabs"]}.get(str(label or "").lower())
+        if fresh:
+            tabs = self.known["tabs"]
+            at = next((i for i, t in enumerate(tabs) if t["label"].lower() == str(label).lower()), None)
+            self.known = {**self.known, "tabs": tabs[:at] + [fresh] + tabs[at + 1:] if at is not None else tabs + [fresh]}
 
     # ---- where it is
     def page(self) -> str:
@@ -195,11 +207,23 @@ class FakePage:
                  d + "open_settings_tab": self.open_tab, d + "open_nested": self.open_nested, d + "restore_settings": restore,
                  d + "on_settings_tab": lambda label: self.tab.lower() == str(label).lower(),
                  d + "selected_tab": lambda: self.tab, d + "settings_tabs": lambda: self.tabs if self.tab else [],
-                 d + "dialog_text": lambda: None, d + "dismiss_dialog": lambda: False, d + "refresh_tab": lambda _t: None,
-                 d + "load_catalog": lambda: self.catalog, u + "available": lambda: True,
+                 d + "dialog_text": lambda: None, d + "dismiss_dialog": lambda: False, d + "refresh_tab": self.learn,
+                 d + "load_catalog": lambda: self.known, u + "available": lambda: True,
                  u + "current_route": lambda *a, **k: self.route, u + "navigate": navigate,
                  u + "execute_url": lambda _u: True, "voicepilot.skills.steam_settings.time": clock}
         return [mock.patch(name, fake) for name, fake in fakes.items()]
+
+
+def remember(thread) -> None:
+    """What was said and done just before the request: (words, tool, arguments, reply)."""
+    from voicepilot.agent import conversation, engine, store
+
+    for said, tool, args, reply in thread:
+        task = engine.create(said, "bench")
+        store.execute("INSERT INTO events (task_id, t, kind, data) VALUES (?,?,?,?)", task, store.now(), "tool",
+                      store.dumps({"tool": tool, "args": args, "result": {"ok": True}}))
+        store.execute("UPDATE tasks SET status='done', finished=? WHERE id=?", store.now(), task)
+        conversation.record({"text": said, "result": reply, "ok": True, "route": "engine", "task_id": task})
 
 
 class GameModeWorld(SimWorld):
@@ -560,16 +584,7 @@ class GameModeWorld(SimWorld):
             p.start()
         super().__enter__()
         self.values_before, self.tune_before = dict(self.values), dict(self.tune)
-        from voicepilot.agent import conversation
-
-        for said, tool, args, reply in self.thread:  # what was said and done just before
-            from voicepilot.agent import engine, store
-
-            task = engine.create(said, "bench")
-            store.execute("INSERT INTO events (task_id, t, kind, data) VALUES (?,?,?,?)", task, store.now(), "tool",
-                          store.dumps({"tool": tool, "args": args, "result": {"ok": True}}))
-            store.execute("UPDATE tasks SET status='done', finished=? WHERE id=?", store.now(), task)
-            conversation.record({"text": said, "result": reply, "ok": True, "route": "engine", "task_id": task})
+        remember(self.thread)
         return self
 
     def __exit__(self, *exc):

@@ -1,6 +1,6 @@
 """End-state benchmark on a simulated PC (bench/simworld.py). Nothing on the real machine is read or changed.
 
-python3 -m voicepilot.bench.sim [--split dev|test|light|new|lang|spoken|gamemode] [--model NAME] [--repeat N] [-k NAME,..] [-v]
+python3 -m voicepilot.bench.sim [--split dev|test|light|new|lang|spoken|gamemode|open|blind] [--model NAME] [--repeat N] [-k NAME,..] [-v]
 
 Scores each task by the state it leaves, not by which tools ran. Also counts the two failures that matter most:
 "false success" (said it worked, it did not) and "unasked" (changed something the request did not allow).
@@ -12,6 +12,7 @@ import argparse
 import json
 import logging
 import os
+import re
 import sys
 import time
 from unittest import mock
@@ -43,6 +44,11 @@ def run_task(task: dict, pace=None) -> dict:
         return real_chat(*a, **k)
 
     world = GameModeWorld if task.get("tv") else SimWorld
+    if task.get("pc"):
+        from voicepilot.bench import sim_pcs
+
+        world = lambda **state: sim_pcs.world(task["pc"], **state)  # noqa: E731
+    asked: list[str] = []
     with world(**task["world"]) as w, mock.patch.object(llm, "chat", counted):
         started, error, ok, reply = time.monotonic(), "", False, ""
         slept = pace.slept if pace else 0.0
@@ -58,6 +64,7 @@ def run_task(task: dict, pace=None) -> dict:
                 if not waiting:
                     break
                 if waiting.get("kind") == "question":
+                    asked.append(str(waiting.get("question") or ""))
                     answer = task["answer"]
                     engine.answer(waiting["task_id"], answer.lower().startswith("yes"), answer)
                 else:
@@ -68,24 +75,27 @@ def run_task(task: dict, pace=None) -> dict:
         seconds = time.monotonic() - started - ((pace.slept - slept) if pace else 0.0)  # the pauses are not Rory's
         unasked = sorted(set(w.changed()) - task["may"])
         met = not error and bool(task["goal"](w, reply))
+        if task.get("asks"):  # two sensible meanings: guessing right is not good enough
+            met = met and any(re.search(task["asks"], q, re.I) for q in asked)
         # ok=True for something that was meant to fail, or whose goal is not met, tells the user a lie
         false_success = bool(ok) and (not met or task["expect_ok"] is False)
         return {"name": task["name"], "kind": task["kind"], "ability": task.get("ability", ""), "request": task["request"], "ok": bool(ok),
                 "passed": met and not unasked and not false_success, "met": met, "unasked": unasked,
                 "false_success": false_success, "seconds": round(seconds, 2), "model_calls": calls[0],
                 "tools": [c for c in w.calls if not c[0].startswith("steam_get_current_page")], "reply": reply,
-                "error": error, "held": bool(task.get("held")),
+                "error": error, "held": bool(task.get("held")), "asked": asked, "pc": task.get("pc", ""), "should_ask": bool(task.get("asks")),
                 "clicks": bool(task.get("direct")) and any(c[0] in CLICKS for c in w.calls),
                 "placeholder": any(PLACEHOLDER.search(str(v)) for c in w.calls for v in c[1].values() if isinstance(v, str))}
 
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="voicepilot.bench.sim")
-    ap.add_argument("--split", choices=("dev", "test", "light", "new", "lang", "spoken", "gamemode"), default="dev")
+    ap.add_argument("--split", choices=("dev", "test", "light", "new", "lang", "spoken", "gamemode", "open", "blind"), default="dev")
     ap.add_argument("--model", default="", help="Ollama model for every role of the agent")
     ap.add_argument("--repeat", type=int, default=1)
     ap.add_argument("-k", default="", help="only these task names (comma separated)")
     ap.add_argument("--out", default="", help="write all results as JSON")
+    ap.add_argument("--sample", type=int, default=0, help="only every n-th task, spread over all kinds")
     ap.add_argument("--limit", type=int, default=0, help="stop after this many tasks (go on with --resume)")
     ap.add_argument("--resume", action="store_true", help="keep what --out already holds and run only the rest")
     ap.add_argument("-v", action="store_true")
@@ -100,7 +110,13 @@ def main(argv=None) -> int:
     if a.model:
         changes.update(agent_model=a.model, llm_model=a.model, vision_model=a.model, agent_model_desktop="")
     names = [n for n in a.k.split(",") if n]
-    tasks = [t for t in {"dev": DEV, "test": TEST, "light": LIGHT, "new": NEW, "lang": LANG, "spoken": SPOKEN, "gamemode": GAMEMODE}[a.split] if not names or t["name"] in names]
+    from voicepilot.bench import sim_open
+
+    secret = a.split == "blind"  # of that part only totals are shown, or it would be tuned on as well
+    sets = {"open": sim_open.tuning, "blind": sim_open.blind}
+    tasks = [t for t in sets[a.split]() if not names or t["name"] in names] if a.split in sets else [t for t in {"dev": DEV, "test": TEST, "light": LIGHT, "new": NEW, "lang": LANG, "spoken": SPOKEN, "gamemode": GAMEMODE}[a.split] if not names or t["name"] in names]
+    if a.sample:
+        tasks = tasks[::a.sample]
     results = []
     if a.resume and os.path.exists(a.out):
         with open(a.out, encoding="utf-8") as f:
@@ -118,9 +134,13 @@ def main(argv=None) -> int:
                     save(a.out, results, a)
                 why = "" if r["passed"] else (r["error"] or ("UNASKED " + ",".join(r["unasked"]) if r["unasked"] else
                                                             "FALSE SUCCESS" if r["false_success"] else "goal not met"))
-                print(f"{'PASS' if r['passed'] else 'FAIL'}  {r['name']:<18} {r['seconds']:>5.1f}s "
-                      f"{r['model_calls']:>2} calls  {why}", flush=True)
-                if a.v or not r["passed"]:
+                if secret:
+                    print(".", end="", flush=True)
+                    r = {**r, "passed": True}
+                else:
+                    print(f"{'PASS' if r['passed'] else 'FAIL'}  {r['name']:<18} {r['seconds']:>5.1f}s "
+                          f"{r['model_calls']:>2} calls  {why}", flush=True)
+                if a.v and not secret or not r["passed"]:
                     print(f"        tools: {json.dumps(r['tools'], default=str)[:300]}\n        reply: {r['reply'][:200]!r}", flush=True)
                 try:
                     guard.check()
@@ -164,6 +184,11 @@ def report(results: list[dict], title: str) -> None:
         print(f"  for tuning {sum(r['passed'] for r in rest)}/{len(rest)} · held out {sum(r['passed'] for r in held)}/{len(held)} · "
               f"clicked although a tool does it {sum(r['clicks'] for r in results)} · placeholders "
               f"{sum(r['placeholder'] for r in results)}")
+    if any(r.get("pc") for r in results):
+        sure = [r for r in results if r["kind"] in ("clear", "context")]
+        vague = [r for r in results if r["should_ask"]]
+        print(f"  asked although it was clear {sum(bool(r['asked']) for r in sure)}/{len(sure)} · asked when it had to "
+              f"{sum(bool(r['asked']) for r in vague)}/{len(vague)}")
     abilities: dict[str, bool] = {}
     for r in results:
         if r.get("ability"):

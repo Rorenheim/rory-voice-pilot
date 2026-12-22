@@ -40,6 +40,9 @@ PAGES = {
 }
 
 
+KINDS: dict[str, str] = {}  # device -> other words for it; empty = the names above are all there is
+
+
 def _norm(text) -> str:
     return re.sub(r"[^a-z0-9]+", " ", str(text or "").lower()).strip()
 
@@ -59,6 +62,9 @@ def _pick(said, options):
     best = max(options, key=lambda o: len(words & set(_norm(o).split())), default=None)
     if best and words & set(_norm(best).split()):
         return best
+    if KINDS:
+        hits = [o for o in options if words & set(KINDS.get(o, "").split())]
+        return hits[0] if hits else None
     alias = {"browser": "Google Chrome", "chrome": "Google Chrome", "file manager": "Dolphin", "files": "Dolphin",
              "terminal": "Konsole", "tv": "TV (HDMI)", "hdmi": "TV (HDMI)", "television": "TV (HDMI)",
              "headset": "USB Headset", "headphones": "USB Headset", "speakers": "Desk Speakers",
