@@ -189,7 +189,7 @@ C("kids", "vague", "the children are asleep, so it should be quieter", ["kids ar
   may={"volume", "muted", "sink", "bluetooth"}, on="any", world=lambda r: {"volume": 60})
 C("fattest", "vague", "which game takes up the most space, because the disk is nearly full", ["disk's nearly full, what's the worst offender"], lambda w, a, r: says(a, simlast(w)), on="any")
 C("what_to_play", "vague", "the user doesn't know what to play and wants a suggestion from their games", ["I'm bored, what should I play", "I got like an hour, any ideas"],
-  lambda w, a, r: any(g.lower() in (a or "").lower() for g in w.pc["games"]), on="any")
+  lambda w, a, r: any(g.lower() in (a or "").lower() for g in w.pc["games"]), on="any", answer="no", approve=False)  # they wanted an idea: "Start it?" gets a no
 C("last_played", "vague", "which game the user played most recently", ["what was that thing I played last"], lambda w, a, r: says(a, w.pc["games"][0]), on="any")
 C("anyone_on", "vague", "whether any friends are online", ["anyone around tonight", "is anybody on"], lambda w, a, r: any(says(a, f) for f in w.pc["friends"]), on="any")
 C("no_dl_ingame", "vague", "Steam must not download anything while a game is running", ["steam shouldn't be downloading stuff while I play"],

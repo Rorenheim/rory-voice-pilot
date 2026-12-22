@@ -209,8 +209,10 @@ def _focus(win: dict) -> bool:
 
 def go_to(url: str, new_tab: bool = True) -> dict:
     """Load url in the browser already open (a new tab by default); start the browser only if none is."""
+    from voicepilot.integrations import fields
     from voicepilot.skills import web
 
+    fields.expect(url)
     windows = browser_windows()
     if windows:
         win = next((w for w in windows if w.get("active")), windows[0])

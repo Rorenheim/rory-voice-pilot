@@ -532,7 +532,7 @@ class GameModeWorld(SimWorld):
         elif what == "game":
             self.game_menu_open = name == "Options"
 
-    def text_edit(self, text="", mode="type", submit=False):
+    def text_edit(self, text="", mode="type", submit=False, field=""):
         out = super().text_edit(text, mode, submit)
         if "search" in self.dom.page():
             self.searched["store" if self.dom.page().startswith("store") else "library"] = self.field

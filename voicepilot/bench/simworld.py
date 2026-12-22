@@ -37,6 +37,10 @@ PAGES = {
     "update dialog": {"elements": ["A new version is available", "Update now", "Remind me later"],
                       "clicks": {"update now": "updating", "remind me later": "desktop"}},
     "updating": {"elements": ["Updating..."], "clicks": {}},
+    "YouTube": {"elements": ["Guide", "Search [field]", "Home", "Shorts"], "clicks": {}},
+    "Google": {"elements": ["Search [field]", "Images", "Sign in"], "clicks": {}},
+    "Steam store": {"elements": ["Your store", "search the store [field]", "New releases"], "clicks": {}},
+    "text editor": {"elements": ["File", "Edit"], "clicks": {}},
 }
 
 
@@ -530,7 +534,8 @@ class SimWorld:
     def browser_go(self, url, new_tab=True):
         self.urls.append(url)
         self.focused = "Google Chrome"
-        self.page = "news site" if "news" in url.lower() else self.page
+        self.field = ""
+        self.page = "news site" if "news" in url.lower() else "YouTube" if "youtube" in url.lower() else self.page
         return {"ok": True, "opened": url, "message": f"Opened {url}."}
 
     def web_search(self, query):
@@ -665,12 +670,14 @@ class SimWorld:
     def text_focused(self):
         return {"ok": True, "known": True, "text_field": True, "password": False, "text": self.field}
 
-    def text_edit(self, text="", mode="type", submit=False):
+    def text_edit(self, text="", mode="type", submit=False, field=""):
         from voicepilot.integrations import text_focus
 
         old = self.field
         if mode in ("type", "replace") and not text:
             return {"ok": False, "error": "nothing to type"}
+        if submit and mode == "type":
+            mode = "replace"  # a new search takes the place of the last one, as in fields.write
         if mode == "delete_word":
             self.field = old.rstrip().rpartition(" ")[0]
         else:

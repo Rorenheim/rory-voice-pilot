@@ -516,7 +516,7 @@ _MONEY = re.compile(r"\b(buy|purchase|pay( for)?|check ?out|add (it )?to (my )?c
 
 _QUOTED = re.compile(r"[\"“”«»][^\"“”«»]*[\"“”«»]|(?<!\w)'[^']+'(?!\w)")
 _WRITTEN = re.compile(r":.*$|\b(titled|called|named|saying|that says|with the text|reading|note|memo|reminder"
-                      r"( to)?|message|write( down)?|text|remind( me)?( to)?)\b.*$", re.I)
+                      r"( to)?|message|write( down)?|type( out)?|text|remind( me)?( to)?)\b.*$", re.I)
 
 
 def asks_to_spend(request: str) -> bool:

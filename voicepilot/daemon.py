@@ -482,11 +482,28 @@ class Pilot:
         return said
 
 
+def load_all() -> None:
+    """Load every module now, so that changing Rory's files later cannot mix old and new code in the running service."""
+    import importlib
+    import pkgutil
+
+    import voicepilot
+    skip = ("voicepilot.bench", "voicepilot.train", "voicepilot.hud", "voicepilot.cli", "voicepilot.doctor")  # not part of the service
+    for m in pkgutil.walk_packages(voicepilot.__path__, "voicepilot.", onerror=lambda name: None):
+        if m.name.startswith(skip) or m.name.endswith("__main__"):
+            continue
+        try:
+            importlib.import_module(m.name)
+        except Exception as e:  # noqa: BLE001 - an optional part whose package is missing stays off
+            log.info("not loaded: %s (%s)", m.name, e)
+
+
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     session.apply()
     from voicepilot.voice.mic import mic
     mic.wait_for_pipewire()
+    load_all()
     pilot = Pilot()
     mic.on_missing = pilot.on_mic_missing
     pilot.listener.start()

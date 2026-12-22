@@ -239,8 +239,19 @@ class _OnThisPc:
     def ui_scroll(self, direction, amount=5):
         return self._real("ui_scroll", direction, amount) if self._on_app() else super().ui_scroll(direction, amount)
 
-    def text_edit(self, text="", mode="type", submit=False):
-        return self.app.edit(text, mode, submit) if self._on_app() else super().text_edit(text, mode, submit)
+    def text_edit(self, text="", mode="type", submit=False, field=""):
+        if not self._on_app():
+            return super().text_edit(text, mode, submit)
+        from voicepilot.integrations import fields
+
+        there = [c for c in self.app.controls() if c["kind"] == "field"]  # what the real tool gets from the accessibility bus
+        rows = [fields.Field(n, c["label"], bool(fields._SEARCH.search(c["label"])), c["label"] == self.app.field,
+                             w=c["box"][2] - c["box"][0]) for n, c in enumerate(there)]
+        found, question = fields.choose(rows, field, submit)
+        if found is None:
+            return {"ok": False, "reason": question or "I can't find a text field here"}
+        self.app.field = found.name
+        return self.app.edit(text, mode, submit)
 
     def keyboard_type(self, text, submit=False):
         return self.app.edit(text, "type", submit) if self._on_app() else super().keyboard_type(text, submit)

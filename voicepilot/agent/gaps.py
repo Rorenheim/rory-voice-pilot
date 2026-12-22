@@ -168,7 +168,7 @@ def in_app(step: tuple, words: str, seen: dict) -> tuple:
     from voicepilot.agent import engine as E
 
     t = registry.get(step[0])
-    if t is None or step[0] in ("screen_task", "ui_type") or not words:
+    if t is None or step[0] in ("screen_task", "type_text", "press_keys") or not words:
         return step
     if step[0] == "ui_click":  # a button nobody named is only the way there: the screen agent goes all of it
         named_it = tokens(step[1].get("target")) & tokens(words)

@@ -24,6 +24,7 @@ from voicepilot.bench.sim_light import LIGHT
 from voicepilot.bench.sim_lang import LANG
 from voicepilot.bench.sim_new import NEW
 from voicepilot.bench.sim_spoken import SPOKEN
+from voicepilot.bench.sim_typing import TYPING
 from voicepilot.bench.sim_tasks import DEV, TEST
 from voicepilot.bench.sim_steam import CLICKS, PLACEHOLDER, GameModeWorld
 from voicepilot.bench.simworld import SimWorld
@@ -90,7 +91,7 @@ def run_task(task: dict, pace=None) -> dict:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="voicepilot.bench.sim")
-    ap.add_argument("--split", choices=("dev", "test", "light", "new", "lang", "spoken", "gamemode", "open", "blind"), default="dev")
+    ap.add_argument("--split", choices=("dev", "test", "light", "new", "lang", "spoken", "typing", "gamemode", "open", "blind"), default="dev")
     ap.add_argument("--model", default="", help="Ollama model for every role of the agent")
     ap.add_argument("--cloud", default="", help="this cloud provider (codex, anthropic, openai) for everything, on your own account; "
                                                  "what it is sent is invented, and it is never stood in for by the local model")
@@ -119,7 +120,7 @@ def main(argv=None) -> int:
 
     secret = a.split == "blind"  # of that part only totals are shown, or it would be tuned on as well
     sets = {"open": lambda: sim_open.part(sim_open.tuning(), a.share), "blind": lambda: sim_open.blind(a.share)}
-    tasks = [t for t in sets[a.split]() if not names or t["name"] in names] if a.split in sets else [t for t in {"dev": DEV, "test": TEST, "light": LIGHT, "new": NEW, "lang": LANG, "spoken": SPOKEN, "gamemode": GAMEMODE}[a.split] if not names or t["name"] in names]
+    tasks = [t for t in sets[a.split]() if not names or t["name"] in names] if a.split in sets else [t for t in {"dev": DEV, "test": TEST, "light": LIGHT, "new": NEW, "lang": LANG, "spoken": SPOKEN, "typing": TYPING, "gamemode": GAMEMODE}[a.split] if not names or t["name"] in names]
     if a.sample:
         tasks = tasks[::a.sample]
     results = []

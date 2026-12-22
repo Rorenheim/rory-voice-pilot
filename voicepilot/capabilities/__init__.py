@@ -38,7 +38,7 @@ GROUPS = {
 }
 CORE = ["ui_look", "ui_click", "assistant_what_happened", "memory_search"]
 # Existing tools offered as they are (already one per capability), with their group.
-REUSE = {"ui_look": "screen", "ui_click": "screen", "ui_type": "screen", "ui_key": "screen",
+REUSE = {"ui_look": "screen", "ui_click": "screen",
          "ui_scroll": "screen", "game_controls": "games", "game_menu": "games", "game_chat": "typing",
          "calendar_open": "mail", "calendar_create": "mail",
          "memory_search": "assistant", "memory_save_preference": "assistant",
@@ -193,9 +193,18 @@ def _screen_numbers(args, _request, part=""):
     return args
 
 
-def _power_time(args, request, _part=""):
-    """A time the plan forgot must not mean now."""
+_LEVEL = {"low": 40, "lower": 40, "dim": 40, "dimmer": 40, "dark": 40, "darker": 40, "down": 40, "medium": 60, "normal": 100,
+          "high": 90, "higher": 90, "bright": 90, "brighter": 90, "up": 90}  # a word where a percentage belongs
+_POWER_WORDS = {"shutdown": r"\b(?:shut\s?down|power (?:off|down))\b", "restart": r"\b(?:restart|reboot)\b", "sleep": r"\b(?:sleep|suspend)\b"}
+
+
+def _power_time(args, request, part=""):
+    """The one power word that was said wins over the plan's, and a time the plan forgot must not mean now."""
     from voicepilot.core import watchers
+
+    said = [k for k, v in _POWER_WORDS.items() if re.search(v, part or request, re.I)]
+    if len(said) == 1 and args.get("action") in _POWER_WORDS:
+        args = {**args, "action": said[0]}
 
     if args.get("action") not in ("sleep", "restart", "shutdown") or args.get("when"):
         return args
@@ -294,7 +303,7 @@ def _windows():
 # ---- games
 
 @cap("game_launch", "games", "Start an installed game.", {"game": S}, ["game"], "reversible",
-     traits=("on_game",), open=needs.game)
+     traits=("on_game",), open=needs.launch)
 def _game_launch(game):
     return call("steam_launch", game=game)
 
@@ -699,17 +708,19 @@ def _screen_task(goal):
     return call("screen_operate", goal=goal)
 
 
-@cap("type_text", "typing", "The text field that is active now: type text into it, replace all its text, clear it, or "
-     "delete_word (the last word). submit = press Enter after.",
-     {"text": S, "mode": enum("type", "replace", "clear", "delete_word"), "submit": B}, ["mode"], "reversible")
-def _type_text(text="", mode="type", submit=False):
-    return call("text_edit", text=text, mode=mode or "type", submit=submit)
+@cap("type_text", "typing", "Finds the text field on the page or app in front (search box, comment box, form, chat) and types the "
+     "user's words into it: one step, it finds the field by itself. \"type / write / put in X\" and \"add X at the end\" = type; \"make it say X\" = "
+     "replace; clear or \"empty the search\" = clear; delete_word = the last word goes. submit = press Enter after, only when the user "
+     "says so or wants to search with it. field = a field's name, only when the user says one.",
+     {"text": S, "mode": enum("type", "replace", "clear", "delete_word"), "submit": B, "field": S}, ["mode"], "reversible")
+def _type_text(text="", mode="type", submit=False, field=""):
+    return call("text_edit", text=text, mode=mode or "type", submit=submit, field=field)
 
 
-@cap("press_keys", "typing", "Press keys in order: 'enter', 'esc', 'tab', 'ctrl+l', ...", {"keys": S}, ["keys"],
+@cap("press_keys", "typing", "Press the keys the user names, in order: 'enter', 'esc', 'tab', 'ctrl+s', 'down x3'. Not for changing or clearing text.", {"keys": S}, ["keys"],
      "reversible")
 def _press_keys(keys):
-    return call("keyboard_press", keys=keys)
+    return call("ui_key", keys=keys)
 
 
 def _cdp():
@@ -753,17 +764,53 @@ def _cdp_or(fallback, action):
         return fallback()
 
 
-@cap("web_open", "web", "Open a website by name or address in the browser.", {"site": S, "new_tab": B}, ["site"],
+@cap("web_open", "web", "Only open a website, by its name or address, when the user names one. To look something up there: search_web.", {"site": S, "new_tab": B}, ["site"],
      "reversible")
 def _web_open(site, new_tab=False):
     return _cdp_or(lambda: call("browser_go", url=site, new_tab=new_tab),
                    lambda: _cdp().open_url(_url(site), new_tab=new_tab))
 
 
-@cap("search_web", "web", "Search the web for something in the browser.", {"query": S}, ["query"], "reversible")
-def _search_web(query):
-    return _cdp_or(lambda: call("web_search", query=query),
-                   lambda: _cdp().open_url("https://www.google.com/search?q=" + urllib.parse.quote(query)))
+def _page_in_front() -> str | None:
+    """The title of the web page in front, None when no browser is."""
+    from voicepilot.agent import priority, state
+
+    snap = state.snapshot()
+    if priority.front(snap) != "web":
+        return None
+    focused = snap.get("focused")
+    return str(focused.get("title") or "") if isinstance(focused, dict) else ""
+
+
+_ENGINE = re.compile(r"\b(google|bing|duckduckgo|startpage|ecosia|new tab|neuer tab)\b(?!.*(youtube|maps|play|docs|drive))|^\W*$", re.I)
+
+
+def _where_said(args, request, part=""):
+    """With a site open, "search for X" means that site, unless the web is named."""
+    if str(args.get("where") or "web").strip().lower() not in ("web", "internet", "google", ""):
+        return args
+    title = _page_in_front()
+    named = re.search(r"\b(web|internet|online|google|browser)\b", part or request, re.I)
+    site = re.sub(r"\s*[-–—]\s*(google chrome|chromium|mozilla firefox|brave|vivaldi|microsoft.? edge)\s*$", "", title or "", flags=re.I)
+    return {**args, "where": "web" if title is None or named or _ENGINE.search(site) else "here"}
+
+
+@cap("search_web", "web", "Search for something in the browser (\"google X\", \"look up X\", \"search for X on YouTube\"). where = here (the site that is open now, in its own search field), the "
+     "name of the site the user said (YouTube, Amazon, ...; it is opened when needed), or web (the whole internet).",
+     {"query": S, "where": S}, ["query", "where"], "reversible", tidy=_where_said)
+def _search_web(query, where="web"):
+    where = str(where or "web").strip()
+    low = where.lower()
+    if low in ("web", "internet", "the web", "google", "online", "browser"):
+        out = _cdp_or(lambda: call("web_search", query=query),
+                      lambda: _cdp().open_url("https://www.google.com/search?q=" + urllib.parse.quote(query)))
+        return {**out, "message": f"Here are the results for {query}."} if out.get("ok") else out
+    if low not in ("here", "this page", "this site", "page") and _norm(where).replace(" ", "") not in _norm(_page_in_front()).replace(" ", ""):
+        opened = _web_open(where)
+        if not opened.get("ok"):
+            return opened
+    out = call("text_edit", text=query, mode="replace", submit=True)
+    return {**out, "message": f"Searched {'this page' if low in ('here', 'this page', 'this site', 'page') else where} for {query}."} if out.get("ok") else out
 
 
 @cap("web_look", "web", "What the browser page shows now: its buttons, links, fields and text, by name "
@@ -778,15 +825,6 @@ def _web_look():
      traits=("screen",))
 def _web_click(target):
     return _cdp_or(lambda: call("ui_click", target=target), lambda: _cdp().click(target))
-
-
-@cap("web_type", "web", "Type into a field on the web page: field = its label (empty = the focused one); "
-     "mode = replace or clear what is in it; submit = press Enter after.",
-     {"text": S, "field": S, "mode": enum("type", "replace", "clear", "delete_word"), "submit": B}, ["mode"], "reversible",
-     traits=("screen",))
-def _web_type(text="", field="", mode="type", submit=False):
-    return _cdp_or(lambda: call("ui_type", text=text, field=field, mode=mode or "type", submit=submit),
-                   lambda: _cdp().type_text(text, field=field, mode=mode or "type", submit=submit))
 
 
 @cap("web_read", "web", "Read the text of the web page open in the browser (articles, results, mail lists).",
@@ -858,7 +896,8 @@ def _reminder(action, text="", when=""):
 
 # ---- audio
 
-@cap("audio_state", "audio", "Sound devices, the default output, volumes and which apps are playing.")
+@cap("audio_state", "audio", "Sound devices, the default output, volumes, what is muted and which apps are playing. First step for "
+     "\"why is there no sound\" or \"I can't hear anything\"; not the screen.")
 def _audio_state():
     return {"ok": True, "devices": call("audio_get_devices"), "apps": call("audio_get_app_streams")}
 
@@ -1012,6 +1051,8 @@ def _display_tune(setting, value):
                            "is set in the game or in KDE's display settings")
     tool, arg, kind = _TUNE[setting]
     text = str(value).strip().lower()
+    if setting == "underscan":
+        text = text.lstrip("-+ ")  # how far to shrink: a sign means nothing here
     number = re.fullmatch(r"(\d{1,4})(?:\.\d+)?\s*(%|percent|fps|hz|frames?.*)?", text)
     if kind is int and not number:  # "capped at 60", "fps_limit(60)": one number can only mean that one
         found = re.findall(r"-?\d{1,4}", text)
@@ -1020,7 +1061,8 @@ def _display_tune(setting, value):
         v = True if text in _ON else False if text in _OFF else None
     elif kind is int:  # "on" has a sensible meaning only for night mode; never guess a number
         v = int(number.group(1)) if number else 0 if text in _OFF and setting != "brightness" else \
-            {"night_mode": 50, "overlay": 1}.get(setting) if text in _ON else None
+            {"night_mode": 50, "overlay": 1}.get(setting) if text in _ON else \
+            _LEVEL.get(text) if setting in ("brightness", "vibrance", "night_mode") else None
     else:
         v = text or None
         if setting == "blur" and text in _ON | _OFF:
@@ -1133,7 +1175,7 @@ def _game_profile(action, game="", fps_limit=None, hdr=None, output=""):
 # ---- registry hooks
 
 # Capabilities that act on their own (Rory's DevTools browser), not through an internal tool.
-_BROWSER_CAPS = {"web_open", "search_web", "web_look", "web_click", "web_type", "web_read", "mail_open"}
+_BROWSER_CAPS = {"web_open", "search_web", "web_look", "web_click", "web_read", "mail_open"}
 
 
 def direct() -> set[str]:

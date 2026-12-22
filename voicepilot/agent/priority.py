@@ -25,7 +25,7 @@ W = {
 }
 CLEARLY = 4.0           # how much better another tool must fit before a step is questioned
 
-PLACES = {"steam": ("steam", "display"), "game": ("games", "display"), "web": ("web",), "app": ("apps", "typing", "screen")}
+PLACES = {"steam": ("steam", "display"), "game": ("games", "display"), "web": ("web", "typing"), "app": ("apps", "typing", "screen")}
 _BY_HAND = {"screen_task", "ui_click", "ui_look"}
 _TYPING = {"type_text", "press_keys", "ui_type"}
 _FREE = re.compile(r"\b(click|tap|press|type|enter|write|clear|erase|scroll|select|pick|choose|search (?:for|box|field|bar))\b", re.I)
@@ -249,6 +249,8 @@ def objection(steps: list, words: list[str], tools: list, snap: dict, outcomes: 
             continue
         found = scores(text, tools, snap, outcomes)
         other = next(((n, s) for n, s in best(found, 6) if n not in _BY_HAND | _TYPING), None)
+        if other and other[1] <= W["place"] + W["sets"]:
+            continue  # it only belongs to what is in front: nothing in the words asks for it
         if other and other[1] - found.get(name, 0) >= CLEARLY:
             known = _catalog(text).get(other[0])
             how = f"{other[0]}({known[1]}), which opens {known[2]}" if known and other[0] == "steam_page" else other[0]

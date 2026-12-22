@@ -28,6 +28,19 @@ class CapabilityTests(unittest.TestCase):
                 capabilities.CAPS["window_minimize"].run(name="all")
         self.assertEqual(self.ran, [("window_action", {"action": "minimize", "name": ""})])
 
+    def test_the_power_word_that_was_said_wins(self):
+        tidy = capabilities.CAPS["power"].tidy
+        for said, planned, want in (("when it's done downloading just shut down", "sleep", "shutdown"), ("go to sleep", "sleep", "sleep"),
+                                    ("reboot it", "shutdown", "restart"), ("don't sleep, shut down", "shutdown", "shutdown"),
+                                    ("is a sleep timer set", "status", "status")):
+            self.assertEqual(tidy({"action": planned, "when": "x"}, said, "")["action"], want, said)
+
+    def test_a_sign_before_the_underscan_means_nothing(self):
+        with mock.patch.object(capabilities, "_session", return_value="gamescope"), \
+                mock.patch.object(capabilities, "call", return_value={"ok": True}) as call:
+            capabilities.CAPS["display_tune"].run(setting="underscan", value=":-5")
+        call.assert_called_with("gamescope_set_underscan", level=5)
+
     def test_display_tune_parses_value_in_game_mode_only(self):
         with mock.patch.dict(registry.TOOLS, {"gamescope_set_fps_limit": self.fake("gamescope_set_fps_limit")}):
             with mock.patch.object(capabilities, "_session", lambda: "desktop"):

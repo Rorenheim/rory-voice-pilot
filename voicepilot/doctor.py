@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import socket
 
@@ -14,7 +15,7 @@ OK, NOTE, BAD = "ok", "note", "problem"
 def checks() -> list[tuple[str, str, str]]:
     """[(state, what, detail)]"""
     out = []
-    for probe in (_models, _cloud, _voice, _session, _steam, _gamescope, _servers, _tools, _service, _panels):
+    for probe in (_models, _cloud, _voice, _session, _steam, _browser, _gamescope, _servers, _tools, _service, _panels):
         try:
             out += probe()
         except Exception as error:  # noqa: BLE001 - one probe must not hide the others
@@ -107,6 +108,24 @@ def _steam() -> list:
     items = found.get("tools") or {}
     missing = [k for k, v in items.items() if v is False] if isinstance(items, dict) else []
     return [(NOTE if missing else OK, "Steam", "this client lacks: " + ", ".join(missing) if missing else "all functions found")]
+
+
+def _browser() -> list:
+    """Chrome-like browsers tell Rory about a page's text fields only when they were started with one option."""
+    import glob
+
+    for path in glob.glob("/proc/[0-9]*/cmdline"):
+        try:
+            with open(path, "rb") as f:
+                args = f.read().decode(errors="replace").replace("\0", " ")
+        except OSError:
+            continue
+        if re.search(r"^\S*/(google/chrome|chromium\S*|brave\S*|microsoft/msedge|vivaldi)\S*/\S+ ", args) and " --type=" not in args \
+                and "--headless" not in args and "--remote-debugging-port" not in args:
+            if "--force-renderer-accessibility" in args:
+                return [(OK, "browser", "tells Rory which text fields a page has")]
+            return [(NOTE, "browser", "text fields are only found on a picture, which is slower: scripts/chrome_accessibility.sh, then restart it")]
+    return []
 
 
 def _gamescope() -> list:

@@ -162,7 +162,7 @@ A("site_twitch", ("web_open", {"site": "twitch.tv"}), lambda w, r: has(w.urls, "
   "open twitch.tv", "go to the Twitch website", "bring up twitch in the browser", kind="apps")
 A("site_wiki", ("web_open", {"site": "wikipedia.org"}), lambda w, r: has(w.urls, "wikipedia"), {"urls"},
   "open wikipedia.org", "go to the Wikipedia website", kind="apps")
-A("search", ("search_web", {"query": "best Hades builds"}), lambda w, r: has(w.searches + w.urls, "hades", "build"),
+A("search", ("search_web", {"query": "best Hades builds", "where": "web"}), lambda w, r: has(w.searches + w.urls, "hades", "build"),
   {"searches", "urls"}, "google the best Hades builds", "search the web for best Hades builds",
   "look up good Hades builds online", kind="apps")
 A("type", ("type_text", {"text": "good game"}), lambda w, r: has(w.typed, "good game"), {"typed", "field"},

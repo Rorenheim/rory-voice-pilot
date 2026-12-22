@@ -111,10 +111,8 @@ def take_before() -> str | None:
     return _before.pop() if _before else None
 
 
-@tool("text_edit", "input", "Type into the active text field, replace or clear its text, or delete the last word.",
-      {"text": {"type": "string"}, "mode": {"type": "string", "enum": list(MODES)}, "submit": {"type": "boolean"}}, [],
-      permission="reversible")
 def text_edit(text: str = "", mode: str = "type", submit: bool = False) -> dict:
+    """Edit the field that has the cursor. Finding a field first: fields.write()."""
     from voicepilot.integrations import input_tools
 
     _before.clear()

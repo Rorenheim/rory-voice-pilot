@@ -99,6 +99,8 @@ Examples:
 {{"kind":"do","parts":["start Celeste","kill the sound"],"steps":[{{"part":1,"tool":"game_launch","args":{{"game":"Celeste"}}}},{{"part":2,"tool":"audio_mute","args":{{"mute":true}}}}]}}
 "click on Skip and then Continue" ->
 {{"kind":"do","parts":["click Skip","click Continue"],"steps":[{{"part":1,"tool":"ui_click","args":{{"target":"Skip"}}}},{{"part":2,"tool":"ui_click","args":{{"target":"Continue"}}}}]}}
+"go to the message box and write see you at eight" ->
+{{"kind":"do","parts":["write see you at eight in the message box"],"steps":[{{"part":1,"tool":"type_text","args":{{"text":"see you at eight","mode":"type","field":"message box"}}}}]}}
 "is HDR on" ->
 {{"kind":"ask","parts":["is HDR on"],"steps":[{{"part":1,"tool":"display_state","args":{{}}}}]}}"""
 
@@ -314,9 +316,24 @@ def _tidy(name: str, args: dict, request: str, part: str = "") -> dict:
     return t.tidy(args, request, part or "") if t is not None and t.tidy is not None else args
 
 
+# "Find the input field and type X", "click the search bar, then write X": finding the field is part of typing, not a step.
+_FIELD_FIRST = re.compile(r"\b(?:find|look for|locate|click(?: on| into| in)?|select|go to|focus(?: on)?|use)\s+(?:the |an? |that )?((?:\w+ ){0,3}?(?:field|box|bar))"
+                          r"\s*(?:,|and|then)+(?:\s+(?:and|then))*\s+(type|write|enter|put(?: in)?|search(?: for)?)\b\s*(.+)$", re.I)
+
+
+def _one_typing(request: str) -> str:
+    m = _FIELD_FIRST.search(request)
+    if not m:
+        return request
+    where, do, what = m.group(1), m.group(2), m.group(3).rstrip(" .")
+    plain = re.fullmatch(r"(?:(?:text|input|typing|entry)\s*)*(?:field|box|bar)", where, re.I)
+    return request[:m.start()] + f"{do} {what}" + ("" if plain or do.lower().startswith("search") else f" in the {where}")
+
+
 def plan(request: str, tools: list, background: str, results: list[str], problem: str = "",
          controls=tuple(CONTROL)) -> dict:
     """One planning call. Returns {"kind", "parts": [...], "steps": [(tool, args), ...], "skipped": parts without a step}."""
+    request = _one_typing(request)
     user = background
     if results:
         user += "Done so far:\n" + "\n".join(results[-8:]) + "\n"
@@ -868,8 +885,8 @@ def _ask_first(job: Run, steps: list, made: dict) -> list:
         steps = [s for n, s in enumerate(steps) if s not in steps[:n] and not (tried and s[0] == "screen_task")]
     asked = [store.loads(s["args"], {}).get("question") for s in E._steps(job.id) if s["tool"] == "ask_user"]
     left = MAX_QUESTIONS - len(asked)
-    if left <= 0 or job.kind == "ask":
-        return steps
+    if left <= 0 or job.kind == "ask" and all(s[0] in CONTROL or (t := registry.get(s[0])) and t.only_reads(s[1]) for s in steps):
+        return steps  # a question is answered, not questioned, unless the plan would change something
     real = [s for s in made["steps"] if s[0] not in CONTROL]
     words = [job.said() if len(real) == 1 else (_step_words(job.request, made, made["steps"].index(s)) or job.said()) if s in made["steps"] else "" for s in steps]
     out = []

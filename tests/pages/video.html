@@ -1,0 +1,7 @@
+<!doctype html><html lang="en"><title>Test tube</title><body style="margin:0;font:18px sans-serif">
+<header style="display:flex;gap:20px;padding:12px;background:#222;color:#fff"><button aria-label="Guide">=</button><b>Test tube</b>
+<form role="search" onsubmit="event.preventDefault();document.getElementById('out').textContent='Results for '+this.q.value"><input name="q" placeholder="Search" style="width:500px;height:34px"><button aria-label="Search">go</button></form></header>
+<div style="height:300px;background:#444"></div><h1>Some clip</h1>
+<div contenteditable="true" role="textbox" aria-label="Add a comment..." style="border:1px solid #888;width:900px;min-height:40px"></div>
+<p id="out">nothing yet</p>
+<script>for(let i=0;i<3000;i++){const a=document.createElement('a');a.href='#';a.textContent='Clip '+i;document.body.append(a,' ')}</script></body></html>

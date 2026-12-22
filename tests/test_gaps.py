@@ -36,8 +36,13 @@ class Open(unittest.TestCase):
     def test_two_games_fit(self):
         found = find("game_launch", {"game": "The Witcher 3"}, "start the witcher")
         self.assertEqual(found.question, "Which one: The Witcher 2 or The Witcher 3?")
-        for args, words in (({"game": "The Witcher 3"}, "start the witcher 3"), ({"game": "Gris"}, "start gris"), ({"game": "Gris"}, "start it")):
+        for args, words in (({"game": "The Witcher 3"}, "start the witcher 3"), ({"game": "Gris"}, "start gris")):
             self.assertEqual(find("game_launch", args, words), ("game_launch", args))
+
+    def test_a_game_nobody_named_starts_only_when_a_start_was_asked_for(self):
+        self.assertEqual(find("game_launch", {"game": "Gris"}, "start it", said=True), ("game_launch", {"game": "Gris"}))
+        found = find("game_launch", {"game": "Gris"}, "what should I play", said=False)
+        self.assertEqual((found.question, found.choices), ("Start Gris?", {"yes": "Gris"}))
 
     def test_two_friends_and_a_message_without_words(self):
         friends = {"steam_list_friends": {"friends": [{"name": "Alex K"}, {"name": "Alex M"}, {"name": "Tess"}]}}

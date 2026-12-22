@@ -62,7 +62,7 @@ FEATURES = [
         ("Steam's performance overlay, level 0 to 4", "Show the performance overlay", ("steam_set_performance_overlay",)),
         ("Switch between running apps", "Switch to Steam", ("gamescope_focus_app",)),
         ("Click and press through menus in Game Mode when there's no direct way", "Open the quick access menu",
-         ("ui_click", "ui_key")),
+         ("ui_click", "press_keys")),
         ("Report what is running and the display state", "What's my refresh rate?", ("gamescope_get_display_state",)),
     ]),
     ("Sound", ("sound", "audio", "volume", "mute", "headset", "speakers", "output"), [

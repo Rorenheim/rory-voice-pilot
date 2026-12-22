@@ -40,6 +40,14 @@ def game(args, words):
     return Gap(which("Which one", fit), "game", {n: n for n in fit})
 
 
+def launch(args, words):
+    """"What should I play": naming a game is an answer, starting it is not."""
+    planned = str(args.get("game") or "")
+    if not planned or named([planned], words):
+        return game(args, words)
+    return Gap(f"Start {planned}?", "game", {"yes": planned}, unless="gives an order to start, launch or resume a game now; asking what to play is not an order")
+
+
 def _friend(args, words):
     rows = _call("steam_list_friends", online_only=False).get("friends") or []
     names = [str(f.get("name")) for f in rows if isinstance(f, dict)]

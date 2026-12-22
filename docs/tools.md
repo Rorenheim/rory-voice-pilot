@@ -2,7 +2,7 @@
 
 Written from the code by `rory tools > docs/tools.md`. Don't edit it by hand.
 
-These are the 88 tools the model is offered, in 12 groups. For each request, code narrows them to the ones that can matter and
+These are the 85 tools the model is offered, in 12 groups. For each request, code narrows them to the ones that can matter and
 that work in the current session, and the model plans with those.
 
 - **looks**: changes nothing.
@@ -78,29 +78,26 @@ Your own tools appear under "plugins" on your PC ([write-a-tool.md](write-a-tool
 |---|---|---|
 | `screen_task` | changes | Work out a task on screen by looking and using mouse and keyboard, step by step. Use when no other tool fits. |
 | `ui_click` | looks | Click something on screen with the mouse: a button, link, banner option, close button, menu item or field. target = its visible text, such as a button's label, or a short description for an icon ('the X in the top right of the popup'). expect = text that should appear after the click, if you know it. It looks again afterwards and reports whether the screen changed; if nothing changed it tries the next match. |
-| `ui_key` | looks | Press keys on whatever has focus: 'enter', 'esc', 'tab', 'ctrl+l', 'down x3'. Looks again afterwards and reports whether the screen changed. |
 | `ui_look` | looks | Take a screenshot and look at it: what is on the screen now, what it says, or whether something is visible. question = what to find out, in words. Also returns the focused window and the names of the visible elements, as ui_click takes them. |
 | `ui_scroll` | looks | Scroll the focused window. direction = up or down; amount = notches (default 5). |
-| `ui_type` | looks | Type text into a field on screen. field = the field's visible label or placeholder to click first (empty = whatever has focus). mode = type, or replace, clear or delete_word (the last word) in that field. submit=true presses Enter afterwards. |
 
 ## typing
 
 | Tool | Permission | What it does |
 |---|---|---|
 | `game_chat` | changes | Say something in the running game's text chat: opens chat with the game's chat key, types the text and presses Enter. key = the key that opens chat (Enter, Y, T, ...) only when the user just told you; Rory remembers it per game. team=true for team chat when the game has a separate key. |
-| `press_keys` | changes | Press keys in order: 'enter', 'esc', 'tab', 'ctrl+l', ... |
-| `type_text` | changes | The text field that is active now: type text into it, replace all its text, clear it, or delete_word (the last word). submit = press Enter after. |
+| `press_keys` | changes | Press the keys the user names, in order: 'enter', 'esc', 'tab', 'ctrl+s', 'down x3'. Not for changing or clearing text. |
+| `type_text` | changes | Finds the text field on the page or app in front (search box, comment box, form, chat) and types the user's words into it: one step, it finds the field by itself. "type / write / put in X" and "add X at the end" = type; "make it say X" = replace; clear or "empty the search" = clear; delete_word = the last word goes. submit = press Enter after, only when the user says so or wants to search with it. field = a field's name, only when the user says one. |
 
 ## web
 
 | Tool | Permission | What it does |
 |---|---|---|
-| `search_web` | changes | Search the web for something in the browser. |
+| `search_web` | changes | Search for something in the browser ("google X", "look up X", "search for X on YouTube"). where = here (the site that is open now, in its own search field), the name of the site the user said (YouTube, Amazon, ...; it is opened when needed), or web (the whole internet). |
 | `web_click` | changes | Click a button or link on the web page: target = its visible text. Reports whether the page changed. |
 | `web_look` | looks | What the browser page shows now: its buttons, links, fields and text, by name (popups and cookie banners included). |
-| `web_open` | changes | Open a website by name or address in the browser. |
+| `web_open` | changes | Only open a website, by its name or address, when the user names one. To look something up there: search_web. |
 | `web_read` | looks | Read the text of the web page open in the browser (articles, results, mail lists). |
-| `web_type` | changes | Type into a field on the web page: field = its label (empty = the focused one); mode = replace or clear what is in it; submit = press Enter after. |
 
 ## mail
 
@@ -125,7 +122,7 @@ Your own tools appear under "plugins" on your PC ([write-a-tool.md](write-a-tool
 |---|---|---|
 | `audio_mute` | changes | Mute or unmute: app = one app, empty = the PC's output. |
 | `audio_output` | changes | Switch the sound to another output device (TV/HDMI, speakers, headset, Bluetooth headphones). app = the app or game whose sound it is, when one is named; empty = all sound. |
-| `audio_state` | looks | Sound devices, the default output, volumes and which apps are playing. |
+| `audio_state` | looks | Sound devices, the default output, volumes, what is muted and which apps are playing. First step for "why is there no sound" or "I can't hear anything"; not the screen. |
 | `audio_volume` | changes | Set or change the volume: percent = the level to end at (0-100, 'to 30'), or change = up / down, by = how much ('by 10'); app = one app only (empty = the whole PC). |
 | `bluetooth` | changes; only looks for: list, battery, scan; asks for: pair | Bluetooth: list devices, connect or disconnect one, battery level, scan = find new devices, pair = add a new one by name. |
 | `media` | changes; only looks for: playing | Music or video that is playing in any player (Spotify, browser, VLC, Steam music): play, pause, next, previous, seek (seconds, negative = back), louder, quieter, or playing = what is on now. player = only that one. |
