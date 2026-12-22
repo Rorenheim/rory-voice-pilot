@@ -624,6 +624,8 @@ def _carry_out(job: Run, tools: list, by_name: dict, background: str) -> tuple[b
         step = job.pending()
         if step is None:
             if job.rounds >= MAX_ROUNDS or job.actions >= MAX_ACTIONS:
+                if not job.offered and _offer(job):
+                    continue
                 if _try_on_screen(job, by_name):
                     continue
                 break
