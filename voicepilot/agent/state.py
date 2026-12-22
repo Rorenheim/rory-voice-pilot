@@ -84,6 +84,13 @@ def _audio():
     return {"output": sink.split(".")[-1][:40] if sink else None, "volume": pct, "muted": mute.endswith("yes")}
 
 
+def clock() -> str:
+    """The user's own date and time, in words: without it a model makes one up."""
+    from datetime import datetime
+
+    return datetime.now().strftime("%A, %d %B %Y, %H:%M")
+
+
 def snapshot(last_result: dict | None = None) -> dict:
     session = _cached("session", 10, _session) or "desktop"
     snap: dict = {"session": session}
@@ -96,6 +103,7 @@ def snapshot(last_result: dict | None = None) -> dict:
     snap["audio"] = _cached("audio", 3, _audio)
     if last_result is not None:
         snap["last_result"] = last_result
+    snap["local_time"] = clock()
     return {k: v for k, v in snap.items() if v not in (None, [], {})}
 
 

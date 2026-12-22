@@ -122,6 +122,8 @@ def lookup(text: str, limit: int = 8, kinds: tuple = ()) -> list[tuple[float, di
         known = [s for s in dict.fromkeys(said) if any(_same(s, o) for o in own | around)]
         used = sum(weight(s) for s in known) / (sum(weight(s) for s in dict.fromkeys(said)) or 1.0)
         score = 0.6 * name_hit / total + 0.4 * used
+        if any(len(option := set(_words(o))) > 1 and option <= set(_words(text)) for o in e.get("options") or []):
+            score = max(score, 0.95)  # one of its choices was said in full: "the frog deck boot screen"
         scored.append((round(score, 3), e))
     scored.sort(key=lambda row: (-row[0], row[1]["kind"] not in ("tab", "submenu"), len(row[1]["name"])))
     return scored[:limit]
@@ -139,6 +141,11 @@ def page_named(text: str, tab: str = "") -> dict | None:
             whole.append((len(own), e))
     if whole:
         return max(whole, key=lambda row: row[0])[1]
+    heard = re.findall(r"[a-z]+", text.lower())  # "this play settings": one name, heard as two words
+    split = [e for e in entries() if e["kind"] == "tab" and (not tab or e["tab"].lower() == tab.lower()) and " " not in e["name"] and len(e["name"]) > 5
+             and any(difflib.SequenceMatcher(None, a + b, e["name"].lower()).ratio() >= 0.79 for a, b in zip(heard, heard[1:]) if len(a) > 2 and len(b) > 2)]
+    if len(split) == 1:
+        return split[0]
     near = [(s, e) for s, e in lookup(text, 3, ("tab", "submenu")) if not tab or e["tab"].lower() == tab.lower()]
     return near[0][1] if near and near[0][0] >= 0.62 else None
 
@@ -252,6 +259,8 @@ def _apply_choice(snap: dict, section: str, change: str, value: str, goal: str =
         target = _pick_radio(goal or value, radios, value)
     if target is None:
         return False, f"I couldn't find “{value}” there."
+    if target is current and change not in ("different",) and not set(_words(str(current["label"]))) & set(_words(f"{value} {goal}")):
+        return False, f"I couldn't find “{value or goal}” there."  # what is set already is not what was asked for
     label = target.get("label") or value
     pending_download = (target.get("section") or "").lower().startswith("not downloaded")
     deadline = time.monotonic() + (10.0 if pending_download else 4.0)
@@ -400,7 +409,10 @@ def read(name: str) -> dict:
     """What a setting is set to. Opens its page to look and goes back to where Steam was."""
     if not steamdom.available():
         return {"ok": False, "outcome": "unavailable", "reason": "Steam's interface isn't reachable"}
-    hits = [e for _s, e in lookup(name, 10) if e["kind"] not in ("tab", "submenu", "button")]
+    found = [(s, e) for s, e in lookup(name, 10) if e["kind"] not in ("tab", "submenu", "button")]
+    if len(found) > 1 and found[0][0] >= 0.9 and found[0][0] - found[1][0] >= 0.3:
+        found = found[:1]  # asked for by its name
+    hits = [e for _s, e in found]
     if not hits:
         return {"ok": False, "reason": f"Steam has no setting called {name}"}
     entry = hits[0] if len(hits) == 1 else _picked(_choose(WHICH, name, hits, {}), hits)
@@ -433,7 +445,21 @@ _NEGATED = re.compile(r"\b(stop|don'?t|do not|no more|disable|off|without|never|
 _OPENS = re.compile(r"\W*(?:(?:please|can you|could you|just|uh+m?)\W+)*(?:open|show|go (?:back )?to|take me to|bring up|pull up)\b", re.I)
 
 
+def _each(goal: str) -> list[str]:
+    """"Pick the Hades startup movie and use it as the wake movie": one goal per setting, if every piece names its own."""
+    pieces = [p for p in re.split(r"\s*,?\s+and\s+(?:then\s+)?|\s*,\s+then\s+", goal) if p.strip()]
+    best = [next((e for s, e in lookup(p, 1) if s >= 0.75 and e["kind"] not in ("tab", "submenu")), None) for p in pieces]
+    if len(pieces) < 2 or None in best or len({(e["tab"], e["nested"], e["name"]) for e in best}) < len(pieces):
+        return [goal]
+    return pieces
+
+
 def change(goal: str) -> tuple[bool, str]:
+    done = [_change(g) for g in _each(goal)]
+    return all(ok for ok, _m in done), " ".join(m if m.endswith((".", "!", "?")) or len(done) == 1 else f"{m}." for _ok, m in done)
+
+
+def _change(goal: str) -> tuple[bool, str]:
     token = current_token()
     progress = current_progress()
     if not steamdom.available():
@@ -450,6 +476,9 @@ def change(goal: str) -> tuple[bool, str]:
 
     best = lookup(goal, 1)
     entry = best[0][1] if best and best[0][1]["kind"] == "submenu" and best[0][0] >= 0.9 else None
+    inside = [e for s, e in lookup(goal, 6) if entry and s >= 0.9 and e["kind"] == "toggle" and e["nested"] == entry["name"]]
+    if inside and not _OPENS.match(goal):
+        entry = None  # "enable the HTTP proxy": the switch on that page, not only the page
     if entry is None and _OPENS.match(goal) and not any(
             s >= 0.75 and e["kind"] not in ("tab", "submenu") for s, e in lookup(goal, 4)):
         entry = page_named(goal)
@@ -457,9 +486,12 @@ def change(goal: str) -> tuple[bool, str]:
         ok, message = open_page(entry["tab"], entry["nested"] or (entry["name"] if entry["kind"] == "submenu" else ""))
         return ok, f"{entry['name']} is open." if ok else message
     show(1, "Finding the setting…")
-    found = [(s, e) for s, e in lookup(goal, 14) if e["kind"] not in ("tab", "submenu")]
-    if len(found) > 1 and found[0][0] >= 0.9 and found[0][0] - found[1][0] >= 0.3:
+    found = [(1.0, inside[0])] if len(inside) == 1 and not _OPENS.match(goal) else \
+        [(s, e) for s, e in lookup(goal, 14) if e["kind"] not in ("tab", "submenu")]
+    if len(found) > 1 and found[0][0] >= 0.9 and (found[0][0] - found[1][0] >= 0.3 or found[0][0] >= 0.995 > found[1][0]):
         found = found[:1]  # said by its name: nothing else to choose from
+    if found and found[0][0] >= 0.8:  # what shares one word with a name said nearly in full only distracts
+        found = [(s, e) for s, e in found if s >= found[0][0] - 0.3]
     hits = [e for _s, e in found]
     extra = {"change": {"type": "string", "enum": CHANGES}, "value": {"type": "string"}}
     data = _choose(PICK, goal, hits, extra) if hits else {}
@@ -474,6 +506,9 @@ def change(goal: str) -> tuple[bool, str]:
     if entry is None:
         return False, "I couldn't find that in Steam's settings."
     how, value = str(data.get("change") or ""), str(data.get("value") or "").strip()
+    offers = [e for e in hits if value and value.lower() in {str(o).lower() for o in e.get("options") or []}]
+    if len(offers) == 1 and offers[0] is not entry and entry["kind"] != "choice":  # "Frog Deck" for a switch: the list that has it is meant
+        entry, how = offers[0], "set"
     if entry["kind"] == "toggle" and how == "on" and _NEGATED.search(goal) and not _NEGATED.search(entry["name"]):
         how = "off"  # "stop limiting my downloads", "don't include the Steam UI"
     log.info("steam setting: %r -> %s change=%s value=%r", goal, where(entry), how, value)
@@ -542,6 +577,8 @@ def _apply_item(item: dict, kind: str, how: str, value: str, goal: str, name: st
     if kind == "button" and (_FORBIDDEN.search(label) or _FORBIDDEN.search(item.get("label") or "")):
         return False, f"I won't press “{label}” by voice; please do that one yourself."
     if kind == "toggle":
+        if how == "set" and value.strip().lower() in ("on", "off", "yes", "no", "true", "false", "enabled", "disabled"):
+            how = "on" if value.strip().lower() in ("on", "yes", "true", "enabled") else "off"  # not a flip: it may be on already
         want = {"on": True, "off": False}.get(how, not item.get("on"))
         if bool(item.get("on")) == want:
             return True, f"{label} is already {'on' if want else 'off'}."

@@ -239,13 +239,19 @@ def _still_there(obs, label: str, at: tuple[float, float]) -> bool:
     return hit is not None and abs(hit.cx - at[0]) < 0.03 and abs(hit.cy - at[1]) < 0.03
 
 
+def _a_friend(args: dict, words: str):
+    from voicepilot.capabilities import needs
+
+    return needs.clicked(args, words)
+
+
 @tool("ui_click", "input", "Click something on screen with the mouse: a button, link, banner option, close "
       "button, menu item or field. target = its visible text, such as a button's label, or a "
       "short description for an icon ('the X in the top right of the popup'). expect = text that should appear "
       "after the click, if you know it. It looks again afterwards and reports whether the screen changed; "
       "if nothing changed it tries the next match.",
       {"target": {"type": "string"}, "expect": {"type": "string"}, "button": {"type": "string"}}, ["target"],
-     traits=("screen",))
+     traits=("screen",), open=_a_friend)
 def ui_click(target: str, expect: str = "", button: str = "left") -> dict:
     from voicepilot.control.uinput import devices
     from voicepilot.perceive import fresh, ocr

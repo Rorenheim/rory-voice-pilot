@@ -20,10 +20,12 @@ _SHOW = re.compile(r"^\W*(?:please\s+)?(?:show|open|display|bring up|pull up|put
                    r"(?:(?:my|the)\s+)?(?:(?P<title1>.*?)\s+notes?|notes?\s+(?:about|for|called|named|on)\s+"
                    r"(?P<title2>.+?)|note)\W*$", re.I)
 _HIDE = re.compile(r"^\W*(?:please\s+)?(?:hide|close|dismiss|remove|clear|get rid of|take down|put away)\s+"
-                   r"(?:the\s+|my\s+|this\s+|that\s+)?(?:\w+\s+)?note(?:\s+card)?\W*$", re.I)
+                   r"(?:the\s+|my\s+|this\s+|that\s+)?(?:\w+\s+)?note(?:\s+card)?\W*$|"
+                   r"^\W*(?:please\s+)?take\s+(?:the\s+|my\s+|this\s+|that\s+)?(?:\w+\s+)?note\s+(?:off|away|down)\b.*$", re.I)
 _PAGE = re.compile(r"^\W*(?P<dir>next|previous|prev|last|back)\s+page\W*$", re.I)
-_LIST = re.compile(r"^\W*(?:list|show|read)\s+(?:me\s+)?(?:all\s+)?(?:of\s+)?my\s+notes\W*$|"
-                   r"^\W*what notes do i have\W*$", re.I)
+_LIST = re.compile(r"^\W*(?:please\s+|can you\s+|could you\s+)*(?:list|show|read|check|open|display|see|find)\s+(?:me\s+)?(?:all\s+)?(?:of\s+)?"
+                   r"(?:(?:my|the)\s+)?(?:existing\s+|saved\s+)?notes(?:\s+on (?:the )?screen)?\W*$|"
+                   r"^\W*(?:what(?:'s| is| are)?(?: in)? (?:my )?notes(?: do i have)?|do i have (?:any )?notes|which notes do i have)\W*$", re.I)
 
 
 _REMINDERS = re.compile(r"^\W*(what(?:'s| is| are)? (are )?my reminders|what reminders (do )?i have|"
@@ -122,7 +124,7 @@ def handle(text: str) -> str | None:
     if _HIDE.search(text):
         return "Note hidden." if notes.hide() else "No note is on screen."
     if _LIST.search(text):
-        found = notes.all_notes()
+        found = notes.show_list()
         if not found:
             return "You have no notes yet. Say “take a note” and what to write."
         titles = [n["title"] for n in found[:6]]

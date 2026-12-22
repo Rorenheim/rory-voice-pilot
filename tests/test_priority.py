@@ -170,6 +170,100 @@ class PlannedValuesTest(unittest.TestCase):
         self.assertEqual(priority.settle(click, ["click on Skip"], tools, STEAM, "click on Skip"), click)
         self.assertEqual(priority.settle(click, ["open the display settings"], tools, GAME, "open the display settings"), click)
 
+    def test_what_is_named_outright_wins(self):
+        tools = list(capabilities.CAPS.values())
+        page = lambda *p: ("steam_page", dict(zip(("page", "tab", "submenu"), p)))  # noqa: E731
+        change = lambda text: ("steam_setting", {"change": text})  # noqa: E731
+        for snap, planned, text, want in (
+                (STEAM, ("steam_setting_value", {"setting": "audio"}), "check Audio", page("settings", "audio")),
+                (STEAM, ("steam_back", {}), "then go back to Display", page("settings", "display")),
+                (STEAM, ("steam_back", {}), "go back", ("steam_back", {})),
+                (STEAM, ("steam_setting_value", {"setting": "x"}), "then library settings", page("settings", "library")),
+                (STEAM, ("steam_side_menu", {"menu": "quick_access"}), "then settings", page("settings")),
+                (STEAM, ("window_focus", {"name": "Steam"}), "open the store", page("store")),
+                (STEAM, ("steam_state", {}), "never dim the display", change("never dim the display")),
+                (STEAM, ("steam_state", {}), "is the display dimmed", ("steam_state", {})),
+                (STEAM, ("power", {"action": "sleep", "when": "in 2 hours"}), "set sleep to 2 hours", change("set sleep to 2 hours")),
+                (STEAM, ("power", {"action": "sleep", "when": "in 2 hours"}), "go to sleep in 2 hours", ("power", {"action": "sleep", "when": "in 2 hours"})),
+                (STEAM, ("display_tune", {"setting": "night_mode", "value": "15"}), "the dimming to 15 minutes", change("the dimming to 15 minutes")),
+                (STEAM, ("display_tune", {"setting": "night_mode", "value": "0"}), "stop forcing composition", ("display_tune", {"setting": "composite", "value": "off"})),
+                (STEAM, ("display_tune", {"setting": "night_mode", "value": "50"}), "make it warmer", ("display_tune", {"setting": "night_mode", "value": "50"})),
+                (STEAM, ("display_tune", {"setting": "hdr", "value": "mura_correction=false"}), "set hdr mura correction to false",
+                 ("display_option", {"action": "set", "name": "hdr_mura_correction", "value": "false"})),
+                (GAME, ("game_setting", {"setting": "fps_limit", "value": "120"}), "cap it at 120", ("display_tune", {"setting": "fps_limit", "value": "120"})),
+                (GAME, ("game_setting", {"setting": "fps limit", "value": "120"}), "cap the fps at 120 in the game", ("game_setting", {"setting": "fps limit", "value": "120"})),
+                (GAME, ("game_launch", {"game": "Cuphead"}), "switch to the game", ("window_focus", {"name": "Cuphead"})),
+                (STEAM, ("steam_notifications", {}), "show me my notifications", ("steam_side_menu", {"menu": "quick_access", "tab": "notifications"})),
+                ({**GAME, "focused": {"app": "Steam"}}, ("game_menu", {"action": "open"}), "take me back to the game", ("window_focus", {"name": "Cuphead"})),
+                (GAME, ("game_menu", {"action": "open"}), "open the game's menu", ("game_menu", {"action": "open"})),
+                (STEAM, ("audio_mute", {"mute": False, "app": "Steam"}), "turn on mono audio", change("turn on mono audio")),
+                (STEAM, ("audio_mute", {"mute": True}), "mute the sound", ("audio_mute", {"mute": True})),
+                (STEAM, ("steam_back", {}), "then back to the bluetooth settings", page("settings", "bluetooth")),
+                (STEAM, page("settings", "game recording"), "show my recordings and screenshots", page("media")),
+                (STEAM, page("settings", "game recording"), "open the settings for recordings", page("settings", "game recording")),
+                (GAME, ("steam_notifications", {}), "show me my friends list", page("friends")),
+                (GAME, ("steam_friends", {}), "show me which friends are online", ("steam_friends", {})),
+                (STEAM, ("steam_notifications", {}), "do I have notifications", ("steam_notifications", {}))):
+            with self.subTest(text):
+                self.assertEqual(priority.settle([planned], [text], tools, snap, text), [want])
+        request = "go to internet and open other network"
+        self.assertEqual(priority.settle([page("settings", "internet")], ["go to internet"], tools, STEAM, request),
+                         [page("settings", "internet", "Other network...")])
+
+    def test_never_can_be_an_order(self):
+        for text, want in (("never dim the display", True), ("the dimming to 15 minutes", True), ("never restart my games without asking", False),
+                           ("go to sleep in 2 hours", False), ("always check the logs first", False)):
+            self.assertEqual(priority.ordered(text), want, text)
+        self.assertIn("steam_setting", [t.name for t in steps.allowed_tools("never dim the display", {})])
+        self.assertNotIn("steam_setting", [t.name for t in steps.allowed_tools("never restart PipeWire when Deadlock has no sound", {})])
+        planned = [("steam_setting", {"change": "the dimming to 15 minutes"})]
+        with mock.patch.object(steps.llm, "json_call", side_effect=AssertionError("asked a model")):
+            self.assertEqual(steps._not_asked_for("set sleep to 2 hours and the dimming to 15 minutes", planned), [])
+
+    def test_show_can_be_a_switch(self):
+        tools = list(capabilities.CAPS.values())
+        look = [("steam_setting_value", {"setting": "x"})]
+        text = "show download rates in bits per second"
+        self.assertEqual(priority.settle(look, [text], tools, STEAM, text), [("steam_setting", {"change": text})])
+        for text in ("show me the download speed limit", "show the sleep time"):
+            self.assertEqual(priority.settle(look, [text], tools, STEAM, text), look)
+
+    def test_the_level_that_was_said(self):
+        level = lambda value, text: capabilities._said_number({"setting": "overlay", "value": value}, text)["value"]  # noqa: E731
+        self.assertEqual(level("hidden", "show the performance overlay on level 2"), "2")
+        self.assertEqual(level("hidden", "hide the level 2 overlay"), "hidden")
+
+    def test_fake_hdr_is_no_stand_in(self):
+        planned = [("display_tune", {"setting": "fake_hdr", "value": "on"})]
+        with mock.patch.object(steps.llm, "json_call", return_value={"asked": [False]}):
+            self.assertEqual(steps._not_asked_for("turn on ray tracing in the Steam settings", planned), planned)
+            self.assertEqual(steps._not_asked_for("turn on fake hdr", planned), [])
+
+    def test_set_to_on_is_no_flip(self):
+        from voicepilot.skills import steam_settings
+
+        with mock.patch.object(steam_settings.steamdom, "act", side_effect=AssertionError("flipped")):
+            ok, said = steam_settings._apply_item({"id": 1, "label": "Mono Audio", "on": True}, "toggle", "set", "on", "x")
+        self.assertTrue(ok)
+        self.assertIn("already on", said)
+
+    def test_two_settings_in_one_breath(self):
+        from voicepilot.skills import steam_settings
+
+        self.assertEqual(steam_settings._each("pick the Hades startup movie and use it as the wake movie"),
+                         ["pick the Hades startup movie", "use it as the wake movie"])
+        self.assertEqual(steam_settings._each("friends and chat sounds off"), ["friends and chat sounds off"])
+        self.assertEqual(steam_settings.page_named("open this play settings")["name"], "Display")
+        self.assertEqual(steam_settings.page_named("open the remote play settings")["name"], "Remote Play")
+
+    def test_work_on_the_screen_with_a_tool_of_its_own(self):
+        from voicepilot.capabilities import needs
+
+        with mock.patch("voicepilot.skills.games.installed", lambda: [{"name": "Hades"}, {"name": "Cuphead"}]):
+            self.assertEqual(needs.on_screen({}, "delete the last word"), ("type_text", {"mode": "delete_word"}))
+            self.assertEqual(needs.on_screen({}, "open the controller layout for Hades"), ("steam_page", {"page": "game", "game": "Hades", "section": "controller"}))
+            self.assertIsNone(needs.on_screen({}, "press the last button"))
+
     def test_the_tv_cannot_do_it_is_the_end_of_it(self):
         job = SimpleNamespace(snap=STEAM, outcomes=[])
         o = {"tool": "display_tune", "args": {}, "ok": False, "result": {"ok": False, "outcome": "unavailable", "reason": "no VRR"}}

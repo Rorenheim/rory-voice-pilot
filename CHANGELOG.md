@@ -1,5 +1,28 @@
 # Changelog
 
+## 7.2.1 (2026-12-23)
+
+- "What time is it" and "what day is it" work: Rory now knows the local date and time
+- "What notes do I have" reads your notes out and shows the list on screen. "Show me my ... note" puts that note on screen until you hide it, also when an app is in front
+- Notes are found by words in their text too, not only by their title
+- "Open my friends list and click on ..." works with the local model
+- A question such as "is VRR on?" no longer changes the setting it asks about
+- "Turn off vsync in the game" changes the game's own setting instead of variable refresh rate
+- "Show me my screenshots" opens Steam's media page
+- "Show me my downloads" opens the downloads page, "find ... in my library" opens that game, and "turn on the performance overlay" works
+- When the words name a Steam page or setting outright, Rory follows them: "never dim the display", "set sleep to 2 hours and the dimming to 15 minutes", "go to the library, then settings, then library settings", "check Audio, then go back to Display"
+- Two settings in one sentence are both changed, such as "pick the Hades startup movie and use it as the wake movie"
+- "Set ... to on" no longer turns off a Steam switch that was already on
+- "Stop forcing composition" no longer changes night mode, and "take me back to the game" brings the running game to the front instead of starting it again
+- "Show me my notifications" opens them, and "open the controller layout for ..." opens that game's layout, also when it isn't running
+- Steam settings are matched more exactly by their full name, and Rory no longer reports success for a setting that did not change
+
+**Known limits**
+
+- Vague requests still often go wrong; nothing in this release changes that
+- Rare wordings of Steam settings can still fail
+- The two progress pill tests named under 7.0.0 still fail on PCs with the desktop packages installed
+
 ## 7.2.0 (2026-12-22)
 
 - "Take a screenshot" in Game Mode takes one the way Steam does: it lands in Steam's own screenshots, under the game or app on screen. On the desktop it still saves a file in Pictures

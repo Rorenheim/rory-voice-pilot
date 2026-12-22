@@ -11,6 +11,7 @@ from voicepilot.agent import store
 
 _FILLER = {"my", "the", "a", "an", "note", "notes", "show", "open", "display", "put", "up", "on", "screen",
            "please", "me", "for", "about", "of", "to", "in", "from", "that", "this", "with", "called", "named"}
+_NEWEST = {"last", "latest", "newest", "recent", "just", "it", "one", "saved", "made", "took", "new"}
 _shown: dict = {"id": None}
 
 
@@ -49,14 +50,13 @@ def find(title: str) -> dict | None:
     if not rows:
         return None
     want = _tokens(title)
-    if not want:
+    if not want or want <= _NEWEST:
         return _row(rows[0])
     best, best_score = None, 0
     for r in rows:
         title_words, scope_words = _tokens(r["title"]), _tokens(r["scope"])
         score = 3 * len(want & title_words) + 2 * len(want & scope_words)
-        if score == 0 and want & _tokens(r["body"]):
-            score = 1
+        score += len(want & _tokens(r["body"]))
         if score > best_score:
             best, best_score = r, score
     return _row(best)
@@ -119,6 +119,17 @@ def show(note_id: int) -> dict | None:
     _shown["id"] = note["id"]
     client.show_note(note["title"], note["body"])
     return note
+
+
+def show_list(query: str = "") -> list[dict]:
+    """A card with the titles of all notes, or of those about something."""
+    from voicepilot.hud import client
+
+    found = all_notes(query)
+    if found:
+        _shown["id"] = 0  # a card that is no single note
+        client.show_note("Your notes", "\n".join(f"• {n['title']}" for n in found[:12]))
+    return found
 
 
 def hide() -> bool:

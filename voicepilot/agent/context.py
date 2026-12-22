@@ -141,7 +141,10 @@ _TEACH = re.compile(r"^\W*(please )?(remember( that)?|from now on|always|never|d
                     r"i prefer|next time|in (the )?future)\b", re.I)
 
 
+_SET_IT = re.compile(r"\b(set|turn|switch|change) (it|that|this) (to|on|off)\b", re.I)  # that is to be done now
+
+
 def is_teaching(text: str) -> bool:
-    return bool(_TEACH.search(text or ""))
+    return bool(_TEACH.search(text or "")) and not _SET_IT.search(text)
 
 

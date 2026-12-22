@@ -38,7 +38,7 @@ Your own tools appear under "plugins" on your PC ([write-a-tool.md](write-a-tool
 | `game_profile` | changes; only looks for: list | Settings one game always gets while it runs: fps_limit (Game Mode), hdr, output (sound device). Set when it starts, put back when it ends. No game = the running one. (What is set right now: display_state.) |
 | `game_progress` | looks | The user's own progress in a game: hours played, last played, achievements. |
 | `game_rebind` | changes | Change a key or button binding in a game. goal = e.g. 'bind jump to B'. |
-| `game_setting` | changes | Change a setting inside a game (graphics, resolution, in-game audio, fps...). |
+| `game_setting` | changes | Change a setting inside a game (graphics, vsync, resolution, in-game audio, fps...). |
 | `games_list` | looks | The user's games by name: which = installed, recent (last played), unplayed, biggest (by disk space), running, all (the whole library), or suggest = up to three to play now, with the reason ('what should I play'); max_hours = only games that can be finished in that time. |
 
 ## steam
@@ -58,10 +58,10 @@ Your own tools appear under "plugins" on your PC ([write-a-tool.md](write-a-tool
 | `steam_install` | asks | Open Steam's install dialog for a game the user owns. |
 | `steam_invite` | asks | Invite a Steam friend to the running game. |
 | `steam_launch_options` | changes | Set a game's launch options ('' clears them). |
-| `steam_library_view` | looks | Show part of the library: show = all games, installed, favorites, collections, great on deck, non-steam, or the name of a collection. |
+| `steam_library_view` | looks | Show part of the library (screenshots and recordings: steam_page media): show = all games, installed, favorites, collections, great on deck, non-steam, or the name of a collection. |
 | `steam_message` | asks | Send a Steam chat message to a friend. |
 | `steam_notifications` | looks | What the notifications in Steam say. |
-| `steam_page` | looks | Open a page of Steam. For settings: tab = one of the settings tabs, submenu = a page on that tab, by name. For a game's own page in Steam: game, section. |
+| `steam_page` | looks | Open a page of Steam. For settings: tab = one of the settings tabs, submenu = a page on that tab, by name. media = the user's screenshots and recordings. For a game's own page in Steam: game, section. |
 | `steam_proton` | changes | Choose the Proton version (compatibility tool) a game runs with, e.g. 'Proton Experimental' or 'GE-Proton'. version 'default' = Steam's choice. (Which one it uses now: game_details.) |
 | `steam_search` | looks | Search Steam for games by words: in the library or in the store. |
 | `steam_setting` | changes | Change one of Steam's own settings, in words: startup movie, Reduce Motion, UI sounds, screensaver, sleep time, download limits, notifications, controller rumble, game recording, language... It opens the right page itself. (Volume: audio_volume. HDR, night mode, fps limit: display_tune.) |
@@ -114,7 +114,7 @@ Your own tools appear under "plugins" on your PC ([write-a-tool.md](write-a-tool
 
 | Tool | Permission | What it does |
 |---|---|---|
-| `note` | changes; only looks for: list, show; asks for: delete | Notes: create (title, text), append (title, text), show on screen (title), hide, list (query in text), delete (title). |
+| `note` | changes; only looks for: list, show; asks for: delete | Notes: create (title, text), append (title, text), show on screen (title; empty = the newest, "all" = the list), hide (take it off the screen), list (tells which there are; query in text), delete (title). |
 | `reminder` | changes; only looks for: list | Reminders and timers, only for "remind me", "wake me" or a timer ("take a note" is note): set (text, when as said), list, cancel (text = words in it). |
 
 ## audio
@@ -132,10 +132,10 @@ Your own tools appear under "plugins" on your PC ([write-a-tool.md](write-a-tool
 
 | Tool | Permission | What it does |
 |---|---|---|
-| `display_option` | changes; only looks for: list | Gamescope's own technical options by name, for what display_tune doesn't have: list them, or set one. |
+| `display_option` | changes; only looks for: list | Gamescope's own technical options by name, for what display_tune doesn't have: list them, or set one ("the gamescope option X"). |
 | `display_set` | changes | Change the screen: resolution ('1080p', '4k', '2560x1440'), refresh (Hz), hdr (turn HDR on or off), scale (desktop only). |
-| `display_state` | looks | Read the screen: about = picture (resolution, refresh rate, HDR, VRR, FPS limit, night mode and every other picture option), modes (what the screen can do), hdr (brightness and support), performance (fps), effects (ReShade), app (what is in front). |
-| `display_tune` | changes | Picture options: hdr (on/off), and in Game Mode fps_limit (0 = none), vrr, night_mode (0-100), brightness (%), low_latency, tearing, scaling (fsr, nis, sgsr, linear, nearest, pixel), sharpness (0-20, 0 = sharpest), vibrance (0-100), underscan (0-50, when a TV cuts off the edges), fake_hdr (on/off: HDR look for SDR games), sdr_brightness (nits, in HDR), blur, composite (on/off: force compositing), reshade (an effect's name or off), overlay (performance overlay, 0 = off to 4). |
+| `display_state` | looks | What the screen is set to right now ("is VRR on", "is there an fps limit"): about = picture (resolution, refresh rate, HDR, VRR, FPS limit, night mode and every other picture option), modes (what the screen can do), hdr (brightness and support), performance (fps), effects (ReShade), app (what is in front). |
+| `display_tune` | changes | Picture options: hdr (on/off), and in Game Mode fps_limit (0 = none), vrr (variable refresh rate; a game's vsync is game_setting), night_mode (0-100), brightness (%), low_latency, tearing, scaling (fsr, nis, sgsr, linear, nearest, pixel), sharpness (0-20, 0 = sharpest), vibrance (0-100), underscan (0-50, when a TV cuts off the edges), fake_hdr (on/off: HDR look for SDR games), sdr_brightness (nits, in HDR), blur, composite (on = force composition, off = stop forcing it), reshade (an effect's name or off), overlay (performance overlay: 0 = hidden, to 4 = everything). |
 | `screenshot` | changes | Take a screenshot: in Game Mode Steam's own, on the desktop a file in Pictures. |
 
 ## system

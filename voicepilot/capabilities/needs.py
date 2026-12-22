@@ -59,6 +59,63 @@ def friend(args, words):
     return _friend(args, words)
 
 
+def on_screen(args, words):
+    """Work on the screen that has a tool of its own."""
+    from voicepilot.skills import games
+
+    if re.search(r"\b(?:delete|erase|remove|take out|scratch)\s+(?:the|that|my)?\s*last word\b", words, re.I):
+        return "type_text", {"mode": "delete_word"}
+    if re.search(r"\b(?:open|show|go to|pull up|bring up)\b.*\b(?:controller|button|gamepad)\s+(?:layout|configuration|settings)\b", words, re.I):
+        fit = named([g["name"] for g in games.installed()], words)
+        if len(fit) == 1:
+            return "steam_page", {"page": "game", "game": fit[0], "section": "controller"}
+    return None
+
+
+def clicked(args, words):
+    """"Click on Alex" in Game Mode: a friend is opened by name, whether or not the list is on screen yet."""
+    from voicepilot import capabilities
+
+    direct = on_screen(args, words)
+    if direct is not None:
+        return direct
+
+    said = tokens(args.get("target"))
+    if not said or capabilities._session() != "gamescope":
+        return None
+    rows = _call("steam_list_friends", online_only=False).get("friends") or []
+    fit = [str(f.get("name")) for f in rows if isinstance(f, dict) and tokens(f.get("name")) == said]
+    if len(fit) == 1:
+        return "steam_friend", {"friend": fit[0]}
+    from voicepilot.skills import steam_settings
+
+    # "the advanced controller settings": a page of the settings whose tab the user named as well
+    pages = [e for e in steam_settings.entries() if e["kind"] == "submenu" and tokens(e["name"]) == said
+             and tokens(e["tab"]) <= tokens(words)]
+    return ("steam_page", {"page": "settings", "tab": pages[0]["tab"].lower(), "submenu": pages[0]["name"]}) if len(pages) == 1 else None
+
+
+def library_part(args, words):
+    """Screenshots and recordings have a page of their own; they are no part of the library."""
+    from voicepilot.skills import games
+
+    show = str(args.get("show") or "")
+    if tokens(f"{show} {words}") & {"screenshots", "screenshot", "recordings", "media"}:
+        return "steam_page", {"page": "media"}
+    game = [g["name"] for g in games.installed() if tokens(g["name"]) and tokens(g["name"]) == tokens(show)]
+    return ("steam_page", {"page": "game", "game": game[0]}) if len(game) == 1 else None  # "find Hades in my library"
+
+
+def store(args, words):
+    """"The page of Hades" is its page in the library when it is installed; the store is for buying and prices."""
+    from voicepilot.skills import games
+
+    if not args.get("game") or tokens(words) & {"store", "shop", "price", "cost", "costs", "buy", "much", "cheaper", "sale", "wishlist"}:
+        return None
+    fit = named([g["name"] for g in games.installed()], str(args["game"]))
+    return ("steam_page", {"page": "game", "game": fit[0]}) if len(fit) == 1 else None
+
+
 def message(args, words):
     who = args.get("friend") or args.get("contact") or "them"
     return _friend(args, words) if "friend" in args and _friend(args, words) else \
@@ -133,6 +190,8 @@ def bluetooth(args, words):
 
 def pause(args, words):
     """Music plays and something downloads: "pause it" can be either."""
+    if args.get("action") == "list" and not args.get("game") and re.match(r"\W*(?:show(?: me)?|open|pull up|bring up|go to)\b", words, re.I):
+        return "steam_page", {"page": "downloads"}  # to see them, not to be told
     if args.get("action") != "pause" or args.get("game") or args.get("player"):
         return None
     plays = _call("media_control", action="playing")

@@ -50,13 +50,18 @@ def notes_list(query: str = "") -> dict:
 
 
 @tool("notes_show", "notes", "Show a note on screen as a card over everything, game included; it stays until "
-      "hidden. title = which note (loose match; empty = the newest).", {"title": {"type": "string"}}, [])
+      "hidden. title = which note (loose match; empty = the newest, \"all\" = the list of all notes).", {"title": {"type": "string"}}, [])
 def notes_show(title: str = "") -> dict:
+    if title.strip().lower() in ("all", "all notes", "list", "notes"):
+        found = notes.show_list()
+        return {"ok": bool(found), "shown": "your notes", "titles": [n["title"] for n in found[:12]], "verified": bool(found),
+                **({} if found else {"error": "no notes yet"})}
     note = notes.find(title)
     if note is None:
-        return {"ok": False, "error": "no notes yet" if not title else f"no note matches {title!r}"}
+        there = [n["title"] for n in notes.all_notes()[:8]]
+        return {"ok": False, "error": f"no note matches {title!r}; the notes are: {', '.join(there)}" if there else "no notes yet"}
     notes.show(note["id"])
-    return {"ok": True, "shown": note["title"], "verified": True}
+    return {"ok": True, "shown": note["title"], "body": note["body"][:400], "verified": True}
 
 
 @tool("notes_hide", "notes", "Take the note card off the screen.")

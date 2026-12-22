@@ -592,7 +592,7 @@ class GameModeWorld(SimWorld):
 
         snap = {"session": "gamescope", "focused": {"app": self.focused}, "steam_page": state._steam_page(),
                 "running_game": self.running or None,
-                "audio": {"output": self.sink, "volume": f"{self.volume}%", "muted": self.muted}}
+                "audio": {"output": self.sink, "volume": f"{self.volume}%", "muted": self.muted}, "local_time": state.clock()}
         return {k: v for k, v in snap.items() if v}
 
     def __enter__(self):

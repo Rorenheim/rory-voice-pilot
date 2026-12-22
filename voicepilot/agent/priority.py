@@ -204,18 +204,129 @@ def hint(text: str, tools: list, snap: dict, outcomes: list = ()) -> str:
 _JUST_SETTINGS = re.compile(r"^\W*(?:\w+\W+){0,4}?(?:open|go(?: back)? to|show|bring up|take me to|pull up|into)\W+(?:(?:the|my|me|steam|steam's)\W+)*settings\W*$", re.I)
 
 
+_LEAD = r"^\W*(?:(?:and|then|now|please|just|can you|could you|uh+m?)\W+)*"
+_GO = r"(?:open|(?:go )?back to|go to|take me back to|show|bring up|take me to|pull up|check|head to|jump to|switch to|get (?:me )?(?:in)?to)\W+"
+_PAGES = ("home", "library", "store", "wishlist", "downloads", "friends", "media", "news", "profile")
+
+
+def asked_page(text: str) -> dict | None:
+    """The page of Steam these words ask for and nothing else: "go back to Display", "then library settings", "open the
+    store". One more word that isn't its name, and it is the planner's business."""
+    from voicepilot.skills import steam_settings as catalog
+
+    lead = re.match(_LEAD + f"({_GO})?" + r"(?:(?:up|the|my|me|steam|steam's)\W+)*", text or "", re.I)
+    rest = (text or "")[lead.end():].strip(" .,!?")
+    name = re.sub(r"\W*\b(?:settings?|page|menu|tab)$", "", rest, flags=re.I)
+    settings = bool(re.search(r"\bsettings?$", rest, re.I))
+    if not lead.group(1) and not settings:
+        return None
+    if not name:
+        return {"page": "settings"} if settings else None
+    if not settings and name.lower() in _PAGES:
+        return {"page": name.lower()}
+    said = catalog._words(name)
+    fit = [e for e in catalog.entries() if e["kind"] in ("tab", "submenu") and catalog._words(e["name"]) == said]
+    fit = [e for e in fit if e["kind"] == "tab"] or fit
+    if len(fit) != 1:
+        return None
+    out = {"page": "settings", "tab": fit[0]["tab"].lower()}
+    return out if fit[0]["kind"] == "tab" else {**out, "submenu": fit[0]["name"]}
+
+
+_LASTS = re.compile(r"\bto (?:about |around )?(?:\d+|an?|one|two|three|five|ten|fifteen|twenty|thirty|half an) (?:min|hour|sec)", re.I)  # "to 2 hours", not "in 2 hours"
+_CAP = re.compile(r"\b(?:cap|limit)\w*\b.*?\b(\d{2,3})\b|\b(\d{2,3}) ?fps\b", re.I)
+
+
+_TO_GAME = re.compile(_LEAD + r"(?:switch|go|take me|bring me|get me|get|jump)\W+(?:back )?(?:in)?to (?:the|my) game\W*$", re.I)
+
+
+def _in_game_mode(name: str, args: dict, text: str, snap: dict, names: set) -> tuple:
+    """What the words say about the TV itself, with a game in front or not."""
+    if name == "display_tune":
+        setting, value = str(args.get("setting") or ""), str(args.get("value") or "")
+        if "=" in value and "display_option" in names:  # hdr, "mura_correction=false": an option with a longer name
+            more, _, value = value.partition("=")
+            return "display_option", {"action": "set", "name": f"{setting}_{more.strip()}", "value": value.strip()}
+        if setting != "composite" and re.search(r"\bcomposit(?:e|ion|ing)\b", text, re.I):
+            return name, {"setting": "composite", "value": "off" if re.search(r"\b(stop|don'?t|no|off|disable|without)\b", text, re.I) else "on"}
+    if name in ("game_controls", "ui_click", "screen_task"):
+        from voicepilot.capabilities import needs
+
+        return needs.on_screen(args, text) or (name, args)
+    running = str(snap.get("running_game") or "")
+    if running and "window_focus" in names and name != "window_focus" and _TO_GAME.search(text) and front(snap) != "game":
+        return "window_focus", {"name": running}
+    if name == "game_launch" and running and _words(str(args.get("game"))) == _words(running) and "window_focus" in names \
+            and re.search(r"\b(switch|back|go|return|show|bring)\b", text, re.I) and not re.search(r"\b(re)?(start|launch)", text, re.I):
+        return "window_focus", {"name": running}  # it runs already: to the front, not started again
+    cap = _CAP.search(f"{text} ")
+    if name == "game_setting" and cap and "display_tune" in names and _named(text, {}) != "game" \
+            and re.search(r"fps|frame|cap", f"{args.get('setting')} {text}", re.I):
+        return "display_tune", {"setting": "fps_limit", "value": cap.group(1) or cap.group(2)}
+    if name in ("steam_friends", "steam_notifications", "steam_side_menu") and "steam_page" in names \
+            and re.match(_LEAD + r"(?:open|show|pull up|bring up)\W+(?:(?:me|up|the|my|steam)\W+)*friends?(?: list)?\W*$", text, re.I):
+        return "steam_page", {"page": "friends"}
+    if name == "steam_notifications" and "steam_side_menu" in names and re.match(_LEAD + r"(?:open|show|pull up|bring up)\b.*\bnotif", text, re.I):
+        return "steam_side_menu", {"menu": "quick_access", "tab": "notifications"}  # to see them, not to be told
+    return name, args
+
+
+def ordered(text: str) -> bool:
+    """The words set one of Steam's own settings, by its name: "never dim the display", "set sleep to 2 hours"."""
+    from voicepilot.skills import steam_settings as catalog
+
+    best = catalog.lookup(text, 1)
+    if not best or best[0][1]["kind"] in ("tab", "submenu"):
+        return False
+    if _LASTS.search(text) and best[0][0] >= 0.6 and best[0][1]["name"].endswith("after"):
+        return True  # "the dimming to 15 minutes": only a setting that takes a time can be meant
+    if best[0][1]["kind"] == "toggle" and re.match(_LEAD + r"(?:show|display|hide)\b(?!\W+me\b)", text, re.I):
+        own = [w for w in catalog._content(best[0][1]["name"]) if w not in ("display", "show")]  # "show download rates in bits per second" is that switch
+        return len(own) > 2 and all(any(catalog._same(w, s) for s in catalog._words(text)) for w in own)
+    return best[0][0] >= 0.9 and bool(_SETS.search(text)) and bool(settings_named(text))
+
+
+def _in_steam(name: str, args: dict, text: str, names: set, reads: bool, domain: str = "") -> tuple:
+    """A page or a setting of Steam that is named outright."""
+    if name == "steam_page" and args.get("page") == "settings" and not re.search(r"\b(settings?|options?|menu|tab)\b", text, re.I) \
+            and re.match(_LEAD + _GO, text, re.I) and re.search(r"\b(screenshots|recordings|clips)\b", text, re.I):
+        return "steam_page", {"page": "media"}  # the pictures themselves, not what is set about them
+    page = asked_page(text)
+    if page is not None and (name in _ON_THE_WAY - {"steam_side_menu"} or name in ("steam_setting_value", "steam_back", "steam_state")
+                             or name == "steam_side_menu" and page["page"] == "settings" and re.search(r"\bsettings?\b", text, re.I)):
+        return "steam_page", page
+    if "steam_setting" in names and not name.startswith("steam_setting"):
+        if (reads and name != "steam_setting_value" or domain == "audio" or name in _ON_THE_WAY or name in ("power", "display_tune") and _LASTS.search(text)) and ordered(text):
+            return "steam_setting", {"change": text}
+    return name, args
+
+
 def settle(steps: list, words: list[str], tools: list, snap: dict, request: str) -> list:
     """Where the words leave no choice, the step follows them: a settings page that is asked for by its name gets
     opened, and a value that is to be set gets set. Everything else stays the planner's decision."""
     names = {t.name for t in tools}
+    by_name = {t.name: t for t in tools}
+    if snap.get("session") == "gamescope":
+        for i, ((name, args), text) in enumerate(zip(steps, words)):
+            new = _in_game_mode(name, args, text or request, snap, names)
+            if new != (name, args):
+                log.info("priority: %s became %s for %r", name, new, text)
+                steps = [*steps[:i], new, *steps[i + 1:]]
     if "steam_page" not in names or _place(request, snap) == "game" and _named(request, snap) != "steam":
         return steps
     out = []
     for (name, args), text in zip(steps, words):
-        new = (name, args)
+        new = _in_steam(name, args, text or "", names, name in by_name and by_name[name].only_reads(args),
+                        by_name[name].domain if name in by_name else "")
+        if new != (name, args):
+            log.info("priority: %s became %s for %r", name, new, text)
+            out.append(new)
+            continue
         page = _catalog(text).get("steam_page") if text and re.search(r"\bsettings?\b", text, re.I) else None
         if name.startswith("steam_setting"):
-            if name == "steam_setting_value" and (_SETS.search(text or "") or text and _SETS.search(request)) \
+            if name == "steam_setting_value" and "steam_setting" in names and ordered(text or ""):
+                new = ("steam_setting", {"change": text})
+            elif name == "steam_setting_value" and (_SETS.search(text or "") or text and _SETS.search(request)) \
                     and "steam_setting" in names and settings_named(text):
                 new = ("steam_setting", {"change": text})
         elif name == "display_tune" and text and "steam_setting" in names and settings_named(text) \
@@ -231,7 +342,20 @@ def settle(steps: list, words: list[str], tools: list, snap: dict, request: str)
         if new != (name, args):
             log.info("priority: %s became %s for %r", name, new, text)
         out.append(new)
-    return out
+    return _with_submenu(out, request)
+
+
+def _with_submenu(steps: list, request: str) -> list:
+    """"Go to internet and open other network": the page inside the tab is part of what was asked."""
+    from voicepilot.skills import steam_settings as catalog
+
+    said = set(catalog._words(request))
+    inner = [e for e in catalog.entries() if e["kind"] == "submenu" and len(own := set(catalog._words(e["name"]))) > 1 and own <= said]
+    if len(inner) != 1 or not _OPEN.search(request) or any(a.get("submenu") for _n, a in steps):
+        return steps
+    tab = inner[0]["tab"].lower()
+    at = [i for i, (n, a) in enumerate(steps) if n == "steam_page" and a.get("page") == "settings" and a.get("tab") == tab]
+    return [(n, {**a, "submenu": inner[0]["name"]}) if at and i == at[-1] else (n, a) for i, (n, a) in enumerate(steps)]
 
 
 # Tools a small model takes for "open the ... settings" although they do something else.

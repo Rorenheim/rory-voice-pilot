@@ -237,9 +237,16 @@ def summary_text(appid: str, max_lines: int = 25) -> str:
     return "\n".join(lines)[: max_lines * 120]
 
 
+def _its_page(args: dict, words: str):
+    from voicepilot.capabilities import needs
+
+    return needs.on_screen(args, words)
+
+
 @tool("game_controls", "game", "The running game's controller layout from Steam Input: what each button, "
       "stick, pad, trigger and grip does (for 'how do I open the map?' or before navigating a game menu). "
-      "game = name or app id, empty = the running game.", {"game": {"type": "string"}}, [])
+      "game = name or app id, empty = the running game.", {"game": {"type": "string"}}, [],
+      open=_its_page)
 def game_controls(game: str = "") -> dict:
     from voicepilot.skills import games
 

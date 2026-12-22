@@ -174,7 +174,7 @@ def allowed_tools(request: str, found: dict) -> list:
     tools = capabilities.for_groups(list(capabilities.GROUPS))
     if conversation.about_rory(request):
         return [t for t in tools if t.permission == "read" and t.domain == "assistant"]
-    if context.is_teaching(request):
+    if context.is_teaching(request) and not priority.ordered(request):  # "never dim the display" is a setting, not a rule to remember
         return [t for t in tools if t.name.startswith("memory_") or t.permission == "read" and not _has(t.name, "screen", "opens")]
     off = {t.name for t in tools if t.name.startswith("memory_save")} | set(E.forbidden_by_memory(found, tools))
     return _narrow_services(request, [_as_it_is_now(t) for t in tools if t.name not in off])
@@ -215,13 +215,15 @@ def _not_asked_for(request: str, steps: list, kind: str = "do") -> list:
         if t is None or step[0] in CONTROL:
             continue
         rule = t.rule(step[1])
-        if rule and t.name == "steam_setting" and kind != "ask" and priority.settings_named(request):
+        if rule and t.name == "steam_setting" and kind != "ask" and (priority.settings_named(request) or priority.ordered(str(step[1].get("change") or ""))):
             continue  # it is named, letter for letter: nothing to ask a model about
         if t.name == "steam_setting" and priority.is_ours(request):
             wrong.append(step)
             continue
         if not rule and kind == "ask" and not t.only_reads(step[1]) and not _has(t.name, "opens", "screen"):
             rule = f"wants this done, not only to know something: {E._doing(t, step[1])}"
+        if not rule and t.name == "display_tune" and step[1].get("setting") == "fake_hdr" and "hdr" not in request.lower():
+            rule = "wants games without HDR to look like HDR"  # the nearest thing to a wish nobody can fulfil
         if not rule and t.name == "app_open" and str(step[1].get("name") or "").strip().lower() in moved:
             rule = f"wants {step[1]['name']} opened, not only its sound moved"
         if rule:
@@ -600,7 +602,8 @@ def _environment(request: str) -> tuple[dict, dict, str]:
     env = context.environment()
     snap = state.snapshot()
     facts = E._compact({k: env.get(k) for k in ("active_game", "games", "apps") if env.get(k)}, 1500)
-    text = f"{E._conversation()}State: {json.dumps(snap, default=str)}\nFacts (installed games and more): {facts}\n{_sounds_like(request)}"
+    now = snap.pop("local_time", "")
+    text = f"{E._conversation()}The user's date and time now: {now}\nState: {json.dumps(snap, default=str)}\nFacts (installed games and more): {facts}\n{_sounds_like(request)}"
     return env, snap, text
 
 
@@ -745,7 +748,8 @@ def _carry_out(job: Run, tools: list, by_name: dict, background: str) -> tuple[b
             steps = _without_repeats(job, made["steps"])
             said = " ".join([job.request, *job.results, spoken])
             wrong = [s for s in steps if _unasked_game(*s, said)]
-            odd = _not_asked_for(job.said(), [s for s in steps if s not in wrong], job.kind)
+            odd = _not_asked_for(job.said(), [s for s in steps if s not in wrong],
+                                 "ask" if job.outcomes and all(o["ok"] and _is_read(o) for o in job.outcomes) else job.kind)
             if wrong or odd:
                 log.info("task %d: dropped steps nobody asked for: %s", job.id, wrong + odd)
                 steps = [s for s in steps if s not in wrong + odd]
@@ -1095,6 +1099,8 @@ def _without_repeats(job: Run, steps: list) -> list:
     out = []
     for name, args in steps:
         key = _key(name, args)
+        if out and _key(*out[-1]) == key and name not in CONTROL:  # two steps that turned out to mean the same
+            continue
         if _has(name, "looks") or name in CONTROL or key not in last:
             out.append((name, args))
         elif not replay and times.count(key) < 3 and _changed_since(job, last[key]) \

@@ -90,8 +90,12 @@ def _said_number(args, request, part=""):
     if changed_mind:
         return {**args, "value": changed_mind.group(1)}
     counts = args["setting"] in _TUNE and _TUNE[args["setting"]][2] is int  # "overlay on level 2" is 2, not on
-    if len(said) == 1 and planned != said and value not in (_OFF if counts else _ON | _OFF):
+    meant_off = value in _OFF and re.search(rf"{_SAID_OFF.pattern}|\bhid(?:e|den)\b", words, re.I)  # "on level 2" is never hidden
+    if len(said) == 1 and planned != said and not (meant_off if counts else value in _ON | _OFF):
         return {**args, "value": said[0]}
+    kinds = {w for w in re.findall(r"[a-z]+", words.lower()) if w in _TUNE_WORDS}
+    if len(kinds) == 1 and value in _TUNE_WORDS and value not in kinds:  # "pixel scaling" is not fsr
+        return {**args, "value": kinds.pop()}
     if not said and re.fullmatch(r"[<>=]+ ?\d+", value):  # ">0" for "night mode on"
         return {**args, "value": "on"}
     if not planned and value not in _ON | _OFF | _TUNE_WORDS and _SAID_OFF.search(words):  # "default", "back to normal"
@@ -109,6 +113,27 @@ def _tune_said(setting, words: str):
     named = [k for k in ("hdr", *_TUNE) if set(k.split("_")) <= said]
     planned = set(str(setting or "").split("_"))
     return named[0] if len(named) == 1 and not planned & said and setting != named[0] else setting
+
+
+def _note_said(args, request, part=""):
+    """"Open my note with the shopping list": which note is in the user's words, also when the plan left it out."""
+    from voicepilot.agent import gaps
+
+    if args.get("action") not in ("show", "append", "delete") or str(args.get("title") or "").strip():
+        return args
+    titles = [str(n.get("title")) for n in call("notes_list").get("notes") or []]
+    fit = gaps.named(titles, part or request, frozenset({"note", "notes"}))
+    return {**args, "title": fit[0]} if len(fit) == 1 else args
+
+
+def _option_said(args, _request, part=""):
+    """"set hdr mura correction to false": the value is what comes after "to", not a piece of the name."""
+    if "=" in str(args.get("value") or ""):  # name "hdr", value "mura_correction=false"
+        more, _, value = str(args["value"]).partition("=")
+        args = {**args, "name": f"{args.get('name') or ''} {more}".strip().replace(" ", "_"), "value": value.strip()}
+    name, value = set(re.findall(r"[a-z]+", str(args.get("name") or "").lower())), set(re.findall(r"[a-z]+", str(args.get("value") or "").lower()))
+    last = re.search(r"\b(?:to|=|at)\s+([\w.]+)\W*$", part or _request, re.I)
+    return {**args, "value": last.group(1)} if last and value and value - {"true", "false"} and value - {"true", "false"} <= name else args
 
 
 def _setting_said(args, _request, part=""):
@@ -381,7 +406,7 @@ def _game_info(game, question=""):
     return call("game_facts", game=game, question=question)
 
 
-@cap("game_setting", "games", "Change a setting inside a game (graphics, resolution, in-game audio, fps...).",
+@cap("game_setting", "games", "Change a setting inside a game (graphics, vsync, resolution, in-game audio, fps...).",
      {"game": S, "setting": S, "value": S}, ["setting"], "reversible", open=needs.game_value)
 def _game_setting(setting, value="", game=""):
     goal = f"set {setting} to {value}" if value else setting
@@ -404,7 +429,7 @@ _TABS = ("system", "internet", "storage", "bluetooth", "display", "power", "audi
 
 
 @cap("steam_page", "steam", "Open a page of Steam. For settings: tab = one of the settings tabs, submenu = a page on that tab, "
-     "by name. For a game's own page in Steam: game, section.",
+     "by name. media = the user's screenshots and recordings. For a game's own page in Steam: game, section.",
      {"page": enum("home", "library", "store", "wishlist", "downloads", "friends", "media", "news", "profile", "search", "settings", "game"),
       "tab": enum(*_TABS), "submenu": S, "game": S,
       "section": enum("page", "properties", "controller", "achievements", "dlc", "workshop", "screenshots", "news", "store")}, ["page"],
@@ -443,8 +468,8 @@ def _steam_search(text, where="library"):
     return call("steam_search", text=text, where=where or "library")
 
 
-@cap("steam_library_view", "steam", "Show part of the library: show = all games, installed, favorites, collections, great on deck, "
-     "non-steam, or the name of a collection.", {"show": S}, ["show"], traits=("opens",))
+@cap("steam_library_view", "steam", "Show part of the library (screenshots and recordings: steam_page media): show = all games, installed, favorites, collections, great on deck, "
+     "non-steam, or the name of a collection.", {"show": S}, ["show"], traits=("opens",), open=needs.library_part)
 def _steam_library_view(show="all games"):
     return call("steam_library_view", tab=show)
 
@@ -465,7 +490,7 @@ def _steam_collection(action, name="", game=""):
 
 @cap("steam_store", "steam", "Open a game's page in the Steam store and tell its price. It never buys. A game's own page in the library: steam_page game.",
      {"game": S}, ["game"],
-     traits=("opens", "shows"), tidy=_store_said)
+     traits=("opens", "shows"), tidy=_store_said, open=needs.store)
 def _steam_store(game):
     from voicepilot.integrations import steam_store
 
@@ -651,7 +676,8 @@ def _steam_invite(friend):
 
 @cap("controller", "steam", "The gamepad: list = which are connected and their battery, turn_off, identify (it rumbles). "
      "It presses nothing: 'pick X with the gamepad' is about X.",
-     {"action": enum("list", "turn_off", "identify")}, ["action"], "reversible", reads=("list",), traits=("silent",))
+     {"action": enum("list", "turn_off", "identify")}, ["action"], "reversible", reads=("list",), traits=("silent",),
+     if_asked={"identify": "wants to know which controller is which, by making it rumble"})
 def _controller(action):
     if action != "list":
         return call(f"steam_{action}_controller")
@@ -713,7 +739,7 @@ def _undo():
 
 @cap("screen_task", "screen", "Work out a task on screen by looking and using mouse and keyboard, step by step. "
      "Use when no other tool fits.", {"goal": S}, ["goal"], "reversible",
-     wish="goal", traits=("screen",))
+     wish="goal", traits=("screen",), open=needs.on_screen)
 def _screen_task(goal):
     return call("screen_operate", goal=goal)
 
@@ -868,12 +894,12 @@ def _mail_send(to="", subject=""):
 
 # ---- notes and reminders
 
-@cap("note", "notes", "Notes: create (title, text), append (title, text), show on screen (title), hide, list "
-     "(query in text), delete (title).", {"action": enum("create", "append", "show", "hide", "list", "delete"),
+@cap("note", "notes", "Notes: create (title, text), append (title, text), show on screen (title; empty = the newest, \"all\" = the list), hide (take it off the screen), list "
+     "(tells which there are; query in text), delete (title).", {"action": enum("create", "append", "show", "hide", "list", "delete"),
                                            "title": S, "text": S}, ["action"], "reversible",
      reads=("list", "show"), asks=("delete",),
      if_asked={"delete": "wants a note deleted",
-               "create": "wants something noted down; not added to a note they already have, not typed into an app"})
+               "create": "wants something noted down; not added to a note they already have, not typed into an app"}, tidy=_note_said)
 def _note(action, title="", text=""):
     if action == "create":
         if not text:
@@ -968,7 +994,7 @@ def _bluetooth(action, device=""):
 
 # ---- display
 
-@cap("display_state", "display", "Read the screen: about = picture (resolution, refresh rate, HDR, VRR, FPS limit, night mode and every other "
+@cap("display_state", "display", "What the screen is set to right now (\"is VRR on\", \"is there an fps limit\"): about = picture (resolution, refresh rate, HDR, VRR, FPS limit, night mode and every other "
      "picture option), modes (what the screen can do), hdr (brightness and support), performance (fps), effects (ReShade), app (what is in front).",
      {"about": enum("picture", "modes", "hdr", "performance", "effects", "app")}, tidy=_about_said)
 def _display_state(about="picture"):
@@ -978,9 +1004,9 @@ def _display_state(about="picture"):
                  "effects": "gamescope_list_reshade_effects", "app": "gamescope_get_focus"}.get(about, "gamescope_get_display_state"))
 
 
-@cap("display_option", "display", "Gamescope's own technical options by name, for what display_tune doesn't have: list them, or set one.",
+@cap("display_option", "display", "Gamescope's own technical options by name, for what display_tune doesn't have: list them, or set one (\"the gamescope option X\").",
      {"action": enum("list", "set"), "name": S, "value": S}, ["action"], "reversible", reads=("list",),
-     available=lambda: _session() == "gamescope", if_asked={"set": "names an option of gamescope to set"})
+     available=lambda: _session() == "gamescope", if_asked={"set": "names an option of gamescope to set"}, tidy=_option_said)
 def _display_option(action, name="", value=""):
     options = call("gamescope_list_convars")
     if action == "list" or not options.get("ok"):
@@ -1041,13 +1067,13 @@ _TUNE = {"fps_limit": ("gamescope_set_fps_limit", "fps", int), "vrr": ("gamescop
          "reshade": ("gamescope_set_reshade", "effect", str), "composite": ("gamescope_set_composite_force", "enabled", bool),
          "overlay": ("steam_set_performance_overlay", "level", int)}
 _ON = {"1", "true", "on", "yes", "enable", "enabled", "allow", "allowed"}
-_OFF = {"0", "false", "off", "no", "none", "disable", "disabled", "unlimited", "remove"}
+_OFF = {"hidden", "hide", "0", "false", "off", "no", "none", "disable", "disabled", "unlimited", "remove"}
 
 
-@cap("display_tune", "display", "Picture options: hdr (on/off), and in Game Mode fps_limit (0 = none), vrr, night_mode (0-100), "
+@cap("display_tune", "display", "Picture options: hdr (on/off), and in Game Mode fps_limit (0 = none), vrr (variable refresh rate; a game's vsync is game_setting), night_mode (0-100), "
      "brightness (%), low_latency, tearing, scaling (fsr, nis, sgsr, linear, nearest, pixel), sharpness (0-20, 0 = sharpest), "
      "vibrance (0-100), underscan (0-50, when a TV cuts off the edges), fake_hdr (on/off: HDR look for SDR games), "
-     "sdr_brightness (nits, in HDR), blur, composite (on/off: force compositing), reshade (an effect's name or off), overlay (performance overlay, 0 = off to 4).",
+     "sdr_brightness (nits, in HDR), blur, composite (on = force composition, off = stop forcing it), reshade (an effect's name or off), overlay (performance overlay: 0 = hidden, to 4 = everything).",
      {"setting": enum("hdr", *_TUNE), "value": S}, ["setting", "value"], "reversible",
      leave_out=lambda: {} if _session() == "gamescope" else {"setting": ("fake_hdr",)}, tidy=_said_number, traits=("device",), open=needs.picture)
 def _display_tune(setting, value):
@@ -1069,9 +1095,9 @@ def _display_tune(setting, value):
         number = re.fullmatch(r"(\d+)", found[0]) if len(found) == 1 else None
     if kind is bool:
         v = True if text in _ON else False if text in _OFF else None
-    elif kind is int:  # "on" has a sensible meaning only for night mode; never guess a number
+    elif kind is int:  # "on" has a sensible meaning only for a few; never guess any other number
         v = int(number.group(1)) if number else 0 if text in _OFF and setting != "brightness" else \
-            {"night_mode": 50, "overlay": 1}.get(setting) if text in _ON else \
+            {"night_mode": 50, "overlay": 1, "underscan": 5}.get(setting) if text in _ON or text == setting or text.endswith(f" {setting}") else \
             _LEVEL.get(text) if setting in ("brightness", "vibrance", "night_mode") else None
     else:
         v = text or None

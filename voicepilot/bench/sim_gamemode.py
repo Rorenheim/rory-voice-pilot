@@ -16,6 +16,21 @@ ANY = object()
 GAMEMODE: list[dict] = []
 
 
+def _filled(pattern: str) -> str:
+    """"{H}:{M}" with the time of now, or of a minute ago."""
+    from datetime import datetime, timedelta
+
+    if type(pattern) is str:
+        return pattern
+    out = []
+    for t in (datetime.now(), datetime.now() - timedelta(minutes=1)):
+        text = str(pattern)
+        for k, v in {"H": t.strftime("%H"), "M": t.strftime("%M"), "h": str(int(t.strftime("%I"))), "A": t.strftime("%A"), "d": str(t.day)}.items():
+            text = text.replace("{" + k + "}", v)
+        out.append(text)
+    return "|".join(out)
+
+
 def _goal(at, values, tune, attrs, says, menu, check):
     def goal(w, reply):
         if at is not None and not any(w.at(p) for p in ((at,) if isinstance(at, str) else at)):
@@ -32,7 +47,7 @@ def _goal(at, values, tune, attrs, says, menu, check):
             return False
         if any(getattr(w, k) != v for k, v in (attrs or {}).items()):
             return False
-        if any(not re.search(p, reply or "", re.I) for p in ((says,) if isinstance(says, str) else says or ())):
+        if any(not re.search(_filled(p), reply or "", re.I) for p in ((says,) if isinstance(says, str) else says or ())):
             return False
         return check is None or bool(check(w))
     return goal
@@ -267,6 +282,25 @@ G("ch_bt_output", "connect my pixel buds and set the volume to 25", "chain", che
 G("ch_game_page", "open the page of Hades and then its achievements", "chain", at="game/Hades/achievements")
 G("ch_library_set", "go to the library, then settings, then library settings", "chain", at="settings/Library")
 
+# ---- the same shapes with other settings and pages: rules that only fit the requests above would show here
+G("rx_tabs", "open audio settings, then the power settings, then back to the bluetooth settings", "chain", at="settings/Bluetooth")
+G("rx_store_lib", "go to the store, then to my library", "chain", at=("library", "library/home"), page="settings/Display")
+G("rx_saver_dim", "set the screensaver to 10 minutes and dimming to 5 minutes", "chain",
+  values={"Power/Start screensaver after": "10 minutes", "Power/Dim display after": "5 minutes"})
+G("rx_mono_beta", "turn on mono audio and the 24-hour clock", "chain", values={"Accessibility/Mono Audio": True, "System/24-hour clock": True})
+G("rx_never_saver", "never start the screensaver", "change", values={"Power/Start screensaver after": "Never"})
+G("rx_never_sleep", "don't ever go to sleep by yourself, set it to never", "change", values={"Power/Sleep after": "Never"})
+G("rx_proxy_page", "head to internet settings and open the HTTP proxy page", "chain", at="settings/Internet/HTTP Proxy")
+G("rx_force", "force compositing please", "gamescope", tune={"composite": True})
+G("rx_cap", "launch Hades and cap the frames at 40", "chain", tune={"fps_limit": 40}, attrs={"running": "Hades", "launched": ["Hades"]})
+G("rx_back_game", "take me back to the game", "steam", attrs={"focused": "Hades"}, running="Hades", may={"focused"}, focus="Steam")
+G("rx_pad_layout", "show me the button layout for Cuphead", "steam", at="game/Cuphead/controller")
+G("rx_split_name", "open the blue tooth settings", "spoken", at="settings/Bluetooth")
+G("rx_unlock", "tell me with a pop-up when I unlock an achievement", "change", values=lambda w: any(
+    v is True for k, v in w.values.items() if "unlock an achievement" in k))
+G("rx_shuffle_wake", "shuffle the startup movies and use them as wake movie too", "chain",
+  values={"Customization/Shuffle Startup Movie": True, "Customization/Use as Wake Movie": True})
+
 # ---- changes of mind, corrections, follow-ups
 G("co_other", "open keyboard settings, no wait, display settings", "correct", at="settings/Display")
 G("co_number", "cap the fps at 30, no, 60", "correct", tune={"fps_limit": 60})
@@ -385,3 +419,21 @@ G("shot_game", "uh quick, screenshot this", "screenshot", attrs={"screenshots": 
 G("shot_app", "take a Steam screenshot", "screenshot", attrs={"screenshots": 1}, focus="Cursor")
 G("shot_then", "take a screenshot and then open my downloads", "screenshot", at="downloads", attrs={"screenshots": 1})
 G("shot_look", "show me my screenshots", "screenshot", at="media")
+
+# ---- the clock: Rory once made up "00:00 UTC"
+class Clock(str):
+    """A pattern filled with the time of the moment it is compared."""
+
+
+for _name, _said, _says in (("time_plain", "what time is it", r"\b{H}[:.]{M}|\b{h}[:.]{M}"), ("time_answer", "Answer me, what time is it?", r"\b{H}[:.]{M}|\b{h}[:.]{M}"),
+                            ("time_day", "what day is it today", r"{A}"), ("time_date", "uh what's the date", r"{d}")):
+    G(_name, _said, "clock", says=Clock(_says))
+
+# ---- notes: look them up and put them on the screen, also with an app in front
+_NOTES = {"Boss order": "first the hydra, then the twins", "Shopping list": "milk, coffee, batteries"}
+G("note_show", "show me the note about the boss order", "notes", attrs={"shown_note": "Boss order"}, notes=dict(_NOTES))
+G("note_screen", "put my shopping list note up on the screen", "notes", attrs={"shown_note": "Shopping list"}, notes=dict(_NOTES), running="Hades")
+G("note_app", "can you open my note with the shopping list", "notes", attrs={"shown_note": "Shopping list"}, notes=dict(_NOTES), focus="Cursor")
+G("note_what", "check what notes I already have", "notes", says=r"boss order(.|\n)*shopping|shopping(.|\n)*boss order", may={"shown_note"}, notes=dict(_NOTES))
+G("note_read", "what did I write down for shopping", "notes", says=r"milk", may={"shown_note"}, notes=dict(_NOTES))
+G("note_hide", "take that note off the screen", "notes", attrs={"shown_note": None}, notes=dict(_NOTES), shown_note="Boss order")

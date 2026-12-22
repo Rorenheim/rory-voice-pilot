@@ -237,6 +237,10 @@ class SimWorld:
         return {"ok": True, "windows": self.windows, "focused": self.focused}
 
     def gamescope_focus_app(self, app):
+        running = [n for n in ("Steam", self.running) if n and n.lower() == str(app).lower()]
+        if running:  # the real one brings what runs to the front
+            self.focused = running[0]
+            return {"ok": True, "message": f"{running[0]} is in front."}
         return self.app_start(app)
 
     def gamescope_list_apps(self):
@@ -575,6 +579,9 @@ class SimWorld:
         return self._ok(None, self.notes[key])
 
     def notes_show(self, title=""):
+        if str(title).lower() in ("all", "all notes", "notes"):
+            self.shown_note = "all"
+            return {"ok": bool(self.notes), "titles": list(self.notes)}
         key = _pick(title, list(self.notes)) or next(iter(self.notes), None)
         if not key:
             return {"ok": False, "error": "there are no notes"}
@@ -936,7 +943,9 @@ class SimWorld:
         return [hit] if hit else []
 
     def snapshot(self, last_result=None):
-        snap = {"session": self.session, "focused": {"app": self.focused, "title": self.page},
+        from voicepilot.agent import state
+
+        snap = {"session": self.session, "focused": {"app": self.focused, "title": self.page}, "local_time": state.clock(),
                 "windows": self.windows, "steam_page": self.steam_page or None, "running_game": self.running or None,
                 "audio": {"output": self.sink, "volume": f"{self.volume}%", "muted": self.muted}}
         return {k: v for k, v in snap.items() if v not in (None, [], {})}
