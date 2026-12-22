@@ -156,11 +156,11 @@ class Pilot:
             tts.stop()
 
     def _listen(self, via_wake: bool, hold: bool = False, wait_s: float | None = None,
-                nothing_s: float | None = None, followup: bool = False, quiet: bool = False) -> None:
+                nothing_s: float | None = None, followup: bool = False, quiet: bool = False, chat: bool = False) -> None:
         from voicepilot.voice.mic import mic
 
         self._via_wake, self._source = via_wake, "wake" if via_wake else "button"
-        self._following = followup
+        self._following, self._chat = followup, chat
         self.wake.pause(True)
         try:
             # After the wake word, keep the last second so "hey rory open X" in one breath works.
@@ -196,6 +196,11 @@ class Pilot:
             if verdict is False:
                 return  # rejected wake: already dropped quietly
         following, self._following = getattr(self, "_following", False), False
+        chat, self._chat = getattr(self, "_chat", False), False
+        if chat and wav is not None:  # nobody said "Hey Rory": first make sure it is meant for Rory
+            self.wake.pause(False)
+            threading.Thread(target=self._chat_heard, args=(wav, self.capture.heard, reason), daemon=True, name="chat-check").start()
+            return
         if not (following and wav is None):
             sounds.play("stop")
         self.wake.pause(False)  # the wake word stays live while the task runs
@@ -321,14 +326,50 @@ class Pilot:
             task.progress.let_go()
 
     def _followup(self, task, trace: dict, asks: bool) -> None:
-        """After a question the microphone opens for the answer, no wake word needed. Not after every reply: an open
-        microphone nobody expects picks up the TV. (This runs at the end of the task's own thread, so self.busy is
-        still true here and says nothing.)"""
+        """After a question the microphone opens for the answer, and after every other spoken command for the next one, no
+        wake word needed. (This runs at the end of the task's own thread, so self.busy is still true here and says
+        nothing.)"""
         asked = asks or str(trace.get("result") or "").rstrip().endswith("?") or bool(trace.get("listen_again"))
-        if not asked or not self.enabled() or self.capture.active or self.tasks.current is not task:
+        if not self.enabled() or self.capture.active or self.tasks.current is not task:
+            return
+        if not asked:
+            seconds = float(config.load().get("chat_s") or 0)
+            if seconds > 0 and not trace.get("quiet") and not trace.get("cancelled") and trace.get("skill") != "stop":
+                self._chat_after, self._chat_until = task, time.monotonic() + seconds
+                self._listen(via_wake=False, wait_s=seconds, nothing_s=seconds, followup=True, chat=True)
             return
         seconds = max(ANSWER_WAIT_S, float(config.load().get("followup_s") or 0))
         self._listen(via_wake=False, wait_s=seconds, nothing_s=seconds, followup=True)
+
+    def _chat_heard(self, wav: str, early, reason: str) -> None:
+        """Something was said in the window after a command. The TV or somebody else in the room is ignored without a
+        sound, and the rest of the window stays open."""
+        from types import SimpleNamespace
+
+        from voicepilot.voice import recovery
+
+        after = self._chat_after
+        if early is not None and early.ready.wait(8.0) and early.text is not None:
+            raw, quality = early.text, early.quality
+        else:
+            raw, quality = stt.hear(wav, use_gpu())
+        meant = recovery.meant_for_rory(raw, quality)
+        log.info("chat: %s (%s)", "goes on" if meant else "not for Rory", raw if meant else f"{len(raw or '')} letters")
+        if self.capture.active or self.tasks.current is not after:
+            return  # the wake word, the button or the panel was quicker
+        if not meant:
+            left = self._chat_until - time.monotonic()
+            if left > 1.5:
+                self._listen(via_wake=False, wait_s=left, nothing_s=left, followup=True, chat=True)
+            elif not self.busy:
+                events.set_state("idle")
+            return
+        sounds.play("stop")
+        ready = threading.Event()
+        ready.set()
+        heard = SimpleNamespace(ready=ready, text=raw, quality=quality)
+        self.submit(lambda task, trace, progress: self._from_audio(task, trace, progress, wav, False, False, heard),
+                    "followup", end=reason)
 
     def _ask_for_help(self, trace: dict | None, retrying: bool) -> None:
         if retrying:

@@ -630,6 +630,18 @@ function SettingsPage(props) {
         onChange: (opt) => set({ stt_quality: opt.data }),
       })),
       h(PanelSectionRow, null, h(DropdownItem, {
+        label: "Keep listening after a command", description: "Say the next command without “Hey Rory”. Talk that isn’t meant for Rory is ignored.",
+        rgOptions: [
+          { data: 0, label: "Off" },
+          { data: 5, label: "5 seconds" },
+          { data: 10, label: "10 seconds" },
+          { data: 20, label: "20 seconds" },
+          { data: 30, label: "30 seconds" },
+        ],
+        selectedOption: st.chat_s,
+        onChange: (opt) => set({ chat_s: opt.data }),
+      })),
+      h(PanelSectionRow, null, h(DropdownItem, {
         label: "New conversation after", description: "Until then “it”, “there” or “the other one” can mean what you said before.",
         rgOptions: [
           { data: 30, label: "30 seconds of quiet" },

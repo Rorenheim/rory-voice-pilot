@@ -60,6 +60,36 @@ def strip_all_wake(text: str) -> str:
     return out.strip(" ,.!?;:-")
 
 
+MEANT = """A voice assistant controls a gaming PC on a TV. After each command its microphone stays open for a few seconds and also hears the
+TV, videos, games and people talking to each other. Sort what was heard:
+command = tells or asks the assistant something it can do or look up on the PC: apps, games, pages, clicks, typing, sound, picture, \
+friends, time; also short corrections like "a bit more", "no, the other one", "back to fifty"
+talk = anything else: film or game dialogue, a video's presenter, people talking to each other about their day, food, family or what they see"""
+_CALLED = re.compile(r"^\W*(?:(?:hey|hi|ok|okay)\W+)?ror(?:y|i|ie)\b", re.I)
+
+
+def meant_for_rory(raw: str, quality: dict | None = None) -> bool:
+    """Whether words said right after a command, without the wake word, are the next command. When in doubt they are
+    not: "Hey Rory" always works, a command nobody gave does harm. (Telling the model what was said before made it
+    worse: then nothing sounded like a command to it.)"""
+    from voicepilot.core import llm
+
+    if _CALLED.match(raw or ""):
+        return True
+    verdict = classify(raw, False, quality or {})
+    if verdict.kind != "ok":
+        return False
+    if is_stop(verdict.text):
+        return True
+    try:
+        said = llm.json_call([{"role": "system", "content": MEANT}, {"role": "user", "content": f'Heard: "{verdict.text[:300]}"'}],
+                             {"type": "object", "properties": {"kind": {"type": "string", "enum": ["command", "talk"]}},
+                              "required": ["kind"], "additionalProperties": False}, num_predict=12, role="small")
+    except Exception:  # noqa: BLE001 - without the model nothing is assumed
+        return False
+    return said.get("kind") == "command"
+
+
 def looping(text: str) -> bool:
     """A phrase repeated back to back three or more times that fills most of the transcript."""
     words = _words(text)

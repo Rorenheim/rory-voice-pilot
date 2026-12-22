@@ -12,6 +12,66 @@ from voicepilot.core import events, tasks
 from voicepilot.skills import desktop
 
 
+CFG = dict(daemon.config.load())
+
+
+def setUpModule():
+    p = mock.patch.object(daemon.config, "load", lambda: dict(CFG))
+    p.start()
+    unittest.addModuleCleanup(p.stop)
+
+
+class Window(unittest.TestCase):
+    """What is heard in the seconds after a command."""
+    def heard(self, text, meant, left=8.0, active=False, newer=False):
+        pilot = object.__new__(daemon.Pilot)
+        task = types.SimpleNamespace(trace={})
+        pilot._chat_after, pilot._chat_until = task, daemon.time.monotonic() + left
+        pilot.capture = types.SimpleNamespace(active=active)
+        pilot.tasks = types.SimpleNamespace(current=object() if newer else task, busy=False)
+        pilot._listen, pilot.submit = mock.Mock(), mock.Mock()
+        early = types.SimpleNamespace(ready=threading.Event(), text=text, quality={})
+        early.ready.set()
+        with mock.patch("voicepilot.voice.recovery.meant_for_rory", return_value=meant), mock.patch.object(daemon.sounds, "play"), \
+                mock.patch.object(events, "set_state"), mock.patch.object(daemon.Pilot, "busy", False):
+            pilot._chat_heard("x.wav", early, "silence")
+        return pilot
+
+    def test_the_next_command_runs(self):
+        pilot = self.heard("a little more", True)
+        self.assertEqual(pilot.submit.call_args.args[1], "followup")
+        pilot._listen.assert_not_called()
+
+    def test_the_tv_is_ignored_and_the_window_stays_open(self):
+        pilot = self.heard("welcome back to the channel", False)
+        pilot.submit.assert_not_called()
+        self.assertTrue(pilot._listen.call_args.kwargs["chat"])
+        self.assertLessEqual(pilot._listen.call_args.kwargs["wait_s"], 8.0)
+
+    def test_the_window_ends(self):
+        pilot = self.heard("welcome back to the channel", False, left=0.5)
+        pilot.submit.assert_not_called()
+        pilot._listen.assert_not_called()
+
+    def test_the_wake_word_or_a_newer_request_was_quicker(self):
+        for more in ({"active": True}, {"newer": True}):
+            pilot = self.heard("a little more", True, **more)
+            pilot.submit.assert_not_called()
+            pilot._listen.assert_not_called()
+
+    def test_who_is_meant(self):
+        from voicepilot.voice import recovery
+
+        with mock.patch("voicepilot.core.llm.json_call", return_value={"kind": "talk"}) as ask:
+            self.assertTrue(recovery.meant_for_rory("Hey Rory, open Steam"))
+            self.assertTrue(recovery.meant_for_rory("stop"))
+            self.assertFalse(recovery.meant_for_rory("Thank you."))
+            self.assertFalse(ask.called)
+            self.assertFalse(recovery.meant_for_rory("mom, where are my shoes"))
+        with mock.patch("voicepilot.core.llm.json_call", side_effect=OSError("no model")):
+            self.assertFalse(recovery.meant_for_rory("open Steam"))
+
+
 class Asking(unittest.TestCase):
     def finish(self, waiting, source="wake", result="Which one?", ok=True):
         """One task that ends like this, run through the real task manager and the daemon's real finish hook."""
@@ -47,9 +107,20 @@ class Asking(unittest.TestCase):
         self.assertTrue(pilot._listen.call_args.kwargs["followup"])
 
     def test_a_plain_reply_is_done_and_leaves_the_microphone_closed(self):
-        pilot, progress = self.finish(None, result="It is 50%.")
+        with mock.patch.dict(CFG, chat_s=0):
+            pilot, progress = self.finish(None, result="It is 50%.")
         progress.finish.assert_called_once_with(True, "It is 50%.")
         pilot._listen.assert_not_called()
+
+    def test_after_a_plain_reply_the_next_command_needs_no_wake_word(self):
+        with mock.patch.dict(CFG, chat_s=10):
+            pilot, progress = self.finish(None, result="It is 50%.")
+            typed, _progress = self.finish(None, result="It is 50%.", source="text")
+        progress.finish.assert_called_once_with(True, "It is 50%.")
+        said = pilot._listen.call_args.kwargs
+        self.assertTrue(said["chat"] and said["followup"])
+        self.assertEqual(said["wait_s"], 10)
+        typed._listen.assert_not_called()
 
     def test_a_typed_request_waits_without_the_microphone(self):
         pilot, progress = self.finish({"task_id": 7}, source="text")

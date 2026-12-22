@@ -77,6 +77,8 @@ DEFAULTS = {
     "thread_idle_s": 90,
     # After Rory asked something, listen at least 8 s, or this long, for the answer without the wake word.
     "followup_s": 6,
+    # After every spoken command, keep listening this long for the next one without the wake word. 0 = off.
+    "chat_s": 10,
     # Web searches ({q} = the words).
     "search_url": "https://www.google.com/search?q={q}",
     # Pause allowed before a real command starts (e.g. after "Hey Rory", waiting for the chime).
