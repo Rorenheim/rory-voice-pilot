@@ -174,6 +174,10 @@ def in_app(step: tuple, words: str, seen: dict) -> tuple:
         named_it = tokens(step[1].get("target")) & tokens(words)
         only_it = len(tokens(words) - tokens(step[1].get("target"))) <= 1      # "press Back", not "back to the main menu"
         return step if named_it and only_it else ("screen_task", {"goal": words})
+    if step[0] == "screenshot" or t.domain == "assistant" or t.domain == "apps" and tokens(step[1].get("name")) & tokens(words):  # "minimize Cursor"
+        return step
+    if t.domain == "steam" and ("steam" in tokens(words) or "opens" in t.traits):  # Steam's own pages are never inside another app
+        return step
     app = seen["app"]
     rows = [(f"Outside the app: {E._doing(t, step[1])}", step), (f"Do or change it inside the app {app}", ("screen_task", {"goal": words})),
             (f"Only read something from the app {app}", ("ui_look", {"question": words}))]

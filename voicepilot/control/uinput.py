@@ -313,6 +313,25 @@ class Devices:
             pad.syn()
         return True
 
+    def steam_screenshot(self) -> None:
+        """Steam button + right trigger: Steam's own screenshot shortcut on this kind of pad, in games and on its pages."""
+        with self._lock:
+            fresh = self._pad is None
+            pad = self._gamepad()
+            if fresh:
+                time.sleep(1.5)  # Steam has to take the new pad on first
+            pad.write(e.EV_KEY, e.BTN_MODE, 1)
+            pad.syn()
+            time.sleep(0.3)
+            pad.write(e.EV_ABS, e.ABS_RZ, PAD_TRIGGER_MAX)
+            pad.syn()
+            time.sleep(0.2)
+            pad.write(e.EV_ABS, e.ABS_RZ, 0)
+            pad.syn()
+            time.sleep(0.15)
+            pad.write(e.EV_KEY, e.BTN_MODE, 0)
+            pad.syn()
+
     def pad_hat(self, x: int, y: int, hold: float = 0.12) -> None:
         with self._lock:
             pad = self._gamepad()

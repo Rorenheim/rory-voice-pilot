@@ -1,5 +1,22 @@
 # Changelog
 
+## 7.2.0 (2026-12-22)
+
+- "Take a screenshot" in Game Mode takes one the way Steam does: it lands in Steam's own screenshots, under the game or app on screen. On the desktop it still saves a file in Pictures
+- In Game Mode, Rory presses Steam's own controls by name, also in the Quick Access menu and the Steam menu. A click takes about 0.2 seconds instead of 4 and no longer depends on screen coordinates
+- Mouse clicks land where they should on 4K screens. Before, they landed at half the distance from the top left corner
+- "Open my friends list" opens it in the Quick Access menu, and "open my friend ..." opens that friend. Messages still need your yes
+- Rory never presses A on the gamepad in Steam unless the highlighted control is the one you named. Before, this could open another app
+- "Opened" is said only after looking again. A menu that merely closed no longer counts as success
+- "No, you still didn't click on it" repeats the task instead of searching the web for the complaint
+- With an app in front, requests about Steam, windows and screenshots are no longer looked for inside that app. "Minimize ..." in Game Mode brings Steam back
+
+**Known limits**
+
+- Vague requests still often go wrong; nothing in this release changes that
+- A few wordings for Steam settings still end in the wrong place, such as "never dim the display" or "shuffle the startup movies"
+- The two progress pill tests named under 7.0.0 still fail on PCs with the desktop packages installed
+
 ## 7.1.0 (2026-12-22)
 
 - Rory has a new, more natural voice: Kokoro-82M, an open-source model (Apache-2.0) that runs on the CPU

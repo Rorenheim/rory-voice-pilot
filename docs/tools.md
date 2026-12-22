@@ -2,7 +2,7 @@
 
 Written from the code by `rory tools > docs/tools.md`. Don't edit it by hand.
 
-These are the 85 tools the model is offered, in 12 groups. For each request, code narrows them to the ones that can matter and
+These are the 86 tools the model is offered, in 12 groups. For each request, code narrows them to the ones that can matter and
 that work in the current session, and the model plans with those.
 
 - **looks**: changes nothing.
@@ -45,15 +45,16 @@ Your own tools appear under "plugins" on your PC ([write-a-tool.md](write-a-tool
 
 | Tool | Permission | What it does |
 |---|---|---|
-| `controller` | changes; only looks for: list | The gamepad: list = which are connected and their battery, turn_off, identify (it rumbles). |
+| `controller` | changes; only looks for: list | The gamepad: list = which are connected and their battery, turn_off, identify (it rumbles). It presses nothing: 'pick X with the gamepad' is about X. |
 | `game_library` | changes | Where a game sits in the Steam library: favorite, unfavorite, hide, unhide; or when Steam updates it: update_always, update_on_launch (only when the game is started), update_first (before others). |
 | `steam_add_app` | changes | Add an installed Linux app (not a Steam game) to the Steam library. |
-| `steam_back` | looks | Go back to the page Steam showed before, or close the side menu that is open. |
+| `steam_back` | looks | Go back to the page Steam showed before, or close the menu that is open ("close this menu"). |
 | `steam_client` | changes | The Steam client itself: go offline or online, check for client updates, restart Steam, open or leave Big Picture. |
 | `steam_cloud` | changes; only looks for: status; asks for: keep_local, keep_cloud | Steam Cloud saves of a game: status, retry a failed sync, or settle a conflict by keeping this PC's saves (keep_local) or the cloud's (keep_cloud). |
 | `steam_collection` | changes; only looks for: list; asks for: delete | The collections in the Steam library: list them, add a game to one or remove it, create or delete one. (Opening one: steam_library_view.) |
 | `steam_download` | changes; only looks for: list | Downloads and updates: list, pause, resume, queue, sooner or later (its place in the queue), remove. game = only that game's; empty = all of them. |
-| `steam_friends` | looks | The user's Steam friends and what they're playing. |
+| `steam_friend` | looks | Open one friend in Steam by name ("open my friend X", "open the chat with X"). Writes nothing. |
+| `steam_friends` | looks | Say which Steam friends are online and what they play. It shows nothing: to open or show the friends list, steam_page friends. |
 | `steam_install` | asks | Open Steam's install dialog for a game the user owns. |
 | `steam_invite` | asks | Invite a Steam friend to the running game. |
 | `steam_launch_options` | changes | Set a game's launch options ('' clears them). |
@@ -68,7 +69,7 @@ Your own tools appear under "plugins" on your PC ([write-a-tool.md](write-a-tool
 | `steam_side_menu` | looks | Open a menu at the side of the TV: quick_access (the ... menu, with a tab) or steam (the Steam menu). |
 | `steam_state` | looks | Only about the Steam client, not the internet: mode (desktop or Big Picture), online, which page is open. |
 | `steam_storage` | changes; only looks for: list; asks for: move | Steam library folders: list them with free space, or move a game to another folder or drive (folder = its number, or part of its path). |
-| `steam_store` | looks | Open a game's page in the Steam store, owned or not, and tell its price. It never buys. |
+| `steam_store` | looks | Open a game's page in the Steam store and tell its price. It never buys. A game's own page in the library: steam_page game. |
 | `steam_uninstall` | asks | Uninstall a game. |
 | `steam_verify` | asks | Verify a game's files (repairs broken ones). |
 
@@ -135,7 +136,7 @@ Your own tools appear under "plugins" on your PC ([write-a-tool.md](write-a-tool
 | `display_set` | changes | Change the screen: resolution ('1080p', '4k', '2560x1440'), refresh (Hz), hdr (turn HDR on or off), scale (desktop only). |
 | `display_state` | looks | Read the screen: about = picture (resolution, refresh rate, HDR, VRR, FPS limit, night mode and every other picture option), modes (what the screen can do), hdr (brightness and support), performance (fps), effects (ReShade), app (what is in front). |
 | `display_tune` | changes | Picture options: hdr (on/off), and in Game Mode fps_limit (0 = none), vrr, night_mode (0-100), brightness (%), low_latency, tearing, scaling (fsr, nis, sgsr, linear, nearest, pixel), sharpness (0-20, 0 = sharpest), vibrance (0-100), underscan (0-50, when a TV cuts off the edges), fake_hdr (on/off: HDR look for SDR games), sdr_brightness (nits, in HDR), blur, composite (on/off: force compositing), reshade (an effect's name or off), overlay (performance overlay, 0 = off to 4). |
-| `screenshot` | changes | Take a screenshot of the screen and save it in Pictures. |
+| `screenshot` | changes | Take a screenshot: in Game Mode Steam's own, on the desktop a file in Pictures. |
 
 ## system
 

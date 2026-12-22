@@ -156,6 +156,8 @@ class Meant(unittest.TestCase):
             for session, window, game, offered in (("desktop", "systemsettings", [], False), ("desktop", "steam", [], True),
                                                    ("gamescope", "", [], True), ("gamescope", "", [{"name": "Hades"}], False)):
                 with mock.patch.object(agent.screen, "session", lambda s=session: s), \
+                        mock.patch.object(steamdom, "in_front", lambda g=game: not g), \
+                        mock.patch.object(steamdom, "side_menu", lambda: ("", -1)), \
                         mock.patch("voicepilot.integrations.input_tools.focused_window", lambda w=window: {"cls": w}), \
                         mock.patch.object(agent.games, "running", lambda g=game: g):
                     self.assertEqual(bool(agent._steam_controls()), offered, (session, window, game))

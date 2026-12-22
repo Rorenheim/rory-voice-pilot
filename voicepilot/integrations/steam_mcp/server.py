@@ -204,7 +204,7 @@ async def get_current_page() -> dict:
 
 # page -> how Steam's own navigator opens it in Big Picture, and the start of the route that shows it worked
 _NAV = {"home": ("nav.Home()", "/library/home"), "library": ("nav.LibraryTab('AllGames')", "/library"),
-        "downloads": ("nav.Downloads()", "/downloads"), "friends": ("nav.Chat()", "/chat"),
+        "downloads": ("nav.Downloads()", "/downloads"),
         "media": ("win.Navigate('/media')", "/media"), "store": ("nav.SteamWeb('https://store.steampowered.com/')", "/steamweb"),
         "wishlist": ("nav.SteamWeb('https://store.steampowered.com/wishlist/')", "/steamweb"),
         "news": ("nav.SteamWeb('https://store.steampowered.com/news/')", "/steamweb"),
@@ -260,6 +260,9 @@ async def open_page(page: str = "", tab: str = "", submenu: str = "") -> dict:
         return {"ok": ok, "message": msg, "before": before, "after": after, "verified": bool(ok),
                 **({} if ok else {"reason": msg})}
     name = _SAME_PAGE.get(page, page or "library")
+    if before and name == "friends":  # Game Mode shows them in the Quick Access menu, not on a page
+        shown = await open_menu("quick_access", "friends")
+        return {**shown, "message": "Your friends list is open."} if shown.get("ok") else shown
     if before and name in _NAV:
         return {**await _navigate(*_NAV[name]), "message": f"Steam's {name} is open."}
     ok, msg = await _blocking(steamui.open_page, page)
@@ -341,8 +344,10 @@ async def open_menu(which: str = "quick_access", tab: str = "") -> dict:
     number = QUICK_ACCESS.get(key)
     call = "m.OpenMainMenu()" if which == "main" else f"m.OpenQuickAccessMenu({'' if number is None else number})"
     done = await js("""const w = SteamUIStore.WindowStore.GamepadUIMainWindowInstance;
-      if (!w || !w.MenuStore) return null; const m = w.MenuStore; %s;
-      await new Promise(r => setTimeout(r, 400)); return {open: !!m.IsAnySideMenuVisible(), tab: m.m_eQuickAccessTab};""" % call)
+      if (!w || !w.MenuStore) return null; const m = w.MenuStore;
+      for (let i = 0; i < 4; i++) {  // while Steam comes back from an app it ignores the first call
+        %s; await new Promise(r => setTimeout(r, 400)); if (m.IsAnySideMenuVisible()) break; }
+      return {open: !!m.IsAnySideMenuVisible(), tab: m.m_eQuickAccessTab};""" % call)
     if not done:
         return _unsupported("Side menus exist only in Game Mode / Big Picture.")
     good = done["open"] and (number is None or which == "main" or done["tab"] == number)
@@ -914,6 +919,39 @@ async def exit_big_picture() -> dict:
 
 # ---------------------------------------------------------------- media
 
+@server.tool(meta=REV)
+@guarded
+async def take_screenshot() -> dict:
+    """Take a screenshot the way Steam does it, in Game Mode: it lands in Steam's screenshots, under the game on screen."""
+    from voicepilot.control import session
+    from voicepilot.control.uinput import devices
+
+    if session.session() != "gamescope":
+        return _unsupported("Steam's own screenshots are only taken in Game Mode")
+
+    async def newest():
+        return await js("""const l = await Promise.race([SteamClient.Screenshots.GetLastScreenshotTaken(), new Promise(r => setTimeout(() => r(null), 1500))]);
+          return l ? {app: l.nAppID, id: l.hHandle, time: l.nCreated, file: l.strUrl} : null;""")
+    before = await newest()
+    shot = None
+
+    async def taken():
+        nonlocal shot
+        shot = await newest()
+        return bool(shot) and shot != before
+    held = devices.pad_held()
+    try:
+        await _blocking(devices.steam_screenshot)
+        good = bool(await _wait(taken, 3, 0.2))
+    finally:
+        if not held:
+            await asyncio.sleep(0.8)  # unplugged right after the Steam button, Steam opens its menu over the game
+            await _blocking(devices.drop_idle_pad)
+    if not good:
+        return {"ok": False, "verified": False, "reason": "Steam didn't save a screenshot"}
+    return {"ok": True, "verified": True, "screenshot": shot}
+
+
 @server.tool(meta=READ)
 @guarded
 async def last_screenshot() -> dict:
@@ -1015,10 +1053,21 @@ async def list_friends(online_only: bool = True) -> dict:
 @server.tool(meta=REV)
 @guarded
 async def open_chat(friend: str) -> dict:
-    """Open a chat window with a friend."""
+    """Open a friend: their chat, in Game Mode inside the friends list."""
+    from voicepilot.skills import steamdom, steamui
+
     f = await _friend(friend)
     await js(f'SteamClient.URL.ExecuteSteamURL("steam://friends/message/{f["steamid"]}"); return true;')
-    return {"ok": True, "friend": f["name"]}
+    if not await _blocking(steamui.current_route):
+        return {"ok": True, "friend": f["name"]}
+
+    async def shown():
+        return await _blocking(steamdom.chat_open, f["name"])
+    good = bool(await _wait(shown, 3, 0.2))
+    if not good:  # some Steam versions ignore the link here
+        await open_menu("quick_access", "friends")
+        good = bool((await _blocking(steamdom.press, f["name"])).get("ok")) and bool(await _wait(shown, 2, 0.2))
+    return {"ok": good, "friend": f["name"], "verified": good, **({} if good else {"reason": f"Steam didn't open {f['name']}"})}
 
 
 @server.tool(meta=SENS)

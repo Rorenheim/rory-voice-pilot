@@ -75,8 +75,14 @@ def _capture(path: str) -> None:
 
 def save(path: str) -> str:
     """Write a full screenshot to path and return it."""
+    global _LAST_SIZE
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
     _capture(path)
+    try:
+        with Image.open(path) as img:  # reads the header only; Game Mode's pointer needs the real size of the screen
+            _LAST_SIZE = img.size
+    except OSError:
+        pass
     return path
 
 

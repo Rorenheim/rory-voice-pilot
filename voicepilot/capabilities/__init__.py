@@ -277,6 +277,9 @@ def _window_focus(name):
 @cap("window_minimize", "apps", "Minimize one window, or all of them (name = \"all\").", {"name": S}, [],
      "reversible")
 def _window_minimize(name=""):
+    if _session() == "gamescope":  # one app fills the screen: putting it away is showing Steam again
+        done = call("gamescope_focus_app", app="Steam")
+        return done if done.get("ok") and done.get("verified") is not False else call("steam_open_page", page="home")
     return _window("minimize", "" if name.lower() in ("all", "everything", "") else name)
 
 
@@ -417,7 +420,7 @@ def _steam_page(page="", tab="", submenu="", game="", section=""):
     return call("steam_open_page", page="settings" if tab or submenu else page or "library", tab=tab, **more)
 
 
-@cap("steam_back", "steam", "Go back to the page Steam showed before, or close the side menu that is open.", traits=("opens", "looks"))
+@cap("steam_back", "steam", "Go back to the page Steam showed before, or close the menu that is open (\"close this menu\").", traits=("opens", "looks"))
 def _steam_back():
     return call("steam_back")
 
@@ -460,7 +463,7 @@ def _steam_collection(action, name="", game=""):
     return call("steam_edit_collection", name=name, game=game, action=action)
 
 
-@cap("steam_store", "steam", "Open a game's page in the Steam store, owned or not, and tell its price. It never buys.",
+@cap("steam_store", "steam", "Open a game's page in the Steam store and tell its price. It never buys. A game's own page in the library: steam_page game.",
      {"game": S}, ["game"],
      traits=("opens", "shows"), tidy=_store_said)
 def _steam_store(game):
@@ -592,9 +595,15 @@ def _steam_client(action):
     return call(tool, **args)
 
 
-@cap("steam_friends", "steam", "The user's Steam friends and what they're playing.", {"online_only": B})
+@cap("steam_friends", "steam", "Say which Steam friends are online and what they play. It shows nothing: to open or show the friends list, steam_page friends.", {"online_only": B})
 def _steam_friends(online_only=True):
     return call("steam_list_friends", online_only=online_only)
+
+
+@cap("steam_friend", "steam", "Open one friend in Steam by name (\"open my friend X\", \"open the chat with X\"). Writes nothing.", {"friend": S}, ["friend"],
+     traits=("opens",), open=needs.friend)
+def _steam_friend(friend):
+    return call("steam_open_chat", friend=friend)
 
 
 @cap("steam_message", "steam", "Send a Steam chat message to a friend.", {"friend": S, "text": S},
@@ -640,7 +649,8 @@ def _steam_invite(friend):
     return call("steam_invite_to_game", friend=friend)
 
 
-@cap("controller", "steam", "The gamepad: list = which are connected and their battery, turn_off, identify (it rumbles).",
+@cap("controller", "steam", "The gamepad: list = which are connected and their battery, turn_off, identify (it rumbles). "
+     "It presses nothing: 'pick X with the gamepad' is about X.",
      {"action": enum("list", "turn_off", "identify")}, ["action"], "reversible", reads=("list",), traits=("silent",))
 def _controller(action):
     if action != "list":
@@ -1075,8 +1085,10 @@ def _display_tune(setting, value):
     return call(tool, **{arg: v})
 
 
-@cap("screenshot", "display", "Take a screenshot of the screen and save it in Pictures.", {}, [], "reversible")
+@cap("screenshot", "display", "Take a screenshot: in Game Mode Steam's own, on the desktop a file in Pictures.", {}, [], "reversible")
 def _screenshot():
+    if _session() == "gamescope":
+        return call("steam_take_screenshot")
     return call("display_screenshot")
 
 

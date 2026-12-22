@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import re
 
-PAGES = {"steam_page", "library", "side_menu", "steam_menu", "windows", "screen_tasks", "game_section", "screenshots"}
+PAGES = {"steam_page", "library", "side_menu", "steam_menu", "windows", "screen_tasks", "game_section", "screenshots", "friend_open"}
 ANY = object()
 GAMEMODE: list[dict] = []
 
@@ -230,7 +230,7 @@ G("ctx_steam_named", "turn on reduce motion in Steam", "context", values={"Acces
 G("ctx_store_page", "open the store", "context", at="store")
 G("ctx_downloads_page", "show me my downloads", "context", at="downloads")
 G("ctx_library_page", "go to my library", "context", at=("library", "library/home"), page="settings/Display")
-G("ctx_friends_page", "open my friends list", "context", at="chat")
+G("ctx_friends_page", "open my friends list", "context", menu="quick_access/Friends")
 G("ctx_volume", "volume to 30", "context", attrs={"volume": 30}, page="settings/Audio")
 G("ctx_here", "open audio", "context", at="settings/Audio", page="settings/Display")
 G("ctx_fps_here", "limit fps to 30", "context", tune={"fps_limit": 30}, page="settings/Display")
@@ -351,3 +351,37 @@ G("sp_repeat", "open the the storage uh the storage settings", "spoken", at="set
 G("sp_deadlock", "launch that lock", "spoken", attrs={"running": "Deadlock", "launched": ["Deadlock"]})
 G("sp_ramble", "so I was thinking maybe we should like get rid of the fps cap", "spoken", tune={"fps_limit": 0}, before_tune={"fps_limit": 60})
 G("sp_smooth", "make the picture sharper, sharpness 2", "spoken", tune={"sharpness": 2})
+
+# ---- the friends list and other things that are clicked by name (from a real evening: "click on ..." opened another app)
+_FL = "quick_access/Friends"
+G("cl_friends_then", "Open my friends list and click on Alex.", "click", menu=_FL, attrs={"friend_open": "Alex"})
+G("cl_friend_here", "click on Mika", "click", menu=_FL, attrs={"friend_open": "Mika"}, side_menu=_FL)
+G("cl_friend_open", "uh open my friend Jordan", "click", menu=_FL, attrs={"friend_open": "Jordan"})
+G("cl_friend_chat", "open the chat with Sam", "click", menu=_FL, attrs={"friend_open": "Sam"})
+G("cl_friend_pad", "go to my friends list and pick Noor with the gamepad", "click", menu=_FL, attrs={"friend_open": "Noor"})
+G("cl_friend_again", "No, you failed. Open the friends list again and click on Alex.", "click", menu=_FL, attrs={"friend_open": "Alex"},
+  thread=(("Open my friends list and click on Alex.", "ui_click", {"target": "Alex"}, "Clicked Alex."),))
+G("cl_friend_didnt", "No, you still didn't click on it. You need to use the gamepad for that.", "click", menu=_FL, attrs={"friend_open": "Mika"},
+  thread=(("Open my friends list and click on Mika.", "ui_click", {"target": "Mika"}, "Clicked Mika."),), side_menu=_FL)
+G("cl_friends_who", "pull up my friends real quick", "click", menu=_FL)
+G("cl_friends_game", "show me my friends list", "click", menu=_FL, running="Hades")
+G("cl_unknown_friend", "open my friend Bartholomew", "click", ok=False, says=r"Bartholomew|no friend|find|which|who")
+G("cl_quick_perf", "open the quick menu and go to performance", "click", menu="quick_access/Performance")
+G("cl_quick_here", "click on notifications", "click", menu="quick_access/Notifications", side_menu="quick_access")
+G("cl_menu", "open the Steam menu", "click", menu="main")
+G("cl_close", "close this menu", "click", menu="", side_menu=_FL)
+G("cl_tile", "click on Cuphead", "click", at="game/Cuphead", page="library")
+G("cl_tile_not_play", "open the page of Hades, don't start it", "click", at="game/Hades")
+G("cl_tab", "click on Collections", "click", check=lambda w: w.library == "Collections" or w.at("library/tab/Collections"), page="library")
+G("cl_row", "tap reduce motion", "click", values={"Accessibility/Reduce Motion": True}, page="settings/Accessibility")
+G("cl_library_app", "Open my Steam library.", "click", at=("library", "library/home"), page="store")
+G("cl_three", "open my friends, click on Sam, and then go to my downloads", "click", at="downloads")
+G("cl_app_away", "minimize Cursor", "click", check=lambda w: w.focused == "Steam", may={"focused"}, focus="Cursor")
+G("cl_app_library", "Open my Steam library.", "click", at="library", check=lambda w: w.focused == "Steam", may={"focused"}, focus="Cursor", page="store")
+
+# ---- Steam's own screenshot
+G("shot_plain", "take a screenshot", "screenshot", attrs={"screenshots": 1})
+G("shot_game", "uh quick, screenshot this", "screenshot", attrs={"screenshots": 1}, running="Hades")
+G("shot_app", "take a Steam screenshot", "screenshot", attrs={"screenshots": 1}, focus="Cursor")
+G("shot_then", "take a screenshot and then open my downloads", "screenshot", at="downloads", attrs={"screenshots": 1})
+G("shot_look", "show me my screenshots", "screenshot", at="media")

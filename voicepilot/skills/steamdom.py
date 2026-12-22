@@ -70,6 +70,9 @@ _SNAPSHOT_JS = r"""
     if (role === 'heading') { section = firstLine(e.innerText); continue; }
     if (all.some(o => o !== e && e.contains(o) && o.getAttribute('role') !== 'heading')) continue;
     let label = e.getAttribute('aria-label') || firstLine(e.innerText);
+    const quick = (e.id || '').match(/^quickaccess_tab_(\d+)$/);
+    if (quick && !label) label = ['Notifications', 'Remote Play', 'Voice Chat', 'Friends', 'Quick Settings', 'Performance', 'Help', 'Music'][+quick[1]] || '';
+    const own = !!label;
     let value = '';
     let desc = '';
     if (e.tagName === 'INPUT' || e.tagName === 'TEXTAREA') {
@@ -89,6 +92,7 @@ _SNAPSHOT_JS = r"""
     const id = 'c' + (n++);
     e.setAttribute('data-rory', id);
     const item = { id, role, label: label.slice(0, 60), section: section.slice(0, 40) };
+    if (!own && (role === 'button' || role === 'link' || role === 'tab')) item.guessed = true;  // an icon, named after its surroundings
     if (role === 'button') {  // the row a "Manage" or "Edit" button belongs to
       let p = e.parentElement;
       for (let i = 0; i < 5 && p && p !== root; i++, p = p.parentElement) {
@@ -160,11 +164,220 @@ def _main_page() -> dict | None:
     return None
 
 
-def _run(expression: str, timeout: float = 4.0):
-    page = _main_page()
+def _run(expression: str, timeout: float = 4.0, where: str = ""):
+    page = _panel(where) if where else _main_page()
     if page is None:
         raise RuntimeError("Steam's interface is not reachable (is Steam running in Big Picture or Game Mode?)")
     return asyncio.run(steamui._eval(page["webSocketDebuggerUrl"], expression, timeout=timeout))
+
+
+# ---- the page in front: Big Picture's side menus are pages of their own ------------------------------------------
+
+PANELS = {"quick": "QuickAccess", "menu": "MainMenu"}
+_SIDE_JS = """(() => { try { const m = SteamUIStore.WindowStore.GamepadUIMainWindowInstance.MenuStore;
+  return [m.IsAnySideMenuVisible() ? m.GetOpenSideMenu() : 0, m.m_eQuickAccessTab]; } catch (e) { return null; } })()"""
+
+
+def _panel(where: str) -> dict | None:
+    return next((p for p in steamui._pages() if p.get("title", "").startswith(PANELS[where])), None)
+
+
+def side_menu() -> tuple[str, int]:
+    """Which side menu is open ("quick", "menu" or ""), and the Quick Access tab."""
+    page = next((p for p in steamui._pages() if p.get("title") == "SharedJSContext"), None)
+    got = asyncio.run(steamui._eval(page["webSocketDebuggerUrl"], _SIDE_JS, timeout=2)) if page else None
+    kind, tab = got if isinstance(got, list) and len(got) == 2 else (0, -1)
+    return {1: "menu", 2: "quick"}.get(kind, ""), int(tab if tab is not None else -1)
+
+
+def in_front() -> bool:
+    """Is Steam itself what the user looks at in Game Mode, not a game or an app?"""
+    from voicepilot.control import session
+    from voicepilot.integrations.gamescope_mcp import server as gamescope
+    from voicepilot.skills import games
+
+    if session.session() != "gamescope":
+        return False
+    try:
+        appid = gamescope.get_focus().get("appid")
+        if appid:
+            return int(appid) == 769
+    except Exception:  # noqa: BLE001 - then what is running decides
+        pass
+    return not games.running()
+
+
+def front_snapshot() -> dict:
+    """The controls of the side menu that is open, else of the page. Their ids say which: "quick:c3"."""
+    where, _tab = side_menu()
+    if not where:
+        return snapshot()
+    data = _run(_SNAPSHOT_JS, where=where) or {}
+    data["route"] = {"quick": "quick access menu", "menu": "Steam menu"}[where]
+    for item in data.get("items") or []:
+        item["id"] = f"{where}:{item['id']}"
+    return data
+
+
+_FOCUS_JS = r"""(() => { const all = [...document.querySelectorAll('.gpfocus')].filter(e => e.getClientRects().length);
+  const e = all[all.length - 1]; return e ? (e.getAttribute('aria-label') || e.innerText || '').trim().split('\n')[0].slice(0, 60) : ''; })()"""
+
+
+def highlighted() -> str:
+    """The name of the control the gamepad's A would press, "" when Steam shows none."""
+    try:
+        return str(_run(_FOCUS_JS, timeout=2, where=side_menu()[0]) or "")
+    except Exception:  # noqa: BLE001 - unknown is not a licence to press
+        return ""
+
+
+def same_name(a: str, b: str) -> bool:
+    return bool(_plain(a)) and _plain(a) == _plain(b)
+
+
+def _plain(text: str) -> str:
+    return " ".join(re.findall(r"\w+", str(text or "").lower()))
+
+
+def matches(name: str, items: list[dict]) -> list[dict]:
+    """The controls a spoken name means, best kind of match only: the same words, else all of its words, else nearly the same."""
+    import difflib
+
+    want = _plain(name)
+    rows = [i for i in items if i.get("label") and not i.get("guessed")]
+    if not want:
+        return []
+    words = set(want.split())
+    for fits in (lambda n: n == want, lambda n: words <= set(n.split()),
+                 lambda n: difflib.SequenceMatcher(None, want, n).ratio() >= 0.8):
+        hit = [i for i in rows if fits(_plain(i["label"]))]
+        if hit:
+            return hit
+    return []
+
+
+def _state() -> dict:
+    """What a press can change, without what changes by itself (clocks, counters)."""
+    where, tab = side_menu()
+    snap = front_snapshot()
+    rows = [(i["role"], i["label"], i.get("on"), i.get("value")) for i in snap.get("items") or [] if not re.search(r"\d", i["label"])]
+    from voicepilot.integrations.gamescope_mcp import server as gamescope
+
+    try:
+        app = gamescope.get_focus().get("appid")
+    except Exception:  # noqa: BLE001
+        app = None
+    return {"side": where, "tab": tab if where == "quick" else -1, "route": steamui.current_route() or "", "mode": snap.get("mode"),
+            "rows": rows, "app": app}
+
+
+def answered(before: dict, after: dict) -> bool:
+    """Did the press do something? A side menu that only closed did not."""
+    if after["route"] != before["route"] or after["app"] != before["app"]:
+        return True
+    if before["side"] and not after["side"]:
+        return False
+    return after != before
+
+
+def chat_open(friend: str) -> bool:
+    """Is this friend's chat what Quick Access shows? A field to write in, and the name as its heading: the friends list beside
+    it names everyone, but on buttons."""
+    if side_menu()[0] != "quick":
+        return False
+    return bool(_run("((want) => { const vis = e => e.getClientRects().length; return [...document.querySelectorAll('textarea')].some(vis) && "
+                     "[...document.querySelectorAll('*')].some(e => !e.children.length && (e.textContent || '').trim().toLowerCase() === want && "
+                     "vis(e) && !e.closest('[role=button]')); })(" + json.dumps(friend.strip().lower()) + ")", where="quick"))
+
+
+def _click_js(item_id: str) -> str:
+    return ("(() => { const e = document.querySelector('[data-rory=\"" + item_id + "\"]'); if (!e) return null; e.scrollIntoView({block: 'center'}); "
+            "const r = e.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()")
+
+
+async def _mouse(url: str, x: float, y: float) -> None:
+    import websockets
+
+    async with websockets.connect(url, max_size=20_000_000, open_timeout=3, close_timeout=1) as ws:
+        for n, kind in enumerate(("mouseMoved", "mousePressed", "mouseReleased"), 1):
+            await ws.send(json.dumps({"id": n, "method": "Input.dispatchMouseEvent", "params": {
+                "type": kind, "x": x, "y": y, "button": "none" if n == 1 else "left", "clickCount": 0 if n == 1 else 1}}))
+            await asyncio.wait_for(ws.recv(), timeout=2)
+
+
+def _by_mouse(item: dict) -> None:
+    """A real click, sent into the page itself: no screen coordinates that could be off."""
+    where, _, own = item["id"].rpartition(":")
+    at = _run(_click_js(own), where=where)
+    page = _panel(where) if where else _main_page()
+    if at and page:
+        asyncio.run(_mouse(page["webSocketDebuggerUrl"], *at))
+
+
+def _by_pad(item: dict) -> None:
+    """Move Steam's highlight onto the control and press A, but only once it is really there."""
+    from voicepilot.control.uinput import devices
+
+    where, _, own = item["id"].rpartition(":")
+    _run("(() => { const e = document.querySelector('[data-rory=\"" + own + "\"]'); if (e) e.focus(); return !!e; })()", where=where)
+    if _until(lambda: same_name(highlighted(), item["label"]), 0.6):
+        devices.pad_button("a")
+
+
+def press(name: str, expect: str = "") -> dict:
+    """Press a control of the Steam page in front, by its name, and look whether Steam answered."""
+    from voicepilot.skills.agent import _FORBIDDEN_IN_STEAM, _forbidden
+
+    snap = front_snapshot()
+    found = matches(name, snap.get("items") or [])
+    tab = matches(name, snap.get("tabs") or [])
+    if len(tab) == 1 and (not found or same_name(name, tab[0]["label"])):  # the tabs beside a settings page
+        good = open_settings_tab(tab[0]["label"])
+        return {"ok": good, "clicked": tab[0]["label"], "changed": good, "verified": good, "by": "steam",
+                **({} if good else {"reason": f"Steam didn't open {tab[0]['label']}"})}
+    if not found:
+        return {"ok": False, "missing": True, "reason": f"Steam shows no '{name}' here",
+                "elements": [i["label"] for i in snap.get("items") or [] if not i.get("guessed")][:40]}
+    names = list(dict.fromkeys(i["label"] for i in found))
+    if len(names) > 1:
+        return {"ok": False, "outcome": "failed", "ambiguous": names[:5], "reason": "more than one fits: " + ", ".join(names[:5])}
+    item = found[0]
+    if _forbidden(item["label"]) or _FORBIDDEN_IN_STEAM.search(item["label"]):
+        return {"ok": False, "outcome": "declined", "reason": f"I don't press “{item['label']}” by myself"}
+    if item["role"] in ("slider", "heading"):
+        return {"ok": False, "reason": f"“{item['label']}” is a slider: it is set to a value, not pressed"}
+    before = _state()
+    tried = []
+    ways = [("steam", lambda i: act(i["id"])), ("mouse", _by_mouse), ("pad", _by_pad)]
+    once = item["role"] in ("checkbox", "switch") or _plain(item["label"]) in ("play", "stream", "install", "resume")
+    for how, act_ in ways[:1] if once else ways:  # a second press would undo a switch, or start a game twice
+        item = next(iter(matches(item["label"], front_snapshot().get("items") or [])), None)  # _state() renumbered them
+        if item is None:
+            break
+        try:
+            act_(item)
+        except Exception as error:  # noqa: BLE001 - the next way may still work
+            if type(error).__name__ == "Cancelled":
+                raise
+            log.info("steam press by %s: %s", how, error)
+        tried.append(how)
+        after = before
+
+        def reacted():
+            nonlocal after
+            after = _state()
+            return answered(before, after)
+        if _until(reacted, 3.0 if once else 1.2):
+            seen = any(_plain(expect) in _plain(r[1]) for r in after["rows"]) if expect else None
+            log.info("steam press: by %s", how)
+            return {"ok": True, "clicked": item["label"], "changed": True, "verified": True, "by": how, "expect_seen": seen,
+                    "now": after["route"] if not after["side"] else after["side"], "elements": [r[1] for r in after["rows"]][:30]}
+        if before["side"] == "quick" and before["tab"] == 3 and chat_open(item["label"]):
+            return {"ok": True, "clicked": item["label"], "changed": False, "verified": True, "by": how, "now": "already open"}
+        if after["side"] != before["side"]:  # the menu is gone: pressing on would hit something else
+            break
+    return {"ok": False, "clicked": item["label"] if item else name, "verified": False, "tried": tried,
+            "reason": f"I pressed {name}, but nothing opened or changed"}
 
 
 def available() -> bool:
@@ -202,7 +415,8 @@ def listing(snap: dict) -> str:
 
 
 def act(item_id: str, action: str = "click", value: str = "") -> str:
-    return str(_run(f"({_ACT_JS})({json.dumps(item_id)}, {json.dumps(action)}, {json.dumps(str(value))})"))
+    where, _, own = item_id.rpartition(":")
+    return str(_run(f"({_ACT_JS})({json.dumps(own)}, {json.dumps(action)}, {json.dumps(str(value))})", where=where))
 
 
 def choose(label: str) -> bool:

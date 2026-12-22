@@ -341,9 +341,8 @@ def _steam_controls() -> dict:
         from voicepilot.skills import steamdom
 
         if screen.session() == "gamescope":
-            front = not games.running()
-        else:
-            front = str((input_tools.focused_window() or {}).get("cls") or "").lower().startswith("steam")
+            return steamdom.front_snapshot() if steamdom.in_front() else {}
+        front = str((input_tools.focused_window() or {}).get("cls") or "").lower().startswith("steam")
         return steamdom.snapshot() if front and steamdom.available() else {}
     except Exception:  # noqa: BLE001 - the picture still shows the page
         return {}
@@ -366,6 +365,27 @@ def _on_steam(action: str, control: dict, text: str) -> str:
         kind = "slider" if control.get("role") == "slider" else "type"
     result = steamdom.act(control["id"], kind, text if action == "set" else "")
     return "" if result.startswith("ok") else result
+
+
+_STEAM_PAD = {"b", "up", "down", "left", "right", "dup", "ddown", "dleft", "dright", "lb", "rb", "l1", "r1"}
+PAD_STOP = 2                 # presses without an effect before Rory says so
+
+
+def pad_problem(button: str, goal: str, wanted: str, highlighted: str) -> str:
+    """Why this button must not be pressed in Steam's interface, "" when it may. A presses whatever is highlighted, so
+    that has to be known and has to be what the user named."""
+    key = re.sub(r"button|press|d-?pad|\s", "", (button or "").lower())
+    if key in _STEAM_PAD:
+        return ""
+    if key not in ("a", "cross"):
+        return f"{button} does something else in Steam"
+    if not highlighted:
+        return "nothing is highlighted, so A could open anything"
+    name = set(re.findall(r"\w+", highlighted.lower()))
+    asked = set(re.findall(r"\w+", goal.lower()))
+    if name and name <= asked and (not wanted or name & set(re.findall(r"\w+", wanted.lower()))):
+        return ""
+    return f"“{highlighted}” is highlighted, and that is not what was asked for"
 
 
 def _open_in_steam(where: str) -> bool:
@@ -432,6 +452,10 @@ def _lookup_hints(topic: str) -> tuple[str, bool]:
     """Wait for a web how-to. Empty hint if the pages only said to open Steam."""
     from voicepilot.skills import research as how
 
+    from voicepilot.agent import conversation
+
+    if conversation.is_complaint(topic):  # "you still didn't do that" is nothing the web can answer
+        return "", True
     progress = current_progress()
     if progress is not None:
         progress.stage("thinking", "Looking up how to do that…")
@@ -463,7 +487,7 @@ def run(goal: str, game: dict | None = None, pause_first: bool = False, hints: s
         done = operate.run(goal, hints)       # by its controls; None = this screen doesn't have any it can use
         if done is not None:
             return done
-        if not researched and not hints:
+        if not researched and not hints and not _steam_controls():  # Steam names its controls itself
             hints, researched = _lookup_hints(goal)
         return _loop(goal, game, pause_first, hints, researched, see_always)
     finally:
@@ -490,6 +514,8 @@ def _loop(goal, game, pause_first, hints, researched, see_always):
     retried_lookup = False
     rethink = False
     acted = False
+    idle_presses = blind = 0
+    clicked = ""
 
     def show(detail: str, stage: str = "acting") -> None:
         if progress is not None:
@@ -534,6 +560,13 @@ def _loop(goal, game, pause_first, hints, researched, see_always):
         if goal_reached(goal, page=obs.steam_page):
             _save_hint(appid, goal, route)
             return True, "Done."
+        if clicked and changed:  # looked again: the screen answered to the click on what was named
+            _save_hint(appid, goal, route)
+            return True, f"Opened {clicked}."
+        clicked = ""
+        idle_presses = 0 if changed else idle_presses
+        if idle_presses >= PAD_STOP:
+            return False, "I pressed the controller twice and nothing happened."
         if unchanged >= STUCK_STOP:
             return False, "I kept trying but the screen stopped changing."
         if unchanged >= STUCK_LOOK and not see_always:
@@ -738,8 +771,7 @@ def _loop(goal, game, pause_first, hints, researched, see_always):
             recent_tokens.append(action_token(action, last_label or label))
             acted = True
             if last_label and goal_reached(goal, page=obs.steam_page, last_label=last_label):
-                _save_hint(appid, goal, route)
-                return True, f"Opened {last_label}."
+                clicked = last_label
         elif action == "scroll":
             down = str(step.get("text") or "down").lower() != "up"
             where = point or (0.5, 0.5)
@@ -765,6 +797,20 @@ def _loop(goal, game, pause_first, hints, researched, see_always):
                 times = max(1, min(20, int(str(step.get("text") or "1").strip() or 1)))
             except ValueError:
                 times = 1
+            if obs.steam_page and obs.controls:
+                from voicepilot.skills import steamdom
+
+                on = steamdom.highlighted()
+                why = pad_problem(button, goal, word.text if word else "", on)
+                if why:
+                    history.append(f"pad {button} -> NOT pressed: {why}. Click the control by its number instead")
+                    log.info("agent: pad %s not pressed: %s", button, why)
+                    blind += 1
+                    if blind >= PAD_STOP:
+                        return False, f"I didn't press {button.upper()} on the controller, because {why}."
+                    continue
+                times = 1 if button.lower().strip() == "a" else times
+            idle_presses += 1
             show(f"Pressing {button} on the controller" + (f" ×{times}" if times > 1 else ""))
             if not devices.pad_button(button):
                 history.append(f"pad {button} -> unknown button")

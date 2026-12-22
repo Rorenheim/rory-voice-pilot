@@ -397,6 +397,9 @@ def get_focus() -> dict:
             "window": a.get("GAMESCOPE_FOCUSED_WINDOW"), "gfx_appid": a.get("GAMESCOPE_FOCUSED_APP_GFX")}
 
 
+STEAM = 769  # the app id gamescope knows Steam itself by
+
+
 @server.tool(meta={"permission": "reversible"})
 def focus_app(app: str) -> dict:
     """Bring an app to the front by Steam app id or game name (it must already be running).
@@ -407,6 +410,9 @@ def focus_app(app: str) -> dict:
     target = None
     if str(app).strip().isdigit():
         target = int(app)
+    elif str(app).strip().lower() == "steam":  # always there, even when gamescope lists only the app in front
+        target = STEAM
+        listed = [*listed, {"appid": STEAM, "name": "Steam"}]
     else:
         words = set(re.findall(r"\w+", str(app).lower()))
         best = max(listed, key=lambda x: len(words & set(re.findall(r"\w+", x["name"].lower()))), default=None)

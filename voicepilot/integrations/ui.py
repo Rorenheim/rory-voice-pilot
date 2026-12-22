@@ -89,13 +89,44 @@ def _seen(obs, question: str) -> str:
     return str((data or {}).get("answer") or "").strip() if (data or {}).get("visible") else ""
 
 
+def _steam_names() -> list[str]:
+    """In Game Mode, the names of Steam's own controls when Steam is in front: exact, and ui_click takes them."""
+    from voicepilot.skills import steamdom
+
+    try:
+        if not steamdom.in_front():
+            return []
+        rows = steamdom.front_snapshot().get("items") or []
+        return list(dict.fromkeys(i["label"] for i in rows if not i.get("guessed")))[:60]
+    except Exception as error:  # noqa: BLE001 - the picture still shows it
+        if type(error).__name__ == "Cancelled":
+            raise
+        return []
+
+
+def _press_in_steam(target: str, expect: str) -> dict | None:
+    """In Game Mode with Steam in front: press the control itself. None: Steam has none by that name, or isn't in front."""
+    from voicepilot.skills import steamdom
+
+    try:
+        if not steamdom.in_front():
+            return None
+        done = steamdom.press(_PLACE.sub("", target), expect)
+    except Exception as error:  # noqa: BLE001 - Steam's page can't be reached: the mouse is left
+        if type(error).__name__ == "Cancelled":
+            raise
+        log.info("ui_click: Steam's page could not be used: %s", error)
+        return None
+    return None if done.pop("missing", False) else done
+
+
 @tool("ui_look", "input", "Take a screenshot and look at it: what is on the screen now, what it says, or whether something is "
       "visible. question = what to find out, in words. Also returns the focused window and the names of the visible elements, "
       "as ui_click takes them.", {"question": {"type": "string"}}, [],
      traits=("looks",))
 def ui_look(question: str = "") -> dict:
     obs = _observe()
-    out = {"ok": True, "focused": _focused(), "elements": _elements(obs)}
+    out = {"ok": True, "focused": _focused(), "elements": _steam_names() or _elements(obs)}
     answer = _seen(obs, question) if (question or "").strip() else ""
     if answer:
         out = {"ok": True, "message": answer, **out}
@@ -191,6 +222,16 @@ def _candidates(obs, target: str) -> list[tuple[float, float, str]]:
     return out
 
 
+def _open_side_menu() -> str:
+    from voicepilot.control import session
+    from voicepilot.skills import steamdom
+
+    try:
+        return steamdom.side_menu()[0] if session.session() == "gamescope" else ""
+    except Exception:  # noqa: BLE001
+        return ""
+
+
 def _still_there(obs, label: str, at: tuple[float, float]) -> bool:
     from voicepilot.perceive import ocr
 
@@ -209,6 +250,11 @@ def ui_click(target: str, expect: str = "", button: str = "left") -> dict:
     from voicepilot.control.uinput import devices
     from voicepilot.perceive import fresh, ocr
 
+    if button in ("", "left"):
+        done = _press_in_steam(target, expect)
+        if done is not None:
+            return done
+    side = _open_side_menu()
     before = _observe()
     options = _candidates(before, target)
     if not options:
@@ -226,6 +272,8 @@ def ui_click(target: str, expect: str = "", button: str = "left") -> dict:
         time.sleep(0.9)
         after = _observe()
         changed = after.differs(before, (fx, fy))
+        if changed and side and not _open_side_menu():  # the click only closed Steam's side menu
+            return {"ok": False, "reason": f"clicking '{target}' only closed the menu", "clicked": label, "verified": False}
         gone = not _still_there(after, label, (fx, fy)) if label else None
         seen = ocr.find(after.words, expect) is not None if expect else None
         tried.append({"clicked": label, "at": [round(fx * 1000), round(fy * 1000)], "changed": changed})

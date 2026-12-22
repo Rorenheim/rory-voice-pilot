@@ -20,10 +20,10 @@ class CapabilityTests(unittest.TestCase):
         return Tool(name, "x", "", run)
 
     def test_minimize_dispatch_by_session(self):
-        with mock.patch.dict(registry.TOOLS, {"window_action": self.fake("window_action")}):
+        with mock.patch.dict(registry.TOOLS, {n: self.fake(n) for n in ("window_action", "gamescope_focus_app")}):
             with mock.patch.object(capabilities, "_session", lambda: "gamescope"):
-                r = capabilities.CAPS["window_minimize"].run(name="all")
-            self.assertEqual(r["outcome"], "unavailable")
+                self.assertTrue(capabilities.CAPS["window_minimize"].run(name="all")["ok"])
+            self.assertEqual(self.ran.pop(), ("gamescope_focus_app", {"app": "Steam"}))  # no windows there: Steam comes back
             with mock.patch.object(capabilities, "_session", lambda: "desktop"):
                 capabilities.CAPS["window_minimize"].run(name="all")
         self.assertEqual(self.ran, [("window_action", {"action": "minimize", "name": ""})])

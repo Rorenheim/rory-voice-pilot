@@ -16,7 +16,7 @@ import re
 import time
 from unittest import mock
 
-from voicepilot.bench.simworld import GAMES, SimWorld, _norm, _pick
+from voicepilot.bench.simworld import FRIENDS, GAMES, SimWorld, _norm, _pick
 
 CATALOG = os.path.join(os.path.dirname(__file__), "steam_settings.json")
 OPTIONS = {
@@ -237,6 +237,7 @@ class GameModeWorld(SimWorld):
         self.values.update(settings or {})
         unknown = set(settings or {}) - {c["key"] for rows in self.dom.rows.values() for c in rows}
         assert not unknown, unknown
+        self.friend_open = ""
         self.side_menu, self.library, self.searched, self.game_section = "", "", {}, ""
         self.collections = {"Couch Co-op": ["Cuphead"], "Roguelikes": ["Hades", "Slay the Spire 2"]}
         self.notifications = ["Your download of Hades is paused", "Alex sent you a message"]
@@ -293,10 +294,11 @@ class GameModeWorld(SimWorld):
             if submenu and not self.dom.open_nested(submenu):
                 return {"ok": False, "error": f"there is no {submenu} on the {label} page"}
             return self._opened(f"Opened Steam {label} settings.")
-        names = {"home": "library/home", "library": "library", "store": "store", "friends": "chat", "chat": "chat",
-                 "friends & chat": "chat", "media": "media", "screenshots": "media", "recordings": "media", "news": "library/news",
+        names = {"home": "library/home", "library": "library", "store": "store", "media": "media", "screenshots": "media", "recordings": "media", "news": "library/news",
                  "downloads": "downloads", "profile": "profile", "wishlist": "wishlist", "search": "search",
                  "collections": "library/tab/Collections"}
+        if page in ("friends", "chat", "friends & chat", "friends list"):
+            return self.steam_open_menu("quick_access", "Friends")
         where = names.get(page) or names.get(page.replace(" page", ""))
         if not where:
             return {"ok": False, "error": f"I don't know the Steam page {page}"}
@@ -325,7 +327,16 @@ class GameModeWorld(SimWorld):
         self.side_menu = which + (f"/{name}" if name else "")
         return self._opened(f"The {name or which} menu is open.")
 
+    def steam_open_chat(self, friend):
+        name = _pick(friend, FRIENDS)
+        if not name:
+            return {"ok": False, "error": f"no friend called {friend}"}
+        self._leave_game()
+        self.side_menu, self.friend_open = "quick_access/Friends", name
+        return {"ok": True, "friend": name, "verified": True}
+
     def steam_back(self):
+        self.friend_open = ""
         if self.side_menu:
             self.side_menu = self.steam_menu = ""
         else:
@@ -376,6 +387,10 @@ class GameModeWorld(SimWorld):
 
     def steam_get_notifications(self):
         return {"ok": True, "notifications": list(self.notifications)}
+
+    def steam_take_screenshot(self):
+        self.screenshots += 1
+        return {"ok": True, "verified": True, "screenshot": {"app": self.running or "Steam"}}
 
     def steam_open_screenshots(self, game=""):
         return self.steam_open_page("media")
@@ -473,7 +488,7 @@ class GameModeWorld(SimWorld):
         if self.focused != "Steam":
             return [("Resume", "game"), ("Options", "game"), ("Quit", "game")]
         if self.side_menu.startswith("quick"):
-            return [(q, "quick") for q in QUICK]
+            return [(q, "quick") for q in QUICK] + ([(f, "friend") for f in FRIENDS] if self.side_menu.endswith("Friends") else [])
         if self.dom.tab:
             return [(t, "tab") for t in self.dom.tabs] + [(c["name"], "control") for c in self.dom.current()]
         page = self.dom.page()
@@ -515,6 +530,8 @@ class GameModeWorld(SimWorld):
             self.dom.open_tab(name)
         elif what == "control":
             self.dom.use(next(c for c in self.dom.current() if c["name"] == name))
+        elif what == "friend":
+            self.friend_open = name
         elif what == "quick":
             self.side_menu = f"quick_access/{name}"
         elif what == "library":

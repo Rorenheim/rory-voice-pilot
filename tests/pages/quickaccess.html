@@ -1,0 +1,27 @@
+<!doctype html><meta charset="utf-8"><title>QuickAccess</title>
+<style>body{margin:0;font:16px sans-serif}div[role]{height:44px;border-bottom:1px solid #ccc}#chat{display:none}</style>
+<!-- Built like Steam's Quick Access menu: rows are divs whose handlers hang on React properties, not on the element. -->
+<div role="tab" id="quickaccess_tab_3"></div><div role="tab" id="quickaccess_tab_4"></div>
+<div id="list">
+  <div role="button" data-kind="react">Robin<br>Online</div>
+  <div role="button" data-kind="react">Robin<br>Favourite</div>
+  <div role="button" data-kind="mouse">Casey<br>In a game</div>
+  <div role="button" data-kind="dead">Morgan<br>Offline</div>
+  <div role="button" data-kind="closes">Quinn<br>Offline</div>
+  <div role="button" data-kind="react">Jamie North</div>
+  <div role="button" data-kind="react">Jamie South</div>
+  <div role="button" data-kind="react">Buy now</div>
+</div>
+<div id="chat"><h3></h3><textarea></textarea></div>
+<script>
+  const menu = { open: 2, m_eQuickAccessTab: 3, GetOpenSideMenu() { return this.open; }, IsAnySideMenuVisible() { return this.open > 0; } };
+  window.SteamUIStore = { WindowStore: { GamepadUIMainWindowInstance: { MenuStore: menu } } };
+  window.presses = [];
+  const show = (name) => { document.querySelector('#chat h3').textContent = name; document.getElementById('chat').style.display = 'block'; };
+  for (const e of document.querySelectorAll('#list [role=button]')) {
+    const name = e.innerText.split('\n')[0], kind = e.dataset.kind;
+    const hit = () => { window.presses.push(name); if (kind === 'closes') menu.open = 0; else if (kind !== 'dead') show(name); };
+    if (kind === 'mouse') e.addEventListener('mouseup', (ev) => { if (ev.isTrusted) hit(); });
+    else e['__reactProps$test'] = { onClick: hit };
+  }
+</script>

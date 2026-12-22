@@ -261,6 +261,17 @@ _GLUE = {"a", "an", "the", "it", "its", "that", "this", "these", "those", "there
          "should", "would", "will", "go", "get", "make", "made", "let", "let's", "hey", "rory", "thing", "something"}
 
 
+# "No, you still didn't click on it, you need to ...": words about what went wrong, not about what is wanted.
+_COMPLAINT = re.compile(r"^\W*(?:no|nope|wrong|hey)?[\s,.!]*(?:you|it|that|this|rory)\s+(?:still\s+|just\s+|again\s+)*"
+                        r"(?:failed|fail|did ?n[o']?t|didnt|have ?n[o']?t|were ?n[o']?t|was ?n[o']?t|never|got it wrong|missed)\b", re.I)
+_WHINE = {"still", "failed", "fail", "fails", "failing", "need", "needs", "have", "has", "haven't", "wrong", "didnt", "wasn't", "never",
+          "nothing", "happened", "happens", "work", "worked", "working", "missed", "got", "properly", "correctly", "use", "using", "try", "tried"}
+
+
+def is_complaint(text: str) -> bool:
+    return bool(_COMPLAINT.search(text or ""))
+
+
 def _content(text: str) -> list[str]:
     return [w for w in re.findall(r"[a-z0-9']+", (text or "").lower()) if w not in _GLUE and len(w) > 1]
 
@@ -275,7 +286,8 @@ def rewrite_problem(said: str, rewritten: str, thread: str) -> str:
     - it dropped something the user named (their own words always win over the conversation), or
     - it added a name that is neither in the user's words nor anywhere in the conversation."""
     out_words = set(_content(rewritten))
-    dropped = [w for w in _content(said) if not _kept(w, out_words)]
+    needless = _WHINE if is_complaint(said) else set()
+    dropped = [w for w in _content(said) if w not in needless and not _kept(w, out_words)]
     if dropped:
         return "dropped " + ", ".join(dropped[:3])
     seen = set(_content(said)) | set(_content(thread))
