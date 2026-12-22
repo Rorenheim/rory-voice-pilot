@@ -16,6 +16,15 @@ class OpenSet(unittest.TestCase):
         self.assertEqual(len(sim_open.blind_slots()), 200)
         self.assertEqual(len({t["name"] for t in sim_open.tuning()}), 300)
 
+    def test_a_share_is_the_same_requests_every_time_and_keeps_the_mix(self):
+        from collections import Counter
+
+        rows, slots = sim_open.part(sim_open.tuning(), 0.7), sim_open.part(sim_open.blind_slots(), 0.7)
+        self.assertEqual((len(rows), len(slots)), (210, 140))
+        self.assertEqual([t["name"] for t in rows], [t["name"] for t in sim_open.part(sim_open.tuning(), 0.7)])
+        for kind, n in Counter(t["kind"] for t in sim_open.tuning()).items():
+            self.assertAlmostEqual(sum(t["kind"] == kind for t in rows), 0.7 * n, delta=1.5, msg=kind)
+
     def test_blind_part_shares_no_pc_and_no_app(self):
         self.assertFalse({t["pc"] for t in sim_open.tuning()} & set(sim_pcs.BLIND))
         self.assertFalse(any(APPS[t["world"]["app"].split("/")[0]].get("blind") for t in sim_open.tuning() if t["world"].get("app")))

@@ -96,6 +96,7 @@ def main(argv=None) -> int:
     ap.add_argument("-k", default="", help="only these task names (comma separated)")
     ap.add_argument("--out", default="", help="write all results as JSON")
     ap.add_argument("--sample", type=int, default=0, help="only every n-th task, spread over all kinds")
+    ap.add_argument("--share", type=float, default=1.0, help="open and blind: the same evenly spread part every time")
     ap.add_argument("--limit", type=int, default=0, help="stop after this many tasks (go on with --resume)")
     ap.add_argument("--resume", action="store_true", help="keep what --out already holds and run only the rest")
     ap.add_argument("-v", action="store_true")
@@ -113,7 +114,7 @@ def main(argv=None) -> int:
     from voicepilot.bench import sim_open
 
     secret = a.split == "blind"  # of that part only totals are shown, or it would be tuned on as well
-    sets = {"open": sim_open.tuning, "blind": sim_open.blind}
+    sets = {"open": lambda: sim_open.part(sim_open.tuning(), a.share), "blind": lambda: sim_open.blind(a.share)}
     tasks = [t for t in sets[a.split]() if not names or t["name"] in names] if a.split in sets else [t for t in {"dev": DEV, "test": TEST, "light": LIGHT, "new": NEW, "lang": LANG, "spoken": SPOKEN, "gamemode": GAMEMODE}[a.split] if not names or t["name"] in names]
     if a.sample:
         tasks = tasks[::a.sample]

@@ -466,9 +466,14 @@ def blind_slots() -> list[dict]:
     return out
 
 
-def blind() -> list[dict]:
+def part(rows: list, share: float) -> list:
+    """The same evenly spread part every time, so that two versions get the same requests (0.7 of 500 = 350)."""
+    return [r for i, r in enumerate(rows) if int((i + 1) * share + 1e-9) > int(i * share + 1e-9)]
+
+
+def blind(share: float = 1.0) -> list[dict]:
     if not os.path.exists(BLIND_FILE):
         return []
     with open(BLIND_FILE, encoding="utf-8") as f:
         words = json.load(f)
-    return [_task(s["card"], s["slot"], words[s["slot"]].replace("{", "").replace("}", ""), s["pc"], s["n"], True) for s in blind_slots() if s["slot"] in words]
+    return [_task(s["card"], s["slot"], words[s["slot"]].replace("{", "").replace("}", ""), s["pc"], s["n"], True) for s in part(blind_slots(), share) if s["slot"] in words]

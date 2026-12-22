@@ -70,6 +70,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(prog="voicepilot.bench.open_blind")
     ap.add_argument("--writer", default="qwen3.8:27b")
     ap.add_argument("--judge", default="qwen3.5:9b")
+    ap.add_argument("--share", type=float, default=1.0, help="word only this part of the slots, see sim_open.part")
     ap.add_argument("--batch", type=int, default=50)
     a = ap.parse_args()
     path, words, tries = sim_open.BLIND_FILE, {}, {}
@@ -77,7 +78,7 @@ def main() -> int:
     if os.path.exists(path):
         with open(path, encoding="utf-8") as f:
             words = json.load(f)
-    slots, dice = [s for s in sim_open.blind_slots() if s["slot"] not in words], random.Random(20261222)
+    slots, dice = [s for s in sim_open.part(sim_open.blind_slots(), a.share) if s["slot"] not in words], random.Random(20261222)
     line = {"type": "object", "properties": {"said": {"type": "string"}}, "required": ["said"]}
     fit = {"type": "object", "properties": {"fits": {"type": "boolean"}}, "required": ["fits"]}
     with using_model(None) as pace:
@@ -100,7 +101,7 @@ def main() -> int:
             with open(path, "w", encoding="utf-8") as f:
                 json.dump(words, f, indent=1)
             slots = [s for s in slots if s["slot"] not in words]
-            print(f"{len(words)}/200 worded", flush=True)
+            print(f"{len(words)} worded, {len(slots)} to go", flush=True)
     return 0
 
 
