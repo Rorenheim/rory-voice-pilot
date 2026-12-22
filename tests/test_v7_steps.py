@@ -121,6 +121,17 @@ class StepsTests(unittest.TestCase):
         self.assertTrue(ok)
         self.assertFalse(w.hdr)
 
+    def test_a_look_up_with_nothing_left_to_do_is_answered(self):
+        w, ok, reply = self.go("check how loud it is", [step("audio_state")], [], answer="It is at 50%.")
+        self.assertTrue(ok)
+        self.assertEqual((reply, w.changed()), ("It is at 50%.", []))
+
+    def test_checking_the_mail_tells_what_is_there(self):
+        w, ok, reply = self.go("check my mail", [step("mail_open")], answer="One mail from Alex.")
+        self.assertTrue(ok)
+        self.assertIn("Gmail is open", reply)
+        self.assertIn("One mail from Alex", reply)
+
     def test_after_a_look_up_the_rest_is_still_done(self):
         w, ok, _ = self.go("read the mail and save a note about it",
                            [step("mail_open", part=1), step("decide_next", part=2, then="save a note")], [step("ui_look")],

@@ -781,6 +781,9 @@ def _try_on_screen(job: Run, by_name: dict) -> bool:
             return False
     if not failed and (good or job.reply and not _CANNOT.match(job.reply)):
         return False
+    if not failed and job.outcomes and len(job.parts) < 2:
+        job.kind = "ask"  # it was looked up, and asked again the planner saw nothing to do: the answer is what was wanted
+        return False
     if _risky(job.request):
         return False
     goal = job.request
@@ -890,6 +893,8 @@ def _finish(job: Run) -> tuple[bool, str]:
     question = job.kind == "ask"
     acted = [o for o in good if not (_is_read(o) or question and _has(o["tool"], "shows"))]
     reads = [o for o in good if o not in acted]
+    if not reads and len(acted) == 1 and _has(acted[0]["tool"], "shows") and not acted[0]["result"].get("message"):
+        reads, question = acted[:], True  # "check my mail": what the page shows is told too
     sentences = []
     for o in acted:
         text = say.done(o["tool"], o["args"], o["result"])

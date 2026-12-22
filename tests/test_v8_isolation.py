@@ -97,11 +97,13 @@ class OnScreen(unittest.TestCase):
         self.assertIn("screen_tasks", w.changed())
 
     def test_a_failed_look_does_not_send_finished_work_to_the_screen(self):
-        w, _, reply = self.go("mute the pc", [test_v7_steps.step("audio_mute", mute=True), test_v7_steps.step("ui_look")], [],
-                              world={"fail": {"ui_look": "no picture"}})
+        broken = {"ok": False, "outcome": "failed", "reason": "no answer"}
+        with mock.patch.object(capabilities.CAPS["steam_state"], "run", lambda **_a: broken):
+            w, _, reply = self.go("mute the pc", [test_v7_steps.step("audio_mute", mute=True), test_v7_steps.step("steam_state")], [])
         self.assertTrue(w.muted)
         self.assertNotIn("screen_tasks", w.changed())
-        self.assertIn("couldn't look at the screen", reply)
+        self.assertIn("no answer", reply)
+        self.assertEqual(say.failed("ui_look", {}, broken), "I couldn't look at the screen: no answer.")
 
     def test_what_the_screen_agent_was_told_is_not_said(self):
         goal = "mute it and turn on the blue theme" + say.DONE_BEFORE + "Muted.)"
