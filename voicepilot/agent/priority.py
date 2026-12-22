@@ -89,6 +89,30 @@ def _catalog(text: str) -> dict[str, tuple[float, dict, str]]:
     return out
 
 
+_OURS = set("hdr sdr vrr fps limit night mode brightness low latency tearing scaling sharpness vibrance color underscan blur reshade "
+            "composite overlay performance volume".split())
+
+
+def settings_named(text: str) -> list[dict]:
+    """The settings of Steam the words name, at most three. Names of one everyday word ("Volume", "Start") and what
+    Gamescope has a tool for ("Color Vibrance") prove nothing by themselves."""
+    from voicepilot.skills import steam_settings as catalog
+
+    try:
+        said = catalog._content(text)
+        out = []
+        for score, e in catalog.lookup(text, 8):
+            own = set(catalog._content(e["name"]))
+            if e["kind"] in ("tab", "submenu", "button") or score < 0.75 or len(own) < 2:
+                continue
+            if any(catalog._same(w, s) for w in own - _OURS for s in said) and e["name"] not in [o["name"] for o in out]:
+                out.append(e)
+        return out[:3]
+    except Exception:  # noqa: BLE001 - no catalog: the other signals still count
+        log.exception("priority: could not look into Steam's settings")
+        return []
+
+
 def scores(text: str, tools: list, snap: dict, outcomes: list = ()) -> dict[str, float]:
     """How well each tool fits this step, by name."""
     here, named = front(snap), _named(text, snap)
@@ -144,6 +168,12 @@ def hint(text: str, tools: list, snap: dict, outcomes: list = ()) -> str:
     line = f"In front: {where}." + (f" Tools that fit the words best: {', '.join(fit)}." if fit else "")
     if "steam_page" in known and found.get("steam_page", 0) > W["exact"]:
         line += f" Steam has a settings page {known['steam_page'][2]}."
+    at, named = front(snap), _named(text, snap)
+    if named != "game" and (at != "game" or named == "steam"):
+        own = settings_named(text)
+        if own:
+            line += (" Steam itself has " + ", ".join(f'"{e["name"]}" ({e["tab"]} settings)' for e in own)
+                     + ": steam_setting changes it, steam_setting_value tells it.")
     return line + "\n"
 
 
