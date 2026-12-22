@@ -168,7 +168,7 @@ class Meant(unittest.TestCase):
         control = {"id": "c1", "role": "checkbox", "label": "Reduce Motion", "on": False}
         danger = {"id": "c2", "role": "button", "label": "Factory Reset"}
         obs = SimpleNamespace(digest="a", words=[], windows="", steam_page="/settings/accessibility",
-                              steam={"items": [control, danger]}, controls={"c1": control, "c2": danger})
+                              steam={"items": [control, danger]}, controls={"c1": control, "c2": danger}, usable=[], differs=lambda *_a: False)
         reply = {"note": "", "id": -1, "x": 500, "y": 500, "key": "", "text": ""}
         replies = [{**reply, "action": "click", "control": "c2"}, {**reply, "action": "click", "control": "c1"},
                    {**reply, "action": "done", "note": "Reduce Motion is on"}]

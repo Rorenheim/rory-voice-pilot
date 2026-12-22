@@ -131,7 +131,7 @@ def _accessible(target: str) -> list[tuple[float, float, str]]:
         return []
     out = []
     for el in (result or {}).get("elements") or (result or {}).get("matches") or []:
-        point = el.get("click") or el.get("center")
+        point = el.get("click_at") or el.get("click") or el.get("center")
         if isinstance(point, dict):
             x, y = point.get("x"), point.get("y")
         elif isinstance(point, (list, tuple)) and len(point) == 2:
@@ -219,7 +219,7 @@ def ui_click(target: str, expect: str = "", button: str = "left") -> dict:
         devices.click(fx, fy, button if button in ("left", "right", "middle") else "left")
         time.sleep(0.9)
         after = _observe()
-        changed = after.digest != before.digest
+        changed = after.differs(before, (fx, fy))
         gone = not _still_there(after, label, (fx, fy)) if label else None
         seen = ocr.find(after.words, expect) is not None if expect else None
         tried.append({"clicked": label, "at": [round(fx * 1000), round(fy * 1000)], "changed": changed})
@@ -258,7 +258,7 @@ def ui_type(text: str = "", field: str = "", mode: str = "type", submit: bool = 
 
 
 def _seen_change(result: dict, before, after) -> dict:
-    result.update(changed=after.digest != before.digest, focused=_focused())
+    result.update(changed=after.differs(before), focused=_focused())
     if result.get("ok") and not result["changed"]:
         result.update(verified=False, reason="the screen did not change")
     return result

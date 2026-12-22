@@ -49,6 +49,7 @@ class ReplayTest(unittest.TestCase):
         ]}}
         fake = mock.MagicMock()
         with mock.patch("voicepilot.control.uinput.devices", fake), \
+             mock.patch.object(macros, "_look", return_value=mock.MagicMock(usable=[], words=[])), \
              mock.patch.object(macros, "_locate", return_value=(0.4, 0.3)) as locate:
             import time
             started = time.monotonic()
@@ -56,7 +57,7 @@ class ReplayTest(unittest.TestCase):
             elapsed = time.monotonic() - started
         self.assertTrue(ok)
         locate.assert_called_once()
-        fake.click.assert_called_once_with(0.4, 0.3)       # moved anchor followed
+        fake.click.assert_called_once_with(0.4, 0.3, button="left")       # moved anchor followed
         fake.key.assert_called_once_with("enter")
         self.assertLess(elapsed, macros.MAX_GAP_S + 0.5)     # a 30 s pause is not replayed
 

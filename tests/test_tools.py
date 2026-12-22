@@ -105,6 +105,8 @@ class AgentToolCallTest(unittest.TestCase):
             steam_page="",
             steam={},
             controls={},
+            usable=[],
+            differs=lambda *_a: False,
         )
         decisions = [
             {"action": "call_tool", "note": "need Cuphead guide", "id": -1, "x": -1, "y": -1,

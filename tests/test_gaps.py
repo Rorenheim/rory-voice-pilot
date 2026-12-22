@@ -71,6 +71,23 @@ class Open(unittest.TestCase):
             self.assertEqual(gaps.find([step], ["switch the sound"]), [step])
 
 
+class UnknownApp(unittest.TestCase):
+    def test_the_app_in_front_comes_before_the_pc(self):
+        registry.load()
+        seen, step = {"app": "Shelfie", "elements": ["Theme", "Black"]}, ("display_tune", {"setting": "night_mode", "value": "on"})
+        for chances, want in (([0.1, 0.8, 0.1], ("screen_task", {"goal": "make it dark"})), ([0.8, 0.1, 0.1], step), ([0, 0, 0], step)):
+            with mock.patch.object(llm, "pick", return_value=chances):
+                self.assertEqual(gaps.in_app(step, "make it dark", seen), want)
+
+
+    def test_a_click_nobody_asked_for_is_left_to_the_screen_agent(self):
+        registry.load()
+        seen = {"app": "Shelfie", "elements": ["Settings"]}
+        click = ("ui_click", {"target": "Settings"})
+        self.assertEqual(gaps.in_app(click, "open the settings", seen), click)
+        self.assertEqual(gaps.in_app(click, "use the black theme", seen), ("screen_task", {"goal": "use the black theme"}))
+
+
 class Answers(unittest.TestCase):
     def test_a_no_with_a_new_wish_is_not_only_a_no(self):
         for text, only in (("no", True), ("never mind", True), ("forget it", True), ("no, just hide it", False), ("in 30 minutes", False)):

@@ -92,6 +92,8 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="voicepilot.bench.sim")
     ap.add_argument("--split", choices=("dev", "test", "light", "new", "lang", "spoken", "gamemode", "open", "blind"), default="dev")
     ap.add_argument("--model", default="", help="Ollama model for every role of the agent")
+    ap.add_argument("--cloud", default="", help="this cloud provider (codex, anthropic, openai) for everything, on your own account; "
+                                                 "what it is sent is invented, and it is never stood in for by the local model")
     ap.add_argument("--repeat", type=int, default=1)
     ap.add_argument("-k", default="", help="only these task names (comma separated)")
     ap.add_argument("--out", default="", help="write all results as JSON")
@@ -108,6 +110,8 @@ def main(argv=None) -> int:
 
     real = config.load
     changes = {"cloud": {"provider": ""}, "inference": "gpu"}
+    if a.cloud:
+        changes["cloud"] = {**real()["cloud"], "provider": a.cloud, "scope": "all", "fallback_local": False, "send_screenshots": True}
     if a.model:
         changes.update(agent_model=a.model, llm_model=a.model, vision_model=a.model, agent_model_desktop="")
     names = [n for n in a.k.split(",") if n]
@@ -126,7 +130,7 @@ def main(argv=None) -> int:
     if a.limit:
         tasks = tasks[:a.limit]
     guard = Guard()
-    with guard, using_model(a.model or None) as pace, mock.patch.object(config, "load", lambda: {**real(), **changes}):
+    with guard, using_model(a.model or None, a.cloud) as pace, mock.patch.object(config, "load", lambda: {**real(), **changes}):
         for _ in range(max(1, a.repeat)):
             for t in tasks:
                 r = run_task(t, pace)
@@ -147,9 +151,9 @@ def main(argv=None) -> int:
                     guard.check()
                 except Stop as why_stopped:
                     print(f"\nSTOPPED: {why_stopped}. Results are saved.", flush=True)
-                    report(results, f"{a.split} · model {a.model or 'config'}")
+                    report(results, f"{a.split} · model {a.cloud or a.model or 'config'}")
                     return 1
-    report(results, f"{a.split} · model {a.model or 'config'}")
+    report(results, f"{a.split} · model {a.cloud or a.model or 'config'}")
     print(f"  this PC during the run: {json.dumps(guard.summary())}")
     if a.out:
         save(a.out, results, a, guard.summary())
@@ -160,7 +164,7 @@ def save(path: str, results: list[dict], a, pc: dict | None = None) -> None:
     from voicepilot.core import config
 
     with open(path + ".tmp", "w", encoding="utf-8") as f:
-        json.dump({"model": a.model or config.load().get("agent_model"), "split": a.split, "pc": pc or {}, "results": results}, f, indent=1, default=str)
+        json.dump({"model": a.cloud or a.model or config.load().get("agent_model"), "split": a.split, "pc": pc or {}, "results": results}, f, indent=1, default=str)
         f.flush()
         os.fsync(f.fileno())
     os.replace(path + ".tmp", path)

@@ -398,6 +398,7 @@ function LearnPage(props) {
   const { st, refresh } = props;
   const [list, setList] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [open, setOpen] = useState(null);
   const watch = st.watch || {};
   const loadList = async () => {
     const res = await rpc.learned();
@@ -428,12 +429,15 @@ function LearnPage(props) {
       ready ? h(NameBox, { onSave: (text) => act(() => rpc.watchExplain(text), "Saved.") }) : null),
     h(PanelSection, { title: list ? `Learned commands (${list.length})` : "Learned commands" },
       list && !list.length ? h(Text, { dim: true }, "None yet.") : null,
-      ...(list || []).map((item) => h(Focusable, { key: item.id, style: { display: "flex", gap: "6px" } },
+      ...(list || []).map((item) => h("div", { key: item.id }, h(Focusable, { style: { display: "flex", gap: "6px" } },
         h("div", { style: { flex: "1 1 auto" } },
           h(ButtonItem, { layout: "below", disabled: busy, onClick: () => act(() => rpc.learnedRun(item.id)),
-            description: `${item.screens} screens` }, `▶ ${item.command}`)),
+            description: (item.steps || []).length ? `${item.steps.length} steps` : `${item.screens} screens` }, `▶ ${item.command}`)),
+        (item.steps || []).length ? h("div", { style: { flex: "0 0 84px" } },
+          h(ButtonItem, { layout: "below", onClick: () => setOpen(open === item.id ? null : item.id) }, open === item.id ? "Hide" : "Steps")) : null,
         h("div", { style: { flex: "0 0 64px" } },
-          h(ButtonItem, { layout: "below", disabled: busy, onClick: () => act(() => rpc.learnedDelete(item.id)) }, "✕"))))),
+          h(ButtonItem, { layout: "below", disabled: busy, onClick: () => act(() => rpc.learnedDelete(item.id)) }, "✕"))),
+        open === item.id ? h(Text, { dim: true }, (item.steps || []).map((s, i) => h("div", { key: i }, `${i + 1}. ${s}`))) : null))),
     h(PanelSection, { title: "Storage" },
       h(Button, { disabled: busy, onClick: () => act(rpc.watchClear, "Cleared recordings.") }, "Delete all recordings")));
 }

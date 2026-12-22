@@ -128,6 +128,37 @@ def chosen(question: str, answer: str, names: list[str]) -> str:
     return names[best] if best < len(names) and chances[best] else ""
 
 
+WHERE = """An app is on the screen of a gaming PC and the user of a voice assistant says something. Decide where it has to be done.
+Words about a look, a theme, a sound, a button, a page, a list or a setting usually mean the app that is on the screen; volume of the PC,
+other apps, games, Steam and the TV are outside it. Answer with the letter only."""
+
+
+def in_app(step: tuple, words: str, seen: dict) -> tuple:
+    """With an app in front that no tool knows: "make this dark" is about the app, not the PC's night mode."""
+    from voicepilot.agent import engine as E
+
+    t = registry.get(step[0])
+    if t is None or step[0] in ("screen_task", "ui_type") or not words:
+        return step
+    if step[0] == "ui_click":  # a button nobody named is only the way there: the screen agent goes all of it
+        return step if tokens(step[1].get("target")) & tokens(words) else ("screen_task", {"goal": words})
+    app = seen["app"]
+    rows = [(f"Outside the app: {E._doing(t, step[1])}", step), (f"Do or change it inside the app {app}", ("screen_task", {"goal": words})),
+            (f"Only read something from the app {app}", ("ui_look", {"question": words}))]
+    text = f'The app {app} shows: {" | ".join(map(str, seen["elements"][:40]))}\nThe user says: "{words}"\n' + \
+        "\n".join(f"{llm.LETTERS[i]}. {label}" for i, (label, _s) in enumerate(rows))
+    try:
+        chances = llm.pick(WHERE, text, len(rows))
+    except Cancelled:
+        raise
+    except Exception:  # noqa: BLE001 - without an opinion the plan stands
+        log.exception("gaps: could not tell where to do it")
+        return step
+    best = max(range(len(rows)), key=chances.__getitem__)
+    log.info("in front is %s: %s -> %s", app, step[0], rows[best][0])
+    return rows[best][1] if chances[best] else step
+
+
 def look(snap: dict) -> dict:
     """What an app in front shows, when it is one Rory has no tools for: {"app", "elements"}. {} otherwise."""
     if priority.front(snap) != "app":

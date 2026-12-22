@@ -16,6 +16,7 @@ It stops on done, on a fail after it already looked things up, or after max step
 from __future__ import annotations
 
 import base64
+import hashlib
 import io
 import json
 import logging
@@ -229,6 +230,8 @@ def word_for_click(words, index: int, note: str, goal: str):
 
 # ---- observing -------------------------------------------------------------------------
 _LAST_OCR: dict = {}
+SEEN_W, SEEN_H = 480, 270           # fine enough that one flipped switch shows
+_CLOCK = re.compile(r"^\W*\d{1,2}[:.]\d{2}")
 
 
 class Observation:
@@ -244,7 +247,8 @@ class Observation:
             os.remove(path)
         except OSError:
             pass
-        self.digest = bytes(b // 16 for b in self.image.resize((32, 18)).convert("L").tobytes()).hex()
+        self.small = self.image.resize((SEEN_W, SEEN_H)).convert("L").tobytes()
+        self.digest = hashlib.sha1(self.small).hexdigest()
         picture = self.digest
         if _LAST_OCR.get("digest") == picture:
             self.words = list(_LAST_OCR.get("words") or [])
@@ -252,12 +256,43 @@ class Observation:
             self.words = ocr.read(self.image) if ocr.available() else []
             _LAST_OCR.clear()
             _LAST_OCR.update(digest=picture, words=list(self.words))
+        self._usable = None
         self.windows = _windows()
         self.steam_page = _steam_page()
         self.steam = _steam_controls() if self.steam_page else {}
         self.controls = {str(i["id"]): i for i in self.steam.get("items") or []}
         if self.controls:  # a flipped toggle barely changes the picture, but it is a change
             self.digest += str(hash(json.dumps(self.steam, sort_keys=True, default=str)))
+
+    @property
+    def usable(self) -> list:
+        """The controls on the screen with their states (perceive/controls.py), read once."""
+        if self._usable is None:
+            from voicepilot.integrations import input_tools
+            from voicepilot.perceive import controls
+
+            self._usable = controls.read(self.image, self.words, input_tools.focused_window())
+        return self._usable
+
+    def differs(self, before: "Observation", at: tuple | None = None) -> bool:
+        """Did something happen since `before`? A flipped switch at `at` counts, a ticking clock or a blinking cursor
+        somewhere else does not."""
+        import numpy as np
+
+        if self.digest == before.digest:
+            return False
+        if self.controls or before.controls:
+            if self.steam != before.steam:
+                return True
+        elif {w.text for w in self.words if not _CLOCK.search(w.text)} != {w.text for w in before.words if not _CLOCK.search(w.text)}:
+            return True
+        now, was = (np.frombuffer(o.small, "uint8").reshape(SEEN_H, SEEN_W).astype("int16") for o in (self, before))
+        moved = np.abs(now - was) > 14
+        if at is not None:
+            y, x = int(at[1] * SEEN_H), int(at[0] * SEEN_W)
+            if moved[max(0, y - 9):y + 10, max(0, x - 14):x + 15].sum() >= 6:
+                return True
+        return bool(moved.mean() > 0.004)
 
     def png_b64(self, width: int = 1280) -> str:
         image = self.image
@@ -408,12 +443,21 @@ def _lookup_hints(topic: str) -> tuple[str, bool]:
 def run(goal: str, game: dict | None = None, pause_first: bool = False, hints: str = "",
         researched: bool = False) -> tuple[bool, str]:
     """Reach goal on screen. hints = how to do it, if that is known; otherwise the web is asked first."""
-    if not researched and not hints:
-        hints, researched = _lookup_hints(goal)
+    from voicepilot.skills import operate
+
     see_always = _vision_ok()                 # the model sees every screenshot; the text on it is a help
     in_game = games.game_running()
     devices.hold_pad()
     try:
+        if pause_first:
+            devices.key("esc")
+            current_token().sleep(0.8)
+            pause_first = False
+        done = operate.run(goal, hints)       # by its controls; None = this screen doesn't have any it can use
+        if done is not None:
+            return done
+        if not researched and not hints:
+            hints, researched = _lookup_hints(goal)
         return _loop(goal, game, pause_first, hints, researched, see_always)
     finally:
         devices.release_pad()
@@ -430,7 +474,7 @@ def _loop(goal, game, pause_first, hints, researched, see_always):
     history: list[str] = []
     route: list[str] = []
     unchanged = 0
-    last_digest = ""
+    last_obs = last_point = None
     look_next = False
     give_ups = 0
     recent_tokens: list[str] = []
@@ -473,13 +517,13 @@ def _loop(goal, game, pause_first, hints, researched, see_always):
         show("Looking at the screen…", "looking")
         obs = Observation()
         token.check()
-        changed = obs.digest != last_digest
-        unchanged = 0 if changed or not last_digest else unchanged + 1
+        changed = last_obs is None or obs.differs(last_obs, last_point)
+        unchanged = 0 if changed else unchanged + 1
         if acted and not changed:
             no_progress += 1
         elif changed:
             no_progress = 0
-        last_digest = obs.digest
+        last_obs, last_point = obs, None
         if goal_reached(goal, page=obs.steam_page):
             _save_hint(appid, goal, route)
             return True, "Done."
@@ -527,7 +571,7 @@ def _loop(goal, game, pause_first, hints, researched, see_always):
         if notes:
             parts.append("Notes:\n" + "\n".join(notes))
         parts.append(f"Done so far:\n{recent}")
-        if last_digest and not changed and history:
+        if not changed and history:
             parts.append("WARNING: the screen did not change after the last action. Try something different.")
         if rethink:
             parts.append("The last actions failed or repeated. Look at the picture and choose a different control.")
@@ -665,6 +709,7 @@ def _loop(goal, game, pause_first, hints, researched, see_always):
                 history.append(f'{action} "{label}" -> BLOCKED, not allowed')
                 continue
             show(f"Clicking “{label}”")
+            last_point = point
             if action == "double_click":
                 devices.click(*point)
                 token.sleep(0.08)

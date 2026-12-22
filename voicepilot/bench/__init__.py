@@ -129,15 +129,16 @@ def make_room(model: str, patience_s: float = 30) -> None:
 
 
 @contextmanager
-def using_model(name: str | None):
-    """Run the agent on another Ollama model for the length of a benchmark (after the PC is idle), paced."""
+def using_model(name: str | None, in_cloud: str = ""):
+    """Run the agent on another Ollama model for the length of a benchmark (after the PC is idle), paced.
+    in_cloud: a cloud provider instead, on the user's own account; only when somebody asked for exactly that."""
     from voicepilot import cloud
     from voicepilot.core import llm
 
     wait_for_quiet_machine()
     pace = Pace()
     patches = [mock.patch.object(llm, "_post", pace.wrap(llm._post)),
-               mock.patch.object(cloud, "provider", lambda: "")]  # never the user's cloud account, whatever is set
+               mock.patch.object(cloud, "provider", lambda: in_cloud)]  # never the user's cloud account just because it is set up
     if name:
         patches.append(mock.patch.object(llm, "agent_model", lambda: name))
     for p in patches:

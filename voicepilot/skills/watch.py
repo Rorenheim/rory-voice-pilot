@@ -1,4 +1,8 @@
-"""Watch and learn: record a user demonstration, name it, and reuse it later."""
+"""Watch and learn: record a user demonstration, name it, and reuse it later.
+
+Only between "Start recording" and "End recording". Besides the input it notes which apps were opened and used, and which
+control was pressed in each (skills/macros.py turns that into steps that find the control again). What is typed into a
+password field is never written down."""
 
 from __future__ import annotations
 
@@ -26,9 +30,11 @@ DIR = os.path.join(config.HOME, ".local", "share", "voice-pilot", "watch")
 SESSIONS = os.path.join(DIR, "sessions")
 COMMANDS = os.path.join(DIR, "commands.json")
 _KEEP_SESSIONS = 20
-_MAX_RECORD_S = 120.0
+_MAX_RECORD_S = 300.0
 _SHOT_EVERY_S = 1.2
-_MAX_SHOTS = 40
+_MAX_SHOTS = 120
+_APP_EVERY_S = 0.5
+_SHELL = {"plasmashell", "krunner", "org.kde.plasmashell", "org.kde.krunner", ""}   # the desktop itself, not an app
 _MAX_EVENTS = 4000
 _MATCH = 0.74
 
@@ -129,6 +135,13 @@ def _system_snapshot() -> dict:
         pass
     if snap["session"] == "gamescope":
         return snap
+    snap["cursor"] = _cursor()
+    return snap
+
+
+def _cursor() -> dict | None:
+    if screen.session() == "gamescope":
+        return None
     try:
         raw = desktop.kwin_script(
             """
@@ -140,10 +153,36 @@ def _system_snapshot() -> dict:
             });
             """
         )
-        snap["cursor"] = json.loads(raw)
+        return json.loads(raw)
     except Exception:
-        pass
-    return snap
+        return None
+
+
+def _front() -> dict | None:
+    """The app in front now: {"app": class, "title", and where its window is as x, y, width, height}."""
+    if screen.session() == "gamescope":
+        running = games.running()
+        return {"app": str(running[0].get("name") or ""), "title": "", "game": True} if running else {"app": "steam", "title": ""}
+    window = next((w for w in desktop.list_windows() if w.get("active")), None)
+    if window is None or window.get("cls") in _SHELL:
+        return {"app": "", "title": "", "shell": True}     # the panel, the launcher or nothing has the focus
+    return {"app": window.get("cls") or "", "title": window.get("caption") or "",
+            **{k: window.get(k) for k in ("x", "y", "width", "height")}}
+
+
+def _without_secrets(inputs: list[dict], secret: list[tuple[float, float]]) -> list[dict]:
+    """The input without the keys pressed while a password field had the focus: from the click or Tab that went there."""
+    out = list(inputs)
+    for begin, end in secret:
+        starts = [i["t"] for i in out if i["t"] <= begin and (i["kind"] == "click" or i.get("code") == "KEY_TAB")]
+        begin = max(starts) if starts else begin - 2.0
+        keys = [i for i in out if i["kind"] == "key" and str(i.get("code", "")).startswith("KEY_") and begin < i["t"] <= end]
+        if not keys:
+            continue
+        at = out.index(keys[0])
+        out = [i for i in out if i not in keys]
+        out.insert(at, {"kind": "secret", "t": keys[0]["t"]})
+    return out
 
 
 def _journal(since: float, until: float) -> list[str]:
@@ -169,7 +208,8 @@ def _trim_sessions() -> None:
         names = sorted(os.listdir(SESSIONS))
     except OSError:
         return
-    for name in names[:-_KEEP_SESSIONS]:
+    used = {os.path.basename(c.get("dir") or "") for c in load_commands()}
+    for name in [n for n in names if n not in used][:-_KEEP_SESSIONS]:
         shutil.rmtree(os.path.join(SESSIONS, name), ignore_errors=True)
 
 
@@ -189,9 +229,11 @@ class Recorder:
         self._rel = [0, 0, 0]
         self._abs_last: dict[tuple[str, int], int] = {}
         self._routes: list[dict] = []
+        self._apps: list[dict] = []                      # which app was in front, from when on
+        self._secret: list[tuple[float, float]] = []     # while a password field had the focus
 
     def start(self) -> dict:
-        os.makedirs(self.dir, exist_ok=True)
+        os.makedirs(self.dir, mode=0o700, exist_ok=True)
         self.active = True
         self.started = time.time()
         start = _system_snapshot()
@@ -201,6 +243,8 @@ class Recorder:
             threading.Thread(target=self._shot_loop, name="watch-shots", daemon=True),
             threading.Thread(target=self._input_loop, name="watch-input", daemon=True),
             threading.Thread(target=self._route_loop, name="watch-routes", daemon=True),
+            threading.Thread(target=self._app_loop, name="watch-apps", daemon=True),
+            threading.Thread(target=self._secret_loop, name="watch-secret", daemon=True),
         ]
         for thread in self._threads:
             thread.start()
@@ -214,6 +258,7 @@ class Recorder:
             thread.join(timeout=1.0)  # loops wait on _stop; a screenshot in flight is left to finish
         ended = time.time()
         end = _system_snapshot()
+        self._events = _without_secrets(self._events, self._secret)
         logs = _journal(self.started, ended)
         how = self._summarize(end, logs)
         session = {
@@ -226,6 +271,7 @@ class Recorder:
             "end": end,
             "inputs": self._events,
             "routes": self._routes,
+            "apps": self._apps,
             "screens": self._shot_meta,
             "logs": logs,
             "how": how,
@@ -277,7 +323,7 @@ class Recorder:
             if self._stop.wait(_SHOT_EVERY_S):
                 break
         if time.time() - self.started >= _MAX_RECORD_S:
-            events.emit("info", "Watch recording reached two minutes and will stop.")
+            events.emit("info", "Recording reached five minutes and will stop.")
             self._stop.set()
 
     def _route_loop(self) -> None:
@@ -291,6 +337,38 @@ class Recorder:
                 self._routes.append({"route": route, "t": round(time.time() - self.started, 3)})
                 last = route
             self._stop.wait(0.3)
+
+    def _app_loop(self) -> None:
+        """Which app is in front, and where its window is; one entry per change."""
+        last = None
+        while not self._stop.is_set():
+            try:
+                now = _front()
+            except Exception:  # noqa: BLE001 - the clicks are still recorded
+                now = None
+            if now and (last is None or any(now.get(k) != last.get(k) for k in {*now, *last} if k != "title")):
+                self._apps.append({**now, "t": round(time.time() - self.started, 3)})
+                last = now
+            self._stop.wait(_APP_EVERY_S)
+
+    def _secret_loop(self) -> None:
+        from voicepilot.integrations import text_focus
+
+        since = None
+        while not self._stop.is_set():
+            now = round(time.time() - self.started, 3)
+            try:
+                hidden = bool(text_focus.focused().get("password"))
+            except Exception:  # noqa: BLE001
+                hidden = False
+            if hidden and since is None:
+                since = now
+            elif not hidden and since is not None:
+                self._secret.append((since, round(time.time() - self.started, 3)))
+                since = None
+            self._stop.wait(0.4)
+        if since is not None:
+            self._secret.append((since, float("inf")))
 
     def _input_loop(self) -> None:
         sel = selectors.DefaultSelector()
@@ -365,9 +443,7 @@ class Recorder:
             if event.value == 1 and event.code in (e.BTN_LEFT, e.BTN_RIGHT, e.BTN_MIDDLE, e.BTN_TOUCH):
                 item["kind"] = "click"
                 try:
-                    snap = _system_snapshot()
-                    item["cursor"] = snap.get("cursor")
-                    item["windows"] = [w.get("caption") for w in snap.get("windows") or [] if not w.get("minimized")][:6]
+                    item["cursor"] = _cursor()
                 except Exception:
                     pass
             self._add_event(item)
@@ -403,7 +479,9 @@ class Recorder:
         steps = []
         for item in self._events:
             kind = item.get("kind")
-            if kind == "key" and item.get("down"):
+            if kind == "secret":
+                steps.append("typed a password (not recorded)")
+            elif kind == "key" and item.get("down"):
                 steps.append(f"press {item.get('code')}")
             elif kind == "click" and item.get("down"):
                 cursor = item.get("cursor") or {}
@@ -426,6 +504,7 @@ class Recorder:
         lines = [
             f"Session: {start.get('session') or screen.session()}",
             f"Games: {', '.join(games_now) or 'none'}",
+            f"Apps used: {', '.join(dict.fromkeys(a['app'] for a in self._apps if a['app'])) or 'unknown'}",
             f"Windows at start: {', '.join(start_wins) or 'unknown'}",
             f"Windows at end: {', '.join(end_wins) or 'unknown'}",
             "User actions: " + (" -> ".join(compact[:40]) or "no button presses recorded"),
@@ -523,6 +602,9 @@ def save_command(text: str) -> dict:
             entry["macro"] = macros.compile_session(demo["dir"], json.load(handle))
     except Exception:  # noqa: BLE001 - compiled on first use instead
         log.exception("macro compile failed")
+    for old in load_commands():                           # taught again: the old recording is of no more use
+        if _norm(old.get("command") or "") == _norm(phrase):
+            shutil.rmtree(old.get("dir") or os.devnull, ignore_errors=True)
     commands.append(entry)
     _save_commands(commands)
     with _lock:

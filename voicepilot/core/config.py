@@ -32,6 +32,8 @@ DEFAULTS = {
     # bigger_model switches agent_model_desktop on: it then replaces agent_model on the desktop while no game runs
     # and it fits in the free video memory. Off unless the user wants it: slower and about 7.5 GB.
     "bigger_model": False,
+    # a model trained to choose from lists (Intern-Decision) for the screen agent's yes/no and which-one questions; "" = the agent model
+    "decision_model": "",
     "agent_model_desktop": "qwen3.5:9b",
     # Main agent and screenshot calls in the cloud instead of Ollama (voicepilot/cloud). provider: "" = local,
     # "anthropic" (API key), "openai" (API key), "codex" (ChatGPT plan via the Codex CLI). model "" = provider

@@ -59,9 +59,18 @@ def _status() -> dict:
     }
 
 
+def _steps(command: dict) -> list[str]:
+    from voicepilot.skills import macros
+
+    try:
+        return macros.describe(command.get("macro") or {})
+    except Exception:  # noqa: BLE001 - an old or damaged recording still shows up, without its steps
+        return []
+
+
 def _learned() -> list[dict]:
     return [{"id": c.get("id"), "command": c.get("command", ""), "time": c.get("time"),
-             "screens": len(c.get("screens") or [])} for c in watch.load_commands()]
+             "screens": len(c.get("screens") or []), "steps": _steps(c)} for c in watch.load_commands()]
 
 
 def _learned_delete(command_id: str) -> dict:

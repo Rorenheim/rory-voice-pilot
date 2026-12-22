@@ -210,7 +210,11 @@ def pick(system: str, user: str, n: int, role: str = "agent", timeout: float = 6
     name = for_role(role)
     body = {"model": name, "messages": messages, "think": False, "keep_alive": config.load().get("llm_keep_alive", "3m"),
             "options": {**_options(name), "num_predict": 1}, "logprobs": True, "top_logprobs": 20}
-    data = abandonable(_post, body, timeout, current_token())
+    return _letters(abandonable(_post, body, timeout, current_token()), n)
+
+
+def _letters(data: dict, n: int) -> list[float]:
+    letters = LETTERS[:n]
     found = dict.fromkeys(letters, 0.0)
     for row in (data.get("logprobs") or [{}])[0].get("top_logprobs") or []:
         letter = str(row.get("token") or "").strip().upper()
@@ -221,6 +225,31 @@ def pick(system: str, user: str, n: int, role: str = "agent", timeout: float = 6
         said = _answer_part(data.get("message") or {})[:1].upper()
         return [float(c == said) for c in letters]
     return [p / total for p in found.values()]
+
+
+_DECIDER = ("You are a careful decision assistant. Use the state and decision schema in the user message to make the requested "
+            "decisions. For every field, choose exactly one answer symbol (e.g. A, B, C, ...) from its listed options and return "
+            "one valid JSON object mapping each field name to its chosen symbol. Use the field names and symbols exactly as "
+            "given. Do not include explanations, Markdown, or extra text.")
+
+
+def decide(state: str, question: str, options: list[str]) -> list[float]:
+    """How likely each option is the right answer. A decision model (Intern-Decision, config `decision_model`) answers in the
+    layout it was trained on; without one the agent model picks a letter."""
+    from voicepilot import cloud
+
+    name = str(config.load().get("decision_model") or "")
+    if not name or cloud.active():
+        lines = "\n".join(f"{LETTERS[i]}: {o}" for i, o in enumerate(options))
+        return pick(f"{question} Answer with the letter only.", f"{state}\n\n{lines}", len(options))
+    lines = "\n".join(f"    {LETTERS[i]} = {i}: {o}" for i, o in enumerate(options))
+    said = ("Return one answer for every field using the supplied answer symbols.\n\n## State\n" + json.dumps(state, ensure_ascii=False)
+            + f"\n## Decision schema\nanswer: {question}\n{lines}")
+    body = {"model": name, "messages": [{"role": "system", "content": _DECIDER}, {"role": "user", "content": said},
+                                        {"role": "assistant", "content": '{\n    "answer": "'}],
+            "think": False, "keep_alive": config.load().get("llm_keep_alive", "3m"),
+            "options": {**_options(name), "num_predict": 1}, "logprobs": True, "top_logprobs": 20}
+    return _letters(abandonable(_post, body, 60, current_token()), len(options))
 
 
 def _answer_part(message: dict) -> str:
