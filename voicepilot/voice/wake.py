@@ -22,7 +22,10 @@ _WAKE_SET = {phrase.lower() for phrase in WAKE_PHRASES} | {"rori", "hey rori", "
 
 # Whisper's spelling of the wake phrase at the start of a transcript.
 STRIP = re.compile(
-    r"^\W*(?:(?:hey|hi|hay)[\s,]+)?(rory|rori|rorie|lori|roary|row[\s-]?ree|roar[\s-]?ee)\b[\W]*",
+    r"^\W*(?:(?:hey|hi|hay)[\s,]+)?(rory|rori|rorie|lori|roary|row[\s-]?ree|roar[\s-]?ee)\b[\W]*"
+    # What Whisper made of a real "Hey Rory": "Hey Rody", "Eirori", "E Errori", "Heirory", "Yeah, hey Rory".
+    r"|^\W*(?:yeah[\s,]+)?(?:hey|hi|hay)[\s,]+(?:ro[rd](?:y|i|ie|ey))\b[\W]*"
+    r"|^\W*(?:h?ei|e[\s,]+(?:er)?|e[\s,]*er)r?ro?[rd](?:y|i|ie)\b[\W]*",
     re.I,
 )
 

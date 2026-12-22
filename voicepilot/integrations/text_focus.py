@@ -15,6 +15,7 @@ import sys
 import time
 
 from voicepilot.agent.tools import tool
+from voicepilot.integrations import a11y
 
 MODES = ("type", "replace", "clear", "delete_word")
 UNKNOWN = {"ok": True, "known": False}
@@ -67,6 +68,8 @@ print(json.dumps(out))
 
 @tool("text_focused", "input", "Which field has the keyboard focus, and the text in it (never a password).")
 def focused() -> dict:
+    if not a11y.alive():
+        return dict(UNKNOWN)
     try:
         out = subprocess.run([sys.executable, "-I", "-c", _HELPER], capture_output=True, text=True, timeout=3.5)
         found = json.loads(out.stdout.strip().splitlines()[-1]) if out.returncode == 0 and out.stdout.strip() else {}

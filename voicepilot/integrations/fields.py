@@ -274,6 +274,10 @@ class TreeFields:
     checks = True
 
     def __init__(self):
+        from voicepilot.integrations import a11y
+
+        if not a11y.alive():
+            raise RuntimeError(a11y.GONE)
         self.proc = subprocess.Popen([sys.executable, "-I", "-c", _HELPER], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                      stderr=subprocess.DEVNULL, text=True)
 

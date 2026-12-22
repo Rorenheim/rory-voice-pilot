@@ -15,6 +15,10 @@ Everything in `voicepilot/` (except the two Preact files), `decky-plugin/`, `sys
 
 The logo, `decky-plugin/assets/logo.png`, was made for this project with Claude (Anthropic), an AI assistant. As far as I hold rights in it, it is under the same Apache License 2.0 as the code. In some countries nobody can hold copyright in a picture made by AI.
 
+## Ideas from other projects
+
+- **NOCA** (NVIDIA), Apache-2.0, <https://github.com/NVIDIA/NOCA>. Three rules follow ideas from its design: "done" needs something that was observed, an action whose outcome is unknown is not repeated, and a click is tied to the screen it was planned on. They are written anew for Rory; no NOCA code is copied.
+
 ## Runtime programs and models
 
 | Project | What Rory uses it for | License I found | Link |

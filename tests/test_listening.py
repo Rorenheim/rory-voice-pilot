@@ -55,6 +55,15 @@ class Listening(unittest.TestCase):
         self.say(1.5, QUIET)
         self.assertEqual(self.ended, [(True, "silence")])
 
+    def test_real_mishearings_of_the_wake_word(self):
+        from voicepilot.voice.wake import STRIP
+
+        for heard in ("Hey Rody.", "Eirori.", "Eirodi.", "E Errori.", "E Rory.", "Heirory", "Yeah, hey Rory.", "Hey Rody, open Steam"):
+            self.assertTrue(STRIP.match(heard), heard)
+        for heard in ("Ferrari, Ferrari,", "Hey Adore.", "Why?", "Hey Robby", "Rodeo tonight", "Erode the wall", "Error is here",
+                      "Every day", "Here already", "Hey buddy"):
+            self.assertFalse(STRIP.match(heard), heard)
+
     def test_a_yes_ends_the_answer_at_once(self):
         from voicepilot.agent import entry
 

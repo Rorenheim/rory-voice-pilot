@@ -15,7 +15,7 @@ OK, NOTE, BAD = "ok", "note", "problem"
 def checks() -> list[tuple[str, str, str]]:
     """[(state, what, detail)]"""
     out = []
-    for probe in (_models, _cloud, _voice, _session, _steam, _browser, _gamescope, _servers, _tools, _service, _panels):
+    for probe in (_models, _cloud, _voice, _session, _accessibility, _steam, _browser, _gamescope, _servers, _tools, _service, _panels):
         try:
             out += probe()
         except Exception as error:  # noqa: BLE001 - one probe must not hide the others
@@ -126,6 +126,12 @@ def _browser() -> list:
                 return [(OK, "browser", "tells Rory which text fields a page has")]
             return [(NOTE, "browser", "text fields are only found on a picture, which is slower: scripts/chrome_accessibility.sh, then restart it")]
     return []
+
+
+def _accessibility() -> list:
+    from voicepilot.integrations import a11y
+
+    return [(OK, "accessibility", "apps can name their buttons and fields")] if a11y.alive() else [(NOTE, "accessibility", a11y.GONE)]
 
 
 def _gamescope() -> list:

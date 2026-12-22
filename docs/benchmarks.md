@@ -60,6 +60,18 @@ For comparison, the engine before this one passed 5 of the first 14 dev tasks wi
 
 What a simulated PC can't tell you: whether Steam, Gamescope or a web page really reacts, whether speech was understood, and how a request I didn't think of goes.
 
+### 24 mixed requests, 7.0.0 and 7.1.0
+
+One run each on 2026-12-22, on the simulated PC. Most of the 24 were picked because an earlier version failed them, so this is a hard set, and a difference of one or two requests means nothing.
+
+| | Local, 7.0.0 | Local, 7.1.0 | Cloud planner, 7.0.0 | Cloud planner, 7.1.0 |
+|---|---|---|---|---|
+| Passed | 13 | 13 | 17 | 16 |
+| Claimed success wrongly | 7 | 5 | 5 | 4 |
+| Median time | 2.0 s | 1.9 s | 7.4 s | 7.3 s |
+
+The 26 typing requests that came with 7.1.0 all pass, but they were written together with the feature. Ambiguous requests are still the weak spot: the cloud planner got 1 of 4.
+
 ## Held-out results
 
 These are from older engines, which are no longer in the code. I haven't repeated them since.

@@ -46,6 +46,8 @@ KWIN_REVERSIBLE = {"invoke_ui_action", "mouse_click", "mouse_move", "mouse_scrol
                    "mouse_button_down", "mouse_button_up", "keyboard_type", "keyboard_type_unicode",
                    "keyboard_key", "keyboard_key_down", "keyboard_key_up", "focus_window",
                    "window_set_geometry", "window_set_desktop", "launch_app"}
+# These read the accessibility bus, and kwin-mcp's helper crashes when that is gone.
+KWIN_TREE = {"accessibility_tree", "list_windows", "find_ui_elements", "wait_for_element", "invoke_ui_action"}
 EXTERNAL = {
     "kwin": {
         "command": "kwin-mcp",
@@ -303,6 +305,11 @@ class Bridge:
     def call(self, server: str, tool: str, args: dict, read_only: bool = False) -> dict:
         """One call. A lost connection is re-opened; only a read-only call is then sent again, because a
         change may have happened before the connection dropped."""
+        if server == "kwin" and tool in KWIN_TREE:
+            from voicepilot.integrations import a11y
+
+            if not a11y.alive():
+                return unavailable(a11y.GONE)
         link = self.links.get(server)
         if link is None or self.loop is None:
             return unavailable(f"the {server} MCP server is not running")
