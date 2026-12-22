@@ -99,7 +99,7 @@ def _special(name: str, a: dict, result: dict) -> str:
         page = str(a.get("page") or "library")
         return f"Steam's {page} {'are' if page.endswith('s') and page != 'news' else 'is'} open."
     if name == "steam_download":
-        done = {"pause": "paused", "resume": "running again", "queue": "queued", "remove": "removed from the list"}
+        done = {"pause": "paused", "resume": "running again", "queue": "queued", "sooner": "further up in the queue", "later": "further down in the queue", "remove": "removed from the list"}
         if a.get("action") in done:
             return (f"{a['game']}'s download is" if a.get("game") else "All downloads are") + f" {done[a['action']]}."
     if name == "steam_launch_options" and not str(a.get("options") or "").strip():

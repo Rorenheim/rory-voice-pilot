@@ -399,9 +399,9 @@ def _steam_setting(change):
     return call("steam_set_setting", request=change)
 
 
-@cap("steam_download", "steam", "Downloads and updates: list, pause, resume, queue or remove. "
+@cap("steam_download", "steam", "Downloads and updates: list, pause, resume, queue, sooner or later (its place in the queue), remove. "
      "game = only that game's; empty = all of them.",
-     {"action": enum("list", "pause", "resume", "queue", "remove"), "game": S}, ["action"], "reversible",
+     {"action": enum("list", "pause", "resume", "queue", "sooner", "later", "remove"), "game": S}, ["action"], "reversible",
      reads=("list",),
      if_asked={"remove": "wants a download removed or cancelled"})
 def _steam_download(action, game=""):
@@ -413,6 +413,8 @@ def _steam_download(action, game=""):
         if action in ("pause", "resume"):
             return call("steam_pause_all_downloads", paused=action == "pause")
         return failed(f"which game's download should I {action}?")
+    if action in ("sooner", "later"):
+        return call("steam_move_download", game=game, direction="up" if action == "sooner" else "down")
     return call(f"steam_{action}_download", game=game)
 
 

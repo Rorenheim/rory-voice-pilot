@@ -52,7 +52,7 @@ Your own tools appear under "plugins" on your PC ([write-a-tool.md](write-a-tool
 | `steam_client` | changes | The Steam client itself: go offline or online, check for client updates, restart Steam, open or leave Big Picture. |
 | `steam_cloud` | changes; only looks for: status; asks for: keep_local, keep_cloud | Steam Cloud saves of a game: status, retry a failed sync, or settle a conflict by keeping this PC's saves (keep_local) or the cloud's (keep_cloud). |
 | `steam_collection` | changes; only looks for: list; asks for: delete | The collections in the Steam library: list them, add a game to one or remove it, create or delete one. (Opening one: steam_library_view.) |
-| `steam_download` | changes; only looks for: list | Downloads and updates: list, pause, resume, queue or remove. game = only that game's; empty = all of them. |
+| `steam_download` | changes; only looks for: list | Downloads and updates: list, pause, resume, queue, sooner or later (its place in the queue), remove. game = only that game's; empty = all of them. |
 | `steam_friends` | looks | The user's Steam friends and what they're playing. |
 | `steam_install` | asks | Open Steam's install dialog for a game the user owns. |
 | `steam_invite` | asks | Invite a Steam friend to the running game. |

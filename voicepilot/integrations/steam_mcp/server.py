@@ -532,7 +532,8 @@ async def launch(game: str) -> dict:
 async def close(game: str) -> dict:
     """Close a running game through Steam and confirm it stopped."""
     appid, name = await _appid(game)
-    if appid not in await _running():
+    if appid not in await _running():  # it may still be starting: then the launch is stopped
+        await js(f'SteamClient.Apps.CancelLaunch("{appid}"); return true;')
         return {"ok": True, "game": name, "before": "not running", "after": "not running", "verified": True}
     await js(f'SteamClient.Apps.TerminateApp("{appid}", false); return true;')
 
