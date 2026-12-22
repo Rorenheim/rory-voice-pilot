@@ -171,6 +171,7 @@ class PlannedValuesTest(unittest.TestCase):
         self.assertEqual(priority.settle(click, ["open the display settings"], tools, GAME, "open the display settings"), click)
 
     def test_what_is_named_outright_wins(self):
+        steam_catalog.use(self, full=True)
         tools = list(capabilities.CAPS.values())
         page = lambda *p: ("steam_page", dict(zip(("page", "tab", "submenu"), p)))  # noqa: E731
         change = lambda text: ("steam_setting", {"change": text})  # noqa: E731
@@ -211,6 +212,7 @@ class PlannedValuesTest(unittest.TestCase):
                          [page("settings", "internet", "Other network...")])
 
     def test_never_can_be_an_order(self):
+        steam_catalog.use(self, full=True)
         for text, want in (("never dim the display", True), ("the dimming to 15 minutes", True), ("never restart my games without asking", False),
                            ("go to sleep in 2 hours", False), ("always check the logs first", False)):
             self.assertEqual(priority.ordered(text), want, text)
@@ -221,6 +223,7 @@ class PlannedValuesTest(unittest.TestCase):
             self.assertEqual(steps._not_asked_for("set sleep to 2 hours and the dimming to 15 minutes", planned), [])
 
     def test_show_can_be_a_switch(self):
+        steam_catalog.use(self, full=True)
         tools = list(capabilities.CAPS.values())
         look = [("steam_setting_value", {"setting": "x"})]
         text = "show download rates in bits per second"
@@ -248,6 +251,7 @@ class PlannedValuesTest(unittest.TestCase):
         self.assertIn("already on", said)
 
     def test_two_settings_in_one_breath(self):
+        steam_catalog.use(self, full=True)
         from voicepilot.skills import steam_settings
 
         self.assertEqual(steam_settings._each("pick the Hades startup movie and use it as the wake movie"),

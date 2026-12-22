@@ -4,6 +4,7 @@ import unittest
 from datetime import datetime
 from unittest import mock
 
+import steam_catalog
 from voicepilot import notes
 from voicepilot.agent import gaps, state, tools
 from voicepilot.capabilities import needs
@@ -76,6 +77,7 @@ class Meant(unittest.TestCase):
                 self.assertEqual(needs.clicked({"target": target}, "click on it"), want)
 
     def test_a_settings_page_is_opened_not_clicked_for(self):
+        steam_catalog.use(self, full=True)
         with mock.patch("voicepilot.capabilities._session", return_value="gamescope"), \
                 mock.patch.object(needs, "_call", return_value={"friends": []}):
             found = needs.clicked({"target": "Show Advanced Settings"}, "show the advanced controller settings")
