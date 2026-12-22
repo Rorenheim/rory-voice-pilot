@@ -104,6 +104,17 @@ class Progress:
                 self.step_text = detail
             self._publish(changed)
 
+    def wait(self, question: str) -> None:
+        """The task stopped at a question: it is not done, and says so until the answer comes or let_go()."""
+        self.stage("waiting", question)
+
+    def let_go(self) -> None:
+        """No answer came: the pill may leave. The question itself can still be answered."""
+        with self._lock:
+            if not self.finished:
+                self.finished = True
+                self._publish(True)
+
     def finish(self, ok: bool, message: str) -> None:
         with self._lock:
             if self.finished:

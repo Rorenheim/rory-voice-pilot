@@ -29,6 +29,10 @@ from voicepilot.voice.wake import WakeWord
 log = logging.getLogger("voicepilot")
 
 
+ANSWER_WAIT_S = 8.0         # how long the microphone stays open for the answer to a question
+WAITING_SHOWN_S = 30.0      # how long the pill shows an open question when nobody answers
+
+
 class Pilot:
     def __init__(self):
         self.capture = audio.Capture(self._captured)
@@ -195,6 +199,8 @@ class Pilot:
         self.wake.pause(False)  # the wake word stays live while the task runs
         if wav is None and following:
             if not self.busy:
+                if self.tasks.current is not None:
+                    self._stop_waiting(self.tasks.current)
                 events.set_state("idle")  # no follow-up: close quietly
             return
         if wav is None:
@@ -266,7 +272,13 @@ class Pilot:
         if latest:
             self.barge.stop()
         devices.drop_idle_pad()
-        if progress is not None:
+        asks = ok and not stalled and self._asks(trace)
+        if progress is not None and asks and latest:
+            progress.wait(message)
+            timer = threading.Timer(WAITING_SHOWN_S, self._stop_waiting, (task,))
+            timer.daemon = True
+            timer.start()
+        elif progress is not None:
             progress.finish(ok, message)
         bind(None)
         if trace is not None:
@@ -291,17 +303,29 @@ class Pilot:
             tts.speak("I couldn't do that.")
         if latest and not self.capture.active:
             events.set_state("idle")
-        if latest and trace is not None and (trace.get("spoke") or trace.get("listen_again")):
-            self._followup(trace)
+        if latest and trace is not None and trace.get("source") in ("wake", "button", "followup"):
+            self._followup(task, trace, asks)
 
-    def _followup(self, trace: dict) -> None:
-        """After Rory answers or asks out loud, listen a few seconds for a reply without the wake word."""
-        seconds = float(config.load().get("followup_s") or 0)
-        if seconds <= 0 or not self.enabled() or self.capture.active or self.busy:
+    @staticmethod
+    def _asks(trace: dict | None) -> bool:
+        """Whether this request ended with a question that is still open."""
+        from voicepilot.agent import engine
+
+        waiting = engine.pending_approval() if trace and trace.get("task_id") else None
+        return bool(waiting and waiting["task_id"] == trace["task_id"])
+
+    def _stop_waiting(self, task) -> None:
+        if self.tasks.current is task and not self.capture.active and task.progress is not None:
+            task.progress.let_go()
+
+    def _followup(self, task, trace: dict, asks: bool) -> None:
+        """After a question the microphone opens for the answer, no wake word needed. Not after every reply: an open
+        microphone nobody expects picks up the TV. (This runs at the end of the task's own thread, so self.busy is
+        still true here and says nothing.)"""
+        asked = asks or str(trace.get("result") or "").rstrip().endswith("?") or bool(trace.get("listen_again"))
+        if not asked or not self.enabled() or self.capture.active or self.tasks.current is not task:
             return
-        asked = str(trace.get("result") or "").rstrip().endswith("?") or bool(trace.get("listen_again"))
-        if games.running() and not asked and trace.get("ok"):
-            return  # in a match only a question or something that went wrong keeps the mic open
+        seconds = max(ANSWER_WAIT_S, float(config.load().get("followup_s") or 0))
         self._listen(via_wake=False, wait_s=seconds, nothing_s=seconds, followup=True)
 
     def _ask_for_help(self, trace: dict | None, retrying: bool) -> None:

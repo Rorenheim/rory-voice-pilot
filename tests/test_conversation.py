@@ -27,9 +27,15 @@ class ThreadTest(unittest.TestCase):
     def test_turns_are_kept_until_idle_then_reset(self):
         self._say("Go to my friends list in Steam", "Opened your friends list.")
         self.assertFalse(conversation.current().empty())
-        later = time.monotonic() + 181
-        with mock.patch.object(conversation.time, "monotonic", return_value=later):
-            self.assertTrue(conversation.current().empty())
+        for idle, gone in ((89, False), (91, True)):
+            with mock.patch.object(conversation.time, "monotonic", return_value=time.monotonic() + idle):
+                self.assertEqual(conversation.current().empty(), gone, idle)
+
+    def test_how_long_a_thread_lives_is_a_setting(self):
+        self._say("Go to my friends list in Steam", "Opened your friends list.")
+        with mock.patch.object(conversation.config, "load", return_value={"thread_idle_s": 300}), \
+                mock.patch.object(conversation.time, "monotonic", return_value=time.monotonic() + 200):
+            self.assertFalse(conversation.current().empty())
 
     def test_busy_thread_never_expires(self):
         self._say("open the browser")

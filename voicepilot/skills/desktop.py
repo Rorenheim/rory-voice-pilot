@@ -404,12 +404,33 @@ def installed_apps() -> list[dict]:
     return sorted(found.values(), key=lambda app: app["name"].lower())
 
 
+# An app said by its job: the one the user chose for it in the system, whatever other programs are called.
+_JOBS = {"browser": "x-scheme-handler/https", "web browser": "x-scheme-handler/https", "internet browser": "x-scheme-handler/https",
+         "internet": "x-scheme-handler/https", "file manager": "inode/directory", "file explorer": "inode/directory",
+         "file browser": "inode/directory", "mail": "x-scheme-handler/mailto", "email": "x-scheme-handler/mailto",
+         "mail app": "x-scheme-handler/mailto", "mail program": "x-scheme-handler/mailto"}
+
+
+def _default_app(said: str) -> dict | None:
+    mime = _JOBS.get(re.sub(r"^(?:(?:the|my|a|an|default) )+", "", _norm(said)))
+    if not mime:
+        return None
+    try:
+        chosen = _run(["xdg-mime", "query", "default", mime], timeout=4).stdout.strip().removesuffix(".desktop")
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return next((a for a in installed_apps() if a["id"] == chosen), None)
+
+
 def resolve_app(said: str) -> dict | None:
     if not said.strip():
         return None
     exact = next((a for a in installed_apps() if _norm(a["name"]) == _norm(said)), None)
     if exact is not None:  # on GNOME there is an app called just "Settings" or "Files"
         return exact
+    default = _default_app(said)
+    if default is not None:
+        return default
     query = _APP_ALIASES.get(_norm(said), said).strip()
     q = _norm(query)
     best = None

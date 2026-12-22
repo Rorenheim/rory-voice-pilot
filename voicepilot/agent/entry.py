@@ -11,6 +11,8 @@ import logging
 import re
 import threading
 
+from voicepilot.core import tasks
+
 log = logging.getLogger("voicepilot")
 _warm = threading.Lock()
 _ready = False
@@ -99,6 +101,28 @@ def strip_crumbs(text: str) -> str:
     return out
 
 
+REPLY = """A voice assistant asked its user a question and then heard something. Answer true when the words answer that
+question, also partly, vaguely or as a correction of what was understood; false when they are a new request of their own
+that has nothing to do with the question."""
+
+
+def _is_reply(waiting: dict, text: str) -> bool:
+    """Whether the words answer the open question, or start something else."""
+    from voicepilot.core import llm
+
+    try:
+        data = llm.json_call([{"role": "system", "content": REPLY}, {"role": "user", "content":
+                              f'The user had said: "{waiting.get("request")}"\nThe assistant asked: "{waiting.get("question")}"\nNow heard: "{text}"'}],
+                             {"type": "object", "properties": {"answers": {"type": "boolean"}}, "required": ["answers"],
+                              "additionalProperties": False}, num_predict=20)
+    except tasks.Cancelled:
+        raise
+    except Exception:  # noqa: BLE001 - without a judge the next words count as the answer
+        log.exception("could not tell whether that was an answer")
+        return True
+    return data.get("answers") is not False
+
+
 def _answered(text: str, task, progress, trace: dict) -> tuple[bool, str] | None:
     """A reply that needs no planning, or None. Every branch is about something already waiting or already taught."""
     from voicepilot.agent import engine
@@ -112,7 +136,7 @@ def _answered(text: str, task, progress, trace: dict) -> tuple[bool, str] | None
     yes = answer_for(text)
     waiting = engine.pending_approval()
     if waiting:
-        if waiting.get("kind") == "question" or yes is not None:
+        if _is_reply(waiting, text) if waiting.get("kind") == "question" else yes is not None:
             return resume(waiting["task_id"], True if yes is None else yes, text, task, progress, trace)
         engine.drop_waiting(waiting["task_id"])  # a new command: the waiting action is dropped, never approved
     if messengers.pending() or messengers.looks_like_confirm(text):

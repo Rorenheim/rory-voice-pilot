@@ -616,6 +616,19 @@ function SettingsPage(props) {
         ],
         selectedOption: st.stt_quality,
         onChange: (opt) => set({ stt_quality: opt.data }),
+      })),
+      h(PanelSectionRow, null, h(DropdownItem, {
+        label: "New conversation after", description: "Until then “it”, “there” or “the other one” can mean what you said before.",
+        rgOptions: [
+          { data: 30, label: "30 seconds of quiet" },
+          { data: 60, label: "1 minute" },
+          { data: 90, label: "1.5 minutes" },
+          { data: 180, label: "3 minutes" },
+          { data: 300, label: "5 minutes" },
+          { data: 600, label: "10 minutes" },
+        ],
+        selectedOption: st.thread_idle_s,
+        onChange: (opt) => set({ thread_idle_s: opt.data }),
       })))]],
     set_models: () => ["Models", [
     h(PanelSection, { title: "Which model does what" },

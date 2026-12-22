@@ -232,7 +232,12 @@ def _norm(text) -> str:
      tidy=_which_browser)
 def _app_open(name):
     if _session() == "gamescope":
-        return call("gamescope_focus_app", app=name) if name else failed("no app named")
+        if not name:
+            return failed("no app named")
+        from voicepilot.skills import web
+
+        there = call("gamescope_focus_app", app=name)
+        return there if there.get("ok") or not web.BROWSER_WORDS.match(name) else call("app_start", name=name)
     return call("app_start", name=name)
 
 

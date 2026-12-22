@@ -390,7 +390,7 @@ def _plan_in_cloud(tools: list, controls: tuple, user: str) -> dict | None:
     specs = [{"name": t.name, "description": t.description, "parameters": {
         "type": "object", "properties": t.params or {}, "required": t.required or []}} for t in tools]
     what = {"decide_next": "Stop here and plan again once the results of the calls before this one are known.",
-            "answer": "Reply without doing anything.", "ask_user": "Ask for a detail you cannot do without."}
+            "answer": "Reply without doing anything.", "ask_user": "Ask for a detail you cannot do without. One question of at most 14 words."}
     specs += [{"name": n, "description": what[n], "parameters": {
         "type": "object", "properties": CONTROL[n][0], "required": CONTROL[n][1]}} for n in controls]
     rules = PROMPT[PROMPT.index("The request is spoken"):PROMPT.index("Examples:")]
@@ -744,7 +744,7 @@ def _carry_out(job: Run, tools: list, by_name: dict, background: str) -> tuple[b
                                 background, count=1)
             continue
         if name == "ask_user":
-            said = E._wait_for_user(job.id, step["id"], "question", str(args.get("question") or ""), job.token,
+            said = E._wait_for_user(job.id, step["id"], "question", _one_question(str(args.get("question") or "")), job.token,
                                     job.progress, key=f"ask:{step['idx']}")
             job.close(step, True, "answered")
             job.settled = True
@@ -775,6 +775,15 @@ def _carry_out(job: Run, tools: list, by_name: dict, background: str) -> tuple[b
         job.drop_pending()
         problem = _repair(job)
     return _finish(job)
+
+
+def _one_question(text: str) -> str:
+    """A question is spoken and shown on the pill: the first whole one of a long text, never half a sentence."""
+    text = " ".join(text.split())
+    if text.endswith("?") and len(text) <= 110:
+        return text
+    whole = [s for s in re.findall(r"[^.!?]+\?", text) if len(s) <= 160]
+    return whole[0].strip() if whole else "What exactly do you mean?"
 
 
 def _weigh(job: Run, steps: list, made: dict, tools: list, snap: dict, background: str) -> list:

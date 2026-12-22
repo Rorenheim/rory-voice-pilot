@@ -1,7 +1,7 @@
 """The conversation thread: what was said and done in the last few minutes.
 
 Without it every utterance is a brand-new task, so "not in settings, in Steam", "do that" or "type it
-there" mean nothing. The thread lives while a task runs or for thread_idle_s (3 min) after the last
+there" mean nothing. The thread lives while a task runs or for thread_idle_s (1.5 min, a setting) after the last
 exchange; then it resets and the next request starts fresh.
 
 resolve() turns a follow-up or correction into a standalone request (one small model call, only when the
@@ -52,7 +52,7 @@ _thread = Thread()
 
 
 def _idle_s() -> float:
-    return float(config.load().get("thread_idle_s") or 180)
+    return float(config.load().get("thread_idle_s") or 90)
 
 
 def current() -> Thread:

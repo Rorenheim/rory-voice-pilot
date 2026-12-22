@@ -32,9 +32,10 @@ def _said(result: tuple[bool, str]) -> dict:
 
 @tool("app_start", "apps", "Start a desktop app, the browser, or a website said by name.", {"name": S}, ("name",))
 def app_start(name):
+    from voicepilot.control import session
     from voicepilot.skills import desktop, web
 
-    if web.BROWSER_WORDS.match(web.site_name(name)) and desktop.resolve_app(name) is None:
+    if web.BROWSER_WORDS.match(web.site_name(name)) and (session.session() == "gamescope" or desktop.resolve_app(name) is None):
         return _said(web.open_browser())
     if desktop.resolve_app(name) is None and web.looks_like_site(name):
         return _said(web.open_site(name))  # not an installed app: "open LinkedIn"

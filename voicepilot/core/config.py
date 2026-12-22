@@ -71,8 +71,8 @@ DEFAULTS = {
     # mid-thought; 1.2 s, and up to 2 s when the last words sound unfinished ("...and", "...then").
     "end_silence_s": 1.2,
     # The conversation thread: follow-ups and corrections refer back to it until this long idle.
-    "thread_idle_s": 180,
-    # After Rory answers or asks out loud, listen this long for a reply without the wake word (0 = off).
+    "thread_idle_s": 90,
+    # After Rory asked something, listen at least 8 s, or this long, for the answer without the wake word.
     "followup_s": 6,
     # Web searches ({q} = the words).
     "search_url": "https://www.google.com/search?q={q}",

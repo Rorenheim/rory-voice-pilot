@@ -20,7 +20,7 @@ _CONFIG_KEYS = {
     "inference", "vision_gpu_in_game", "mic", "llm_model", "vision_model", "agent_model", "cpu_threads_in_game",
     "whisper_threads", "max_record_s", "vision_max_steps", "ptt", "wake_word", "sound_cues", "voiceover",
     "end_silence_s", "start_silence_s", "debug", "whisper_model", "stt_quality", "enabled", "llm_keep_alive", "hud",
-    "hud_scale", "agent_model_desktop", "steam_panel",
+    "hud_scale", "agent_model_desktop", "steam_panel", "thread_idle_s",
 }
 pilot = None
 
@@ -41,6 +41,7 @@ def _status() -> dict:
         "debug": cfg["debug"],
         "stt_quality": cfg["stt_quality"],
         "hud_scale": float(cfg.get("hud_scale") or 1.0),
+        "thread_idle_s": int(cfg.get("thread_idle_s") or 90),
         "listening": pilot.capture.active,
         "explaining": bool(pilot._explain and pilot.capture.active),
         "running": games.running(),
