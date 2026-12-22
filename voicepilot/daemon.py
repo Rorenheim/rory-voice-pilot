@@ -400,6 +400,11 @@ class Pilot:
         if conversation.wants_reset(text):
             conversation.reset()
             return True, "Okay, starting fresh."
+        again = conversation.said_before(text)
+        if again is not None:
+            trace.update(route="stop", skill="repeat")
+            entry.speak(again, task, trace)
+            return True, again
         from voicepilot.voice import recovery
 
         from voicepilot.core import watchers

@@ -92,5 +92,18 @@ class TeachingTest(unittest.TestCase):
             self.assertTrue(context.is_teaching(text), text)
 
 
+class SayAgainTest(unittest.TestCase):
+    def test_only_a_plain_request_repeats_the_last_reply(self):
+        from voicepilot.agent import conversation
+
+        conversation.reset()
+        conversation.record({"text": "how loud is it", "result": "The volume is 40%.", "ok": True})
+        for text in ("repeat that", "sorry, what did you say?", "can you say that again please", "uhm what was that", "I didn't catch that"):
+            self.assertEqual(conversation.said_before(text), "The volume is 40%.", text)
+        for text in ("repeat the song", "what was that game I played yesterday", "say it to Robin", "do that again"):
+            self.assertIsNone(conversation.said_before(text), text)
+        conversation.reset()
+
+
 if __name__ == "__main__":
     unittest.main()

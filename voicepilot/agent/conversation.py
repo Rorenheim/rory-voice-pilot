@@ -181,6 +181,19 @@ _SCHEMA = {"type": "object", "properties": {
     "required": ["request", "kind"]}
 
 
+_AGAIN = re.compile(r"^\W*(?:(?:sorry|uh+m?|um+|wait|rory|please|can you|could you)\W+)*(?:(?:say|tell me|repeat) (?:that|it)(?: again| once more)?|"
+                    r"say again|come again|what did you (?:just )?say|what was that|pardon(?: me)?|i didn'?t (?:hear|catch) (?:that|you))"
+                    r"(?:\W+(?:please|again))*\W*$", re.I)
+
+
+def said_before(text: str) -> str | None:
+    """The last reply, when the user asks to hear it again. None = they ask for something else."""
+    if not _AGAIN.match(text or ""):
+        return None
+    turns = current().turns
+    return next((t["rory"] for t in reversed(turns) if t.get("rory")), None) or "I haven't said anything yet."
+
+
 def resolve(text: str) -> tuple[str, str]:
     """(standalone request, kind). Unchanged and "new" unless the words lean on the thread."""
     if not leans_on_thread(text):
