@@ -180,8 +180,19 @@ def _procs() -> dict[int, tuple[int, str]]:
     return out
 
 
+_OWN_SHORTCUT = 1 << 31  # app ids from here on are programs the user added to Steam, not Steam's games
+
+
 def running() -> list[dict]:
-    """[{appid, pid, name}] for every game Steam has started (one reaper per game)."""
+    """[{appid, pid, name}] for every game Steam has started (one reaper per game). An app the user added to
+    Steam (a browser, an editor) is no game: nothing about it is a game's settings, and no frames are at stake."""
+    return [r for r in started() if not r["app"]]
+
+
+def started() -> list[dict]:
+    """Everything Steam has started: games, and with "app": True the other programs."""
+    from voicepilot.integrations import apps
+
     names = {g["appid"]: g["name"] for g in installed()}
     found = []
     for pid, (_ppid, cmd) in _procs().items():
@@ -190,7 +201,9 @@ def running() -> list[dict]:
         match = _APPID.search(cmd)
         if match and match.group(1) != "0":
             appid = match.group(1)
-            found.append({"appid": appid, "pid": pid, "name": names.get(appid, f"App {appid}")})
+            program = apps.by_command(cmd.split(" -- ", 1)[1].strip()) if int(appid) >= _OWN_SHORTCUT and " -- " in cmd else None
+            found.append({"appid": appid, "pid": pid, "name": names.get(appid) or (program or {}).get("name") or f"App {appid}",
+                          "app": bool(program and not program["game"])})
     return found
 
 

@@ -49,7 +49,8 @@ _SNAPSHOT_JS = r"""
     return { mode: 'menu', items: options.map((e, i) => ({ id: 'o' + i, role: 'option',
       label: firstLine(e.innerText), on: e.getAttribute('aria-selected') === 'true' })) };
   }
-  const visDlg = [...document.querySelectorAll('.DialogBody')].find(vis);
+  const bodies = [...document.querySelectorAll('.DialogBody')].filter(vis);
+  const visDlg = bodies.find(b => b.closest('.ModalOverlayContent')) || bodies[0];
   const dlgText = visDlg ? (visDlg.innerText || '') : '';
   const powerDlg = /suspend system|turn off system|restart system|exit steam/i.test(dlgText);
   const dialogRoot = visDlg && (visDlg.parentElement || visDlg);
@@ -88,6 +89,13 @@ _SNAPSHOT_JS = r"""
     const id = 'c' + (n++);
     e.setAttribute('data-rory', id);
     const item = { id, role, label: label.slice(0, 60), section: section.slice(0, 40) };
+    if (role === 'button') {  // the row a "Manage" or "Edit" button belongs to
+      let p = e.parentElement;
+      for (let i = 0; i < 5 && p && p !== root; i++, p = p.parentElement) {
+        const ls = lines(p.innerText).filter(s => s !== label);
+        if (ls.length) { if (ls.length < 5) item.row = ls[0].slice(0, 50); break; }
+      }
+    }
     if (value) item.value = value.slice(0, 40);
     if (desc && desc.length < 90) item.desc = desc;
     const checked = e.getAttribute('aria-checked');
@@ -247,50 +255,67 @@ def go(page: str) -> bool:
     return ok
 
 
+_DIALOG_JS = r"""(() => { const vis = e => !!(e && e.getClientRects().length);
+  const d = [...document.querySelectorAll('.ModalOverlayContent.active')].find(vis);
+  return d ? (d.innerText || '').slice(0, 400) : null; })()"""
+
+
+def dialog_text() -> str | None:
+    """The text of the dialog that lies over the page, or None. The page's own content is no dialog."""
+    value = _run(_DIALOG_JS)
+    return value if isinstance(value, str) else None
+
+
 def dismiss_dialog() -> bool:
-    """Close a leftover settings dialog (proxy, etc.) without touching Power."""
-    body = steamui.visible_text().lower()
-    snap = snapshot()
-    labels = {(i.get("label") or "").lower() for i in snap.get("items") or []}
-    if labels & {"suspend system", "turn off system", "restart system", "exit steam"} or \
-            "suspend system" in body:
-        back()
-        time.sleep(0.3)
-        return True
-    dialog = ("proxy settings" in body or "continue" in labels or "cancel" in labels) and \
-             bool(labels & {"enable http proxy", "continue", "cancel"})
-    if not dialog and "proxy settings" not in body:
+    """Close a leftover dialog (proxy, etc.): Cancel or Close if it has one, else Back. Never Power, never OK."""
+    if dialog_text() is None:
         return False
-    cancel = next((i for i in snap.get("items") or [] if (i.get("label") or "").lower() == "cancel"), None)
-    if cancel and act(cancel["id"]).startswith("ok"):
-        time.sleep(0.3)
-        return True
-    if steamui.click_label("Cancel"):
-        time.sleep(0.3)
-        return True
-    back()
-    time.sleep(0.3)
+    items = snapshot().get("items") or []
+    leave = next((i for i in items if (i.get("label") or "").strip().lower() in ("cancel", "close", "not now")), None)
+    if not (leave and act(leave["id"]).startswith("ok")):
+        back()
+    _until(lambda: dialog_text() is None, 1.5)
     return True
+
+
+def _until(true, seconds: float, step: float = 0.1) -> bool:
+    deadline = time.monotonic() + seconds
+    while True:
+        if true():
+            return True
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(step)
+
+
+def nested_name(item: dict) -> str:
+    """What a submenu is called: its button, or the row it belongs to when the button only says "Manage"."""
+    label, row = (item.get("label") or "").strip(), (item.get("row") or "").strip()
+    return row if row and _GENERIC.match(label) else label
 
 
 def open_nested(label: str) -> bool:
-    """Open a nested settings page or dialog by its button label."""
-    snap = snapshot()
+    """Open a submenu or dialog of the settings tab that is open. True only when something opened."""
     want = (label or "").strip().lower()
-    item = next((i for i in snap.get("items") or [] if (i.get("label") or "").strip().lower() == want), None)
+    items = [i for i in snapshot().get("items") or [] if i.get("role") in ("button", "link")]
+    item = next((i for i in items if want and want in ((i.get("label") or "").strip().lower(), nested_name(i).lower())), None)
     if item is None:
-        item = next((i for i in snap.get("items") or [] if want and want in (i.get("label") or "").lower()), None)
-    if item is None:
-        return False
-    before = listing(snap)
+        item = next((i for i in items if want and want in nested_name(i).lower()), None)
+    return item is not None and _open_item(item)
+
+
+def _open_item(item: dict) -> bool:
+    before = (steamui.current_route(), dialog_text(), _heading())
     if not act(item["id"]).startswith("ok"):
         return False
-    deadline = time.monotonic() + 2.0
-    while time.monotonic() < deadline:
-        time.sleep(0.2)
-        if listing(snapshot()) != before:
-            return True
-    return True
+    return _until(lambda: (steamui.current_route(), dialog_text(), _heading()) != before, 2.5, 0.15)
+
+
+def _heading() -> str:
+    """The first headings and the number of controls: enough to see that a page without its own route opened."""
+    return str(_run("""(() => { const vis = e => !!(e && e.getClientRects().length);
+      const h = [...document.querySelectorAll('[role=heading]')].filter(vis).map(e => (e.innerText || '').split('\\n')[0]);
+      return h.slice(0, 3).join('|') + '#' + document.querySelectorAll('[role=checkbox],[role=combobox],[role=slider]').length; })()"""))
 
 
 def tab_from_route(route: str = "") -> str:
@@ -340,7 +365,7 @@ def restore_settings(tab: str, nested: str = "") -> bool:
         return False
     if nested:
         snap = snapshot()
-        still_parent = any((i.get("label") or "").strip().lower() == nested.strip().lower()
+        still_parent = any(nested.strip().lower() in ((i.get("label") or "").strip().lower(), nested_name(i).lower())
                            and i.get("role") in ("button", "link") for i in snap.get("items") or [])
         if still_parent and not open_nested(nested):
             return False
@@ -369,30 +394,36 @@ def refresh_tab(label: str) -> None:
         return
 
 
+def selected_tab() -> str:
+    """The settings tab that is open now, as Steam marks it."""
+    return str(_run("""(() => { const t = [...document.querySelectorAll('.PageListColumn [role=tab]')]
+      .find(t => t.offsetParent && t.getAttribute('aria-selected') === 'true'); return t ? t.innerText.trim() : ''; })()""") or "")
+
+
+def settings_tabs() -> list[str]:
+    return [str(t) for t in _run("""[...document.querySelectorAll('.PageListColumn [role=tab]')]
+      .filter(t => t.offsetParent).map(t => (t.innerText || '').trim())""") or []]
+
+
 def open_settings_tab(label: str) -> bool:
-    """Open a settings tab by its visible name (Customization, Display, …)."""
+    """Open a settings tab by its visible name (Customization, Display, …). True only when Steam shows it."""
     dismiss_dialog()
-    route = steamui.current_route() or ""
-    if route.startswith("/settings/") and route.count("/") > 2:
-        back()
-        time.sleep(0.35)
-    if not (steamui.current_route() or "").startswith("/settings"):
+    if not (steamui.current_route() or "").startswith("/settings") or not settings_tabs():
         steamui.navigate("/settings")
-        time.sleep(0.6)
-    want = json.dumps(label.strip().lower())
-    script = f"""(() => {{
-      const want = {want};
-      const tabs = [...document.querySelectorAll('.PageListColumn [role=tab]')].filter(t => t.offsetParent);
-      const hit = tabs.find(t => (t.innerText || '').trim().toLowerCase() === want)
-               || tabs.find(t => (t.innerText || '').trim().toLowerCase().includes(want));
-      if (!hit) return false;
-      hit.click();
-      return true;
-    }})()"""
-    ok = bool(_run(script))
-    if ok:
-        time.sleep(0.5)
-    return ok
+        if not _until(settings_tabs, 4.0):
+            return False
+    want = label.strip().lower()
+    names = settings_tabs()
+    name = next((t for t in names if t.lower() == want), None) or next((t for t in names if want in t.lower()), None)
+    if name is None:
+        return False
+    for _ in range(2):
+        _run(f"""(() => {{ const t = [...document.querySelectorAll('.PageListColumn [role=tab]')]
+          .find(t => t.offsetParent && t.innerText.trim() === {json.dumps(name)}); if (t) t.click(); return !!t; }})()""")
+        if _until(lambda: selected_tab() == name and (steamui.current_route() or "") != "/settings", 2.0):
+            time.sleep(0.25)  # its controls are drawn a moment after the tab is marked
+            return True
+    return selected_tab() == name
 
 
 # ---- settings catalog --------------------------------------------------------------
@@ -402,20 +433,18 @@ _SKIP_NESTED = re.compile(
     r"create report|third-party|licenses|visit the)\b",
     re.I,
 )
-_NESTED = re.compile(
-    r"^(details|show advanced settings|advanced settings|configure|manage|screenshot management|"
-    r"toolbar preferences|steam networking|enable advanced host options|enable advanced client options|"
-    r"show notification toasts.*|set\.\.\.|edit)$",
-    re.I,
-)
+# Buttons that lead to another page or dialog, by what such buttons are called; everything else (Run, Apply, Reset) acts.
+_NESTED = re.compile(r"\b(details|advanced|configure|manage|management|preferences|settings|view|adjust|edit|customi[sz]e|"
+                     r"calibrat\w*|other network|show notification toasts|set\.\.\.)", re.I)
+_GENERIC = re.compile(r"^(details|configure|manage|edit|set\.\.\.|view|customi[sz]e)$", re.I)
 
 
 def _controls_from(snap: dict, nested: str = "") -> list[dict]:
     controls = []
     for item in snap.get("items") or []:
-        if item.get("role") == "tab":
+        if item.get("role") == "tab" or item.get("label") == "Search for games or profiles...":  # Steam's top bar
             continue
-        row = {k: v for k, v in item.items() if k in ("role", "label", "section", "desc")}
+        row = {k: v for k, v in item.items() if k in ("role", "label", "section", "desc", "row")}
         if nested:
             row["nested"] = nested
         controls.append(row)
@@ -423,66 +452,63 @@ def _controls_from(snap: dict, nested: str = "") -> list[dict]:
 
 
 def _crawl_nested(tab: str, snap: dict) -> list[dict]:
+    """The controls inside this tab's submenus and dialogs, each marked with the submenu's name."""
     extra: list[dict] = []
-    seen = set()
-    buttons = [i for i in snap.get("items") or []
-               if i.get("role") in ("button", "link") and _NESTED.match((i.get("label") or "").strip())
-               and not _SKIP_NESTED.search(i.get("label") or "")]
-    # One Details page is enough; controller rows repeat the same nested controls.
-    unique = []
-    for item in buttons:
-        key = (item.get("label") or "").lower()
-        if key in seen and key == "details":
+    names: list[str] = []
+    for item in snap.get("items") or []:
+        text = f"{item.get('label') or ''} {item.get('row') or ''}"
+        if item.get("role") not in ("button", "link") or not _NESTED.search(item.get("label") or "") or _SKIP_NESTED.search(text):
             continue
-        seen.add(key)
-        unique.append(item)
-    for item in unique[:8]:
-        label = item.get("label") or ""
-        before = listing(snapshot())
-        live = next((i for i in snapshot().get("items") or []
-                     if (i.get("label") or "") == label and i.get("role") == item.get("role")), None)
-        if live is None or not act(live["id"]).startswith("ok"):
+        name = nested_name(item)
+        if name.lower() not in (n.lower() for n in names) and not ((item.get("label") or "") == "Details" and "Details" in seen_labels(names, snap)):
+            names.append(name)
+    for name in names[:12]:
+        if not open_settings_tab(tab) or not open_nested(name):
             continue
-        time.sleep(0.45)
-        nested = snapshot()
-        if listing(nested) == before:
-            continue
-        extra.extend(_controls_from(nested, nested=label))
-        # Leave the nested page. Dialogs use Cancel; pages use Back.
-        if not dismiss_dialog():
-            back()
         time.sleep(0.4)
-        if not open_settings_tab(tab):
-            break
-        time.sleep(0.25)
-        dismiss_dialog()
+        extra.extend(_controls_from(snapshot(), nested=name))
+        if not dismiss_dialog() and steamui.current_route() != snap.get("route"):
+            back()
+            time.sleep(0.4)
     return extra
 
 
+def seen_labels(names: list[str], snap: dict) -> set[str]:
+    """Button labels of the submenus collected so far (one controller's Details page is enough: they are alike)."""
+    return {i.get("label") for i in snap.get("items") or [] if nested_name(i) in names}
+
+
+def _tab_route(tab: str, snap: dict) -> str:
+    """/settings alone is shown for the tab Steam opens first; it has a route of its own as well."""
+    route = snap.get("route") or ""
+    return f"/settings/{tab.lower()}" if route == "/settings" else route
+
+
 def crawl_settings() -> dict:
-    """Visit every settings tab and nested page, then record sections and controls."""
+    """Visit every settings tab and submenu and record its controls. Reads and navigates only."""
     before = steamui.current_route() or "/library/home"
     dismiss_dialog()
     steamui.navigate("/settings")
-    time.sleep(1.0)
-    tabs = [t["label"] for t in snapshot().get("tabs") or []]
+    _until(settings_tabs, 4.0)
     catalog = {"time": int(time.time()), "tabs": []}
-    for tab in tabs:
-        if not open_settings_tab(tab):
-            continue
-        time.sleep(0.4)
-        dismiss_dialog()
-        snap = snapshot()
-        controls = _controls_from(snap)
-        controls.extend(_crawl_nested(tab, snap))
-        dismiss_dialog()
-        catalog["tabs"].append({"label": tab, "route": snap.get("route") or "", "controls": controls})
-    steamui.navigate(before if before.startswith("/") else "/library/home")
+    missed = []
+    try:
+        for tab in settings_tabs():
+            if not open_settings_tab(tab):
+                missed.append(tab)
+                continue
+            snap = snapshot()
+            controls = _controls_from(snap) + _crawl_nested(tab, snap)
+            catalog["tabs"].append({"label": tab, "route": _tab_route(tab, snap), "controls": controls})
+    finally:
+        steamui.navigate(before if before.startswith("/") else "/library/home")
+    if not catalog["tabs"]:
+        raise RuntimeError("Steam's settings didn't open")
     os.makedirs(os.path.dirname(CATALOG), exist_ok=True)
     with open(CATALOG, "w", encoding="utf-8") as handle:
         json.dump(catalog, handle, indent=1)
-    log.info("steam catalog: %d tabs, %d controls", len(catalog["tabs"]),
-             sum(len(t["controls"]) for t in catalog["tabs"]))
+    log.info("steam catalog: %d tabs, %d controls%s", len(catalog["tabs"]), sum(len(t["controls"]) for t in catalog["tabs"]),
+             f"; not reached: {', '.join(missed)}" if missed else "")
     return catalog
 
 

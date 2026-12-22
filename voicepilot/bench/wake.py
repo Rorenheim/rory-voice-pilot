@@ -62,6 +62,8 @@ def stage1(model, audio: bytes) -> int | None:
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("-v", action="store_true", help="print every mistake")
+    parser.add_argument("--after", default=str(wake.SETTLE_S),
+                        help="seconds between Vosk's hit and Whisper's look; several, separated by commas, share stage 1")
     args = parser.parse_args()
     import vosk
 
@@ -69,34 +71,32 @@ def main() -> None:
     model = vosk.Model(config.load()["vosk_model"])
     paths = sorted(glob.glob(os.path.join(DEBUG, "*.wav")))
     labels = _labels(paths)
-    stats = {"pos": 0, "neg": 0, "s1_hit_pos": 0, "s1_hit_neg": 0, "caught": 0, "false": 0}
-    after = int(0.6 * RATE) * 2
-    window = int(wake.CONFIRM_S * RATE) * 2
+    clips = []
     for path in paths:
-        name = os.path.basename(path)
-        heard = labels.get(name, "")
+        heard = labels.get(os.path.basename(path), "")
         positive = bool(wake.STRIP.match(heard) or wake.CONFIRM.match(heard) or LABEL_WAKE.match(heard))
-        stats["pos" if positive else "neg"] += 1
         audio = _audio(path)
-        hit = stage1(model, audio)
-        accepted, check = False, ""
-        if hit is not None:
-            stats["s1_hit_pos" if positive else "s1_hit_neg"] += 1
-            end = min(len(audio), hit + after)
-            accepted, check = wake.confirm(audio[max(0, end - window):end])
-        if positive and accepted:
-            stats["caught"] += 1
-        if not positive and accepted:
-            stats["false"] += 1
-        if args.v and positive != accepted:
-            kind = "MISS " if positive else "FALSE"
-            print(f"{kind} {name}  label={heard[:60]!r}  vosk={'hit' if hit is not None else '-'}  check={check[:50]!r}")
-    pos, neg = stats["pos"] or 1, stats["neg"] or 1
-    print(f"clips {stats['pos'] + stats['neg']}: {stats['pos']} with the wake phrase, {stats['neg']} without")
-    print(f"stage 1 (Vosk): fires on {stats['s1_hit_pos']}/{stats['pos']} positives, "
-          f"{stats['s1_hit_neg']}/{stats['neg']} negatives")
-    print(f"both stages: caught {stats['caught']}/{stats['pos']} ({100 * stats['caught'] / pos:.0f}%), "
-          f"false wakes {stats['false']}/{stats['neg']} ({100 * stats['false'] / neg:.1f}%)")
+        clips.append((os.path.basename(path), heard, positive, audio, stage1(model, audio)))
+    pos = [c for c in clips if c[2]]
+    neg = [c for c in clips if not c[2]]
+    print(f"clips {len(clips)}: {len(pos)} with the wake phrase, {len(neg)} without")
+    print(f"stage 1 (Vosk): fires on {sum(c[4] is not None for c in pos)}/{len(pos)} positives, "
+          f"{sum(c[4] is not None for c in neg)}/{len(neg)} negatives")
+    window = int(wake.CONFIRM_S * RATE) * 2
+    for seconds in (float(v) for v in args.after.split(",")):
+        caught = false = 0
+        for name, heard, positive, audio, hit in clips:
+            accepted, check = False, ""
+            if hit is not None:
+                end = min(len(audio), hit + int(seconds * RATE) * 2)
+                accepted, check = wake.confirm(audio[max(0, end - window):end])
+            caught += positive and accepted
+            false += not positive and accepted
+            if args.v and positive != accepted:
+                print(f"{'MISS ' if positive else 'FALSE'} {name}  label={heard[:60]!r}  "
+                      f"vosk={'hit' if hit is not None else '-'}  check={check[:50]!r}")
+        print(f"both stages, {seconds:.2f} s later: caught {caught}/{len(pos)} ({100 * caught / max(1, len(pos)):.0f}%), "
+              f"false wakes {false}/{len(neg)} ({100 * false / max(1, len(neg)):.1f}%)", flush=True)
 
 
 if __name__ == "__main__":

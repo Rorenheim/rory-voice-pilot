@@ -65,9 +65,13 @@ def _cloud() -> list:
 
 def _voice() -> list:
     cfg = config.load()
-    model = cfg["whisper_model" if cfg.get("stt_quality") == "accurate" else "whisper_model_fast"]
+    from voicepilot.voice import stt
+
     out = []
-    for what, path in (("speech program", cfg["whisper_bin"]), ("speech model", model)):
+    wanted = [("speech program", cfg["whisper_bin"]), ("speech model", stt.model_path(cfg))]
+    if cfg.get("stt_quality") == "accurate":
+        wanted.append(("speech model for second opinions", cfg["whisper_model"]))
+    for what, path in wanted:
         out.append((OK if os.path.isfile(path) else BAD, what, os.path.basename(path) if os.path.isfile(path)
                     else f"missing: {path}"))
     return out

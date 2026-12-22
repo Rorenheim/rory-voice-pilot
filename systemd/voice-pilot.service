@@ -12,7 +12,7 @@ Environment=PYTHONUNBUFFERED=1
 Environment=VP_HOME=%h
 # Stay out of the game's way: lower CPU priority, idle-class I/O, a ceiling that still fits whisper-cli (turbo model peaks ~900 MB; it runs inside this cgroup).
 # (whisper-cli inherits these; Ollama is its own service.)
-Nice=10
+Nice=0
 IOSchedulingClass=idle
 MemoryHigh=2G
 MemoryMax=3G

@@ -26,6 +26,8 @@ _HALLUCINATED = re.compile(r"^\W*(thank you( (so much|for watching))?|thanks for
 MIN_LOGPROB = -1.15     # mean token log-probability below this: whisper was guessing
 NO_SPEECH = 0.6         # whisper's own no-speech probability above this: treat as silence
 
+UNSURE_LOGPROB = -0.75  # below this the small model often got a word wrong: worth a second opinion
+
 MESSAGES = {
     "silence": ("Sorry, I didn't catch that. Could you repeat?",
                 "I still didn't hear anything. Could you say it again, a bit closer to the mic?"),
@@ -123,7 +125,7 @@ def classify(text: str, via_wake: bool, quality: dict | None = None) -> Verdict:
     looped = looping(raw) or looping(text)
     if looped:
         text = fold_loops(raw if looping(raw) else text)
-    body = strip_all_wake(text) if via_wake else text
+    body = strip_all_wake(text) if via_wake else wake.STRIP.sub("", text, count=1).strip()
     content = [w for w in _words(body) if w not in _FILLER]
     if not content:
         return Verdict("wake_only" if via_wake or wake.STRIP.search(text) else "silence", "", "only wake words")
@@ -133,6 +135,14 @@ def classify(text: str, via_wake: bool, quality: dict | None = None) -> Verdict:
     if looped and len(content) <= 1:
         return Verdict("unclear", body, "repetition loop")  # one word looping is noise, not a request
     return Verdict("ok", body, "folded a repetition loop" if looped else "")
+
+
+def unsure(verdict: Verdict, quality: dict | None) -> bool:
+    """Worth asking the large model: something was said, but it was barely understood."""
+    if verdict.kind == "unclear":
+        return True
+    logprob = (quality or {}).get("avg_logprob")
+    return verdict.kind == "ok" and logprob is not None and float(logprob) < UNSURE_LOGPROB
 
 
 def message(kind: str, attempt: int) -> str:

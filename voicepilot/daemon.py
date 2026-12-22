@@ -34,6 +34,7 @@ class Pilot:
         self.capture = audio.Capture(self._captured)
         self.tasks = TaskManager(on_finish=self._finished)
         self._via_wake = False
+        self._source = "button"  # what opened the microphone last
         self._explain = False
         self._help: dict | None = None
         self._help_listen = False
@@ -79,6 +80,11 @@ class Pilot:
         events.set_state("off")
         events.emit("info", "Rory is off. Models and the microphone are released.")
 
+    def on_mic_missing(self, missing: bool) -> None:
+        self.wake.error = "No microphone is connected." if missing else ""
+        if missing and self.enabled():
+            events.emit("error", "No microphone. Turn on your headset or plug one in.")
+
     # ---- triggers --------------------------------------------------------
     def on_press(self) -> None:
         """Press: listen. Again while listening: stop listening. While working: cancel and listen."""
@@ -117,7 +123,8 @@ class Pilot:
         from voicepilot.voice import wake as _wake
         from voicepilot.voice.mic import mic as _mic
 
-        time.sleep(0.6)  # let the wake phrase finish before checking it
+        time.sleep(_wake.SETTLE_S)  # let the wake phrase finish before checking it
+        since = self.capture.elapsed
         ok, heard = _wake.confirm(_mic.recent(_wake.CONFIRM_S))
         with self._wake_cond:
             self._wake_verdict = ok
@@ -127,7 +134,12 @@ class Pilot:
             self.capture.abort()
             self.wake.pause(False)
             return
-        log.info("wake confirmed (%s)", heard)
+        fresh = _wake.only_wake(heard) and self.capture.rearm(since)
+        if fresh:
+            self._via_wake = False  # the recording now starts after the wake phrase
+        else:
+            self.capture.go_on()
+        log.info("wake confirmed (%s)%s", heard, "" if fresh else ", the command is being said already")
         if self.busy:
             self.tasks.cancel("interrupted")
             tts.stop()
@@ -140,16 +152,25 @@ class Pilot:
 
     def _listen(self, via_wake: bool, hold: bool = False, wait_s: float | None = None,
                 nothing_s: float | None = None, followup: bool = False, quiet: bool = False) -> None:
-        self._via_wake = via_wake
+        from voicepilot.voice.mic import mic
+
+        self._via_wake, self._source = via_wake, "wake" if via_wake else "button"
         self._following = followup
         self.wake.pause(True)
         try:
             # After the wake word, keep the last second so "hey rory open X" in one breath works.
             self.capture.start(prebuffer_s=1.5 if via_wake else 0.0, hold=hold,
-                               wait_s=wait_s, nothing_s=nothing_s)
+                               wait_s=wait_s, nothing_s=nothing_s, waiting=quiet)
         except OSError:
             self.wake.pause(False)
             events.emit("error", "Could not open the microphone.")
+            return
+        if not mic.running:
+            self.capture.abort()
+            self.wake.pause(False)
+            events.emit("error", "No microphone. Turn on your headset or plug one in.")
+            if tts.enabled():
+                tts.speak("I can't hear you. No microphone is connected.")
             return
         if not quiet:
             self._announce_listening(followup)
@@ -162,7 +183,7 @@ class Pilot:
         events.emit("listening", "Listening for a follow-up…" if followup else "Listening…")
 
     def _captured(self, wav: str | None, reason: str) -> None:
-        if self._via_wake:
+        if self._source == "wake":
             with self._wake_cond:  # the Whisper check may still be running
                 self._wake_cond.wait_for(lambda: self._wake_verdict is not None, timeout=5.0)
                 verdict = self._wake_verdict
@@ -188,14 +209,15 @@ class Pilot:
                 events.set_state("idle")
             if reason == "nothing" and not self.busy:
                 self.submit(lambda task, trace, progress: self._not_understood(task, trace, "silence"),
-                            "wake" if self._via_wake else "button")
+                            self._source)
                 return
             events.emit("info", "Listening stopped.")
             return
-        source = "followup" if following else ("wake" if self._via_wake else "button")
+        early = self.capture.heard
+        source = "followup" if following else self._source
         via_wake, explain = self._via_wake, self._explain
         self._explain = False
-        self.submit(lambda task, trace, progress: self._from_audio(task, trace, progress, wav, via_wake, explain),
+        self.submit(lambda task, trace, progress: self._from_audio(task, trace, progress, wav, via_wake, explain, early),
                     source, end=reason)
 
     # ---- tasks -----------------------------------------------------------
@@ -278,8 +300,8 @@ class Pilot:
         if seconds <= 0 or not self.enabled() or self.capture.active or self.busy:
             return
         asked = str(trace.get("result") or "").rstrip().endswith("?") or bool(trace.get("listen_again"))
-        if games.running() and not asked:
-            return  # in a match only a question keeps the mic open
+        if games.running() and not asked and trace.get("ok"):
+            return  # in a match only a question or something that went wrong keeps the mic open
         self._listen(via_wake=False, wait_s=seconds, nothing_s=seconds, followup=True)
 
     def _ask_for_help(self, trace: dict | None, retrying: bool) -> None:
@@ -301,20 +323,32 @@ class Pilot:
         self._help_listen = True
         self._listen(via_wake=False, wait_s=8.0, nothing_s=12.0)
 
-    def _from_audio(self, task, trace, progress, wav: str, via_wake: bool, explain: bool):
+    def _from_audio(self, task, trace, progress, wav: str, via_wake: bool, explain: bool, early=None):
         progress.stage("transcribing")
         request_log.keep_audio(trace, wav)
         started = time.monotonic()
-        raw = stt.transcribe(wav, use_gpu())
-        trace.update(stt_raw=raw, stt_s=round(time.monotonic() - started, 2), stt_model=stt.model_name())
+        from voicepilot.voice import recovery
+
+        raw, quality = None, {}
+        if early is not None and early.ready.wait(8.0):  # transcribed during the pause that ended the command
+            raw, quality = early.text, early.quality
+        if raw is None:
+            raw, quality = stt.hear(wav, use_gpu())
+        trace.update(stt_raw=raw, stt_model=stt.model_name())
+        verdict = recovery.classify(raw, via_wake, quality)
+        if recovery.unsure(verdict, quality):
+            again = stt.second_opinion(wav)
+            if again is not None:
+                other = recovery.classify(again[0], via_wake, again[1])
+                trace.update(stt_second=again[0])
+                if other.kind == "ok":
+                    verdict = other
+        trace.update(stt_s=round(time.monotonic() - started, 2))
         try:
             os.remove(wav)
         except OSError:
             pass
         task.token.check()
-        from voicepilot.voice import recovery
-
-        verdict = recovery.classify(raw, via_wake, stt.last_quality)
         trace.update(heard=verdict.kind, heard_why=verdict.reason)
         if verdict.kind != "ok":
             return self._not_understood(task, trace, verdict.kind)
@@ -423,6 +457,7 @@ def main() -> None:
     from voicepilot.voice.mic import mic
     mic.wait_for_pipewire()
     pilot = Pilot()
+    mic.on_missing = pilot.on_mic_missing
     pilot.listener.start()
     if config.load().get("enabled", True):
         devices.start()

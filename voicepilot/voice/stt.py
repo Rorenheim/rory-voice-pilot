@@ -1,5 +1,9 @@
 """Speech to text with a resident whisper-server (model stays loaded while Rory is on).
 
+The small model does everything: the wake check, the end-of-speech check and the command. With
+stt_quality "accurate" the large model gives a second opinion, only on commands the small one was
+unsure about; it is started for that and stopped again after a few idle minutes.
+
 The server is a child process on 127.0.0.1 with a random free port. If it cannot start,
 each command falls back to a one-shot whisper-cli run (slower: the model loads every time)."""
 
@@ -43,7 +47,9 @@ def vocabulary() -> str:
 
 
 def model_path(cfg: dict) -> str:
-    return cfg["whisper_model_fast"] if cfg["stt_quality"] == "fast" else cfg["whisper_model"]
+    """The resident model: the small one, or the large one where the small one isn't installed."""
+    fast = cfg["whisper_model_fast"]
+    return fast if os.path.isfile(fast) else cfg["whisper_model"]
 
 
 def _audio_ctx(wav: str) -> int:
@@ -66,7 +72,8 @@ def _clean(raw: str) -> str:
 class _Server:
     """One whisper-server child. Restarted if the model choice changes or it dies."""
 
-    def __init__(self):
+    def __init__(self, choose=model_path):
+        self.choose = choose
         self.lock = threading.Lock()
         self.proc: subprocess.Popen | None = None
         self.port = 0
@@ -79,7 +86,7 @@ class _Server:
 
     def ensure(self, timeout: float = 15.0) -> bool:
         cfg = config.load()
-        model = model_path(cfg)
+        model = self.choose(cfg)
         binary = cfg["whisper_server_bin"]
         with self.lock:
             if self.proc and self.proc.poll() is None and self.model == model:
@@ -120,11 +127,12 @@ class _Server:
         with self.lock:
             self._stop_locked()
 
-    def transcribe(self, wav: str) -> str:
+    def transcribe(self, wav: str, prompt: str = "") -> tuple[str, dict]:
+        """(text, how sure whisper was)"""
         fields = {
             "response_format": "verbose_json", "language": "en", "temperature": "0",
             "temperature_inc": "0", "no_timestamps": "true",
-            "audio_ctx": str(_audio_ctx(wav)), "prompt": vocabulary(),
+            "audio_ctx": str(_audio_ctx(wav)), "prompt": prompt or vocabulary(),
         }
         boundary = uuid.uuid4().hex
         body = b"".join(
@@ -140,35 +148,71 @@ class _Server:
         with urllib.request.urlopen(request, timeout=60) as response:
             data = json.loads(response.read())
         segments = data.get("segments") or []
-        if segments:  # how sure whisper was: the weakest segment counts
-            last_quality.clear()
-            last_quality.update(
-                avg_logprob=min(float(s.get("avg_logprob", 0)) for s in segments),
-                no_speech_prob=max(float(s.get("no_speech_prob", 0)) for s in segments),
-                raw=str(data.get("text", "")))
-        return data.get("text", "")
+        quality = {}
+        if segments:  # the weakest segment counts
+            quality = {"avg_logprob": min(float(s.get("avg_logprob", 0)) for s in segments),
+                       "no_speech_prob": max(float(s.get("no_speech_prob", 0)) for s in segments),
+                       "raw": str(data.get("text", ""))}
+        return data.get("text", ""), quality
 
 
 _server = _Server()
+_large = _Server(lambda cfg: cfg["whisper_model"])
+_LARGE_IDLE_S = 180.0
+_large_timer: threading.Timer | None = None
 # Confidence of the latest transcript (empty after a CLI fallback): avg_logprob, no_speech_prob, raw.
 last_quality: dict = {}
 
 
-def transcribe(wav: str, use_gpu: bool = False) -> str:
-    """Return the text spoken in wav. Cancellable at any point."""
+def hear(wav: str, use_gpu: bool = False, prompt: str = "") -> tuple[str, dict]:
+    """(text spoken in wav, how sure whisper was). Cancellable at any point."""
     token = current_token()
-    last_quality.clear()
     if _server.ensure():
         started = time.monotonic()
         try:
-            text = _clean(abandonable(_server.transcribe, wav))
+            text, quality = abandonable(_server.transcribe, wav, prompt)
             log.info("stt: %.2fs via server (%s)", time.monotonic() - started, model_name())
-            return text
+            return _clean(text), quality
         except (OSError, ValueError, urllib.error.URLError) as exc:
             token.check()
             log.warning("stt: server request failed (%s); using whisper-cli", exc)
             _server.stop()
-    return _transcribe_cli(wav, use_gpu)
+    return _transcribe_cli(wav, use_gpu), {}
+
+
+def transcribe(wav: str, use_gpu: bool = False) -> str:
+    text, quality = hear(wav, use_gpu)
+    last_quality.clear()
+    last_quality.update(quality)
+    return text
+
+
+def second_opinion(wav: str) -> tuple[str, dict] | None:
+    """What the large model hears, for a command the small one was unsure about. None when it is
+    switched off (stt_quality "fast"), not installed, or fails."""
+    cfg = config.load()
+    if cfg["stt_quality"] != "accurate" or cfg["whisper_model"] == model_path(cfg) or not _large.ensure():
+        return None
+    _stop_large_later()
+    started = time.monotonic()
+    try:
+        text, quality = abandonable(_large.transcribe, wav)
+    except (OSError, ValueError, urllib.error.URLError) as exc:
+        current_token().check()
+        log.warning("stt: no second opinion (%s)", exc)
+        _large.stop()
+        return None
+    log.info("stt: %.2fs second opinion (%s)", time.monotonic() - started, os.path.basename(cfg["whisper_model"]))
+    return _clean(text), quality
+
+
+def _stop_large_later() -> None:
+    global _large_timer
+    if _large_timer is not None:
+        _large_timer.cancel()
+    _large_timer = threading.Timer(_LARGE_IDLE_S, _large.stop)
+    _large_timer.daemon = True
+    _large_timer.start()
 
 
 def _transcribe_cli(wav: str, use_gpu: bool) -> str:
@@ -223,5 +267,6 @@ def warm() -> None:
 
 
 def release() -> None:
-    """Stop the speech server and free its memory."""
+    """Stop the speech servers and free their memory."""
     _server.stop()
+    _large.stop()

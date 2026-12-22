@@ -25,13 +25,13 @@ class WakeStageOne(unittest.TestCase):
             self.assertFalse(wake.STRIP.match(text), text)
 
     def test_confirm_reads_whisper(self):
-        with mock.patch("voicepilot.voice.stt.transcribe", return_value="Hey Rory, open Steam."):
+        with mock.patch("voicepilot.voice.stt.hear", return_value=("Hey Rory, open Steam.", {})):
             self.assertEqual(wake.confirm(b"\0" * 3200), (True, "Hey Rory, open Steam."))
-        with mock.patch("voicepilot.voice.stt.transcribe", return_value="I'm not a little."):
+        with mock.patch("voicepilot.voice.stt.hear", return_value=("I'm not a little.", {})):
             self.assertFalse(wake.confirm(b"\0" * 3200)[0])
 
     def test_confirm_trusts_vosk_when_whisper_fails(self):
-        with mock.patch("voicepilot.voice.stt.transcribe", side_effect=OSError("down")):
+        with mock.patch("voicepilot.voice.stt.hear", side_effect=OSError("down")):
             self.assertTrue(wake.confirm(b"\0" * 3200)[0])
 
 
@@ -55,6 +55,32 @@ class PillText(unittest.TestCase):
         self.assertEqual(short("failed", detail="a long explanation of why"), "Couldn't do that")
         self.assertEqual(short("done", detail="Muted Deadlock"), "Muted Deadlock")
         self.assertEqual(short("done", detail="Steam settings were opened and the tab was found."), "Done")
+
+
+class PillGoesAway(unittest.TestCase):
+    """gamescope keeps the last frame of an unmapped overlay, so an empty one must be drawn before hiding."""
+
+    def setUp(self):
+        try:
+            from voicepilot.hud import hud
+        except (ImportError, ValueError) as exc:
+            self.skipTest(f"no GTK: {exc}")
+        self.hud = hud
+        self.pill = mock.Mock(leaving=True, pill_on=True, appear=0.0, note=None, note_appear=0.0, tick_at=0.0)
+        self.pill._empty = lambda: hud.Pill._empty(self.pill)
+
+    def test_an_empty_frame_comes_before_the_unmap(self):
+        with mock.patch.object(self.hud.GLib, "timeout_add") as later:
+            self.assertFalse(self.hud.Pill._tick(self.pill))
+        self.pill.queue_draw.assert_called_once()
+        self.pill.hide.assert_not_called()
+        later.assert_called_once_with(self.hud.EMPTY_MS, self.pill._unmap)
+        self.hud.Pill._unmap(self.pill)
+        self.pill.hide.assert_called_once()
+
+    def test_a_new_state_meanwhile_keeps_the_window(self):
+        self.hud.Pill._unmap(self.pill)  # pill_on: something is showing again
+        self.pill.hide.assert_not_called()
 
 
 class FakeDisplay:

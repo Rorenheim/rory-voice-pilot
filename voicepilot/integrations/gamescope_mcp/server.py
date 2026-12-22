@@ -341,7 +341,7 @@ def _game_names() -> dict[int, str]:
     try:
         from voicepilot.skills import games
 
-        return {int(g["appid"]): g["name"] for g in games.installed() if str(g.get("appid", "")).isdigit()}
+        return {int(g["appid"]): g["name"] for g in games.installed() + games.started() if str(g.get("appid", "")).isdigit()}
     except Exception:  # noqa: BLE001
         return {}
 

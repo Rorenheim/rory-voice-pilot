@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import configparser
+import functools
 import glob
 import os
 import re
@@ -41,7 +42,27 @@ def read(path: str) -> dict | None:
     if not parts or not d.get("name"):
         return None
     exe = shutil.which(parts[0]) or parts[0]
-    return {"name": d["name"], "exe": exe, "args": shlex.join(parts[1:]), "command": shlex.join([exe, *parts[1:]])}
+    return {"name": d["name"], "exe": exe, "args": shlex.join(parts[1:]), "command": shlex.join([exe, *parts[1:]]),
+            "game": "game" in d.get("categories", "").lower()}
+
+
+@functools.lru_cache(maxsize=64)
+def by_command(command: str) -> dict | None:
+    """The installed app this command line starts (the editor behind /usr/share/cursor/cursor), if there is one."""
+    try:
+        words = shlex.split(command)
+    except ValueError:
+        words = command.split()
+    if not words:
+        return None
+    exe = os.path.realpath(shutil.which(words[0]) or words[0])
+    base = os.path.basename(exe).lower()
+    apps = [a for a in installed() if base not in _RUNNERS]
+    return next((a for a in apps if os.path.realpath(a["exe"]) == exe), None) or \
+        next((a for a in apps if os.path.basename(a["exe"]).lower() == base), None)
+
+
+_RUNNERS = {"env", "sh", "bash", "python", "python3", "flatpak", "wine", "proton", "gamescope", "steam"}
 
 
 def find(name: str) -> dict | None:

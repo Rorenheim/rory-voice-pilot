@@ -57,6 +57,7 @@ def heard_wake(text: str) -> bool:
     return re.sub(r"(\s*\[unk\])+$", "", words).strip() in _WAKE_SET
 
 
+SETTLE_S = 0.3   # after Vosk's hit, before Whisper looks: the end of the phrase is often still being said
 CONFIRM_S = 2.5  # audio Whisper checks: the wake phrase plus a little after it
 
 # How Whisper spells "Hey Rory" on a 2.5 s clip: "Errori", "Erory", "Herory", "A Rory", "Rory".
@@ -83,7 +84,7 @@ def confirm(audio: bytes) -> tuple[bool, str]:
             out.setsampwidth(2)
             out.setframerate(RATE)
             out.writeframes(audio)
-        text = stt.transcribe(path).strip()
+        text = stt.hear(path, prompt="Hey Rory.")[0].strip()
     except Exception as exc:  # noqa: BLE001 - never lose a real wake to a Whisper hiccup
         log.warning("wake check failed (%s); trusting the wake word", exc)
         return True, ""
@@ -94,6 +95,12 @@ def confirm(audio: bytes) -> tuple[bool, str]:
             except OSError:
                 pass
     return bool(CONFIRM.match(text) or STRIP.match(text)), text
+
+
+def only_wake(text: str) -> bool:
+    """What Whisper heard is the wake phrase and nothing after it."""
+    rest = CONFIRM.sub("", text or "", count=1)
+    return not re.search(r"\w{3,}", STRIP.sub("", rest, count=1))
 
 
 def strip_wake(text: str) -> str:
