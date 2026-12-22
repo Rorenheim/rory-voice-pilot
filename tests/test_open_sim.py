@@ -5,6 +5,7 @@ import sys
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import isolate  # noqa: E402, F401
 from voicepilot.bench import sim_open, sim_pcs  # noqa: E402
 from voicepilot.bench.sim_apps import APPS, App  # noqa: E402
 

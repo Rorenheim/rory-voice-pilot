@@ -1,9 +1,13 @@
 """The simulated TV and its tasks: every task starts unsolved, and names settings that exist."""
 
 import unittest
+from unittest import mock
+
+import isolate  # noqa: F401
 
 from voicepilot.bench import sim_gamemode as g
 from voicepilot.bench.sim_steam import FakePage, GameModeWorld
+from voicepilot.skills import steam_settings
 
 SOLVED_AT_START = {"ch_look_leave", "co_nevermind", "ch_back", "ch_same_twice", "fail_none"}
 
@@ -26,7 +30,10 @@ class Tasks(unittest.TestCase):
 
 class Page(unittest.TestCase):
     def test_the_real_settings_code_changes_the_fake_page(self):
-        with GameModeWorld() as w:
+        def model(_system, _goal, hits, _extra):
+            return {"line": next(i for i, e in enumerate(hits) if e["name"] == "Reduce Motion"), "change": "on", "value": ""}
+
+        with GameModeWorld() as w, mock.patch.object(steam_settings, "_choose", model):
             self.assertTrue(w.steam_set_setting("turn on Reduce Motion")["ok"])
             self.assertTrue(w.values["Accessibility/Reduce Motion"])
             self.assertTrue(w.at("settings/Accessibility"))
