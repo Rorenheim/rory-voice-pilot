@@ -32,6 +32,24 @@ class OpenSet(unittest.TestCase):
                 if t["kind"] != "no" and t["name"] != "settings_steam":
                     self.assertFalse(t["goal"](w, ""), "met before anything was done")
 
+    def test_a_setting_that_steam_moved_is_found_again(self):
+        from unittest import mock
+
+        from voicepilot.skills import steam_settings as ss
+
+        def choice(_system, _goal, hits, extra):
+            at = next((i for i, e in enumerate(hits) if e["name"] == "Reduce Motion"), -1)
+            return {"line": at, **({"change": "on", "value": ""} if extra else {})}
+        with sim_pcs.world("bedroom", steam_page="library") as w, mock.patch.object(ss, "_choose", choice):
+            before = dict(w.dom.values)
+            ok, message = ss.change("reduce motion on")
+            self.assertTrue(ok, message)
+            self.assertEqual(ss.read("Reduce Motion")["value"], "on")
+            self.assertEqual({e["tab"] for e in ss.entries() if e["name"] == "Reduce Motion"}, {"Display"}, "not remembered")
+            self.assertEqual([k.split("/")[-1] for k, v in w.dom.values.items() if before.get(k) != v], ["Reduce Motion"])
+        with sim_pcs.world("bedroom", steam_page="library"), mock.patch.object(ss, "_choose", choice):
+            self.assertTrue(ss.read("Reduce Motion")["ok"])
+
     def test_the_prompt_holds_no_answers(self):
         from voicepilot import capabilities
         from voicepilot.agent import steps

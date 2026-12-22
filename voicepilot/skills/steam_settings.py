@@ -417,6 +417,8 @@ def read(name: str) -> dict:
             value = on["label"] if on else ""
         else:
             item = _find(entry)
+            if item is None:
+                entry, item = _moved(entry, name) or (entry, None)
             value = _state(item) if item else ""
     finally:
         if before and before != steamui.current_route():
@@ -489,12 +491,37 @@ def change(goal: str) -> tuple[bool, str]:
         else:
             item = _find(entry)
             if item is None:
+                if again:
+                    moved = _moved(entry, goal)
+                    if moved is not None:
+                        entry, item = moved
+            if item is None:
                 ok, message = False, f"I couldn't find {entry['name']} on the {entry['tab']} page."
                 continue
             ok, message = _apply_item(item, entry["kind"], how, value, goal, entry["name"])
         if ok:
             break
     return ok, message
+
+
+def _moved(entry: dict, goal: str) -> tuple[dict, dict] | None:
+    """Steam changed since Rory looked at it: scan this page again, then the others until the setting turns up.
+    Returns the setting and its control on the page that is open now."""
+    log.info("steam setting: %s is not where it was, scanning Steam's settings again", where(entry))
+    tabs = [t["label"] for t in steamdom.load_catalog().get("tabs") or []]
+    for tab in [entry["tab"], *[t for t in tabs if t != entry["tab"]]]:
+        current_token().check()
+        if not steamdom.open_settings_tab(tab):
+            continue
+        steamdom.refresh_tab(tab)
+        here = [e for e in entries() if e["tab"] == tab and not e["nested"] and e["kind"] == entry["kind"]]
+        same = next((e for e in here if e["name"] == entry["name"]), None)
+        if same is None and tab == entry["tab"]:  # renamed, still on its page: what on this page is meant now?
+            same = _picked(_choose(WHICH, f"{goal} (it used to be called {entry['name']})", here, {}), here) if here else None
+        item = _find(same) if same is not None else None
+        if item is not None:
+            return same, item
+    return None
 
 
 def _pick_tab(goal: str) -> str:

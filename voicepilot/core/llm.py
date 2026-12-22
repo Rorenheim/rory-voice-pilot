@@ -16,6 +16,7 @@ from __future__ import annotations
 import copy
 import json
 import logging
+import math
 import re
 import threading
 import urllib.error
@@ -191,6 +192,37 @@ def json_call(messages: list[dict], schema: dict, num_predict: int = 500, local:
     return data or {}
 
 
+LETTERS = "ABCDEFGHIJKLMNOP"
+
+
+def pick(system: str, user: str, n: int, role: str = "agent", timeout: float = 60) -> list[float]:
+    """Which of n lettered options (A, B, ...) the model picks, as a probability for each: how sure it is comes free
+    with the answer. All zeros when it gave none of the letters."""
+    letters = LETTERS[:n]
+    messages = [{"role": "system", "content": system}, {"role": "user", "content": user}]
+    out = in_cloud(messages, None, {"type": "object", "properties": {"choice": {"type": "string", "enum": list(letters)}},
+                                    "required": ["choice"], "additionalProperties": False}, 30, timeout, role)
+    if out is not None:  # a cloud model answers without telling how sure it was
+        from voicepilot.cloud.convert import parse_json
+
+        said = str((parse_json(out["content"]) or {}).get("choice") or "")
+        return [float(c == said) for c in letters]
+    name = for_role(role)
+    body = {"model": name, "messages": messages, "think": False, "keep_alive": config.load().get("llm_keep_alive", "3m"),
+            "options": {**_options(name), "num_predict": 1}, "logprobs": True, "top_logprobs": 20}
+    data = abandonable(_post, body, timeout, current_token())
+    found = dict.fromkeys(letters, 0.0)
+    for row in (data.get("logprobs") or [{}])[0].get("top_logprobs") or []:
+        letter = str(row.get("token") or "").strip().upper()
+        if letter in found:
+            found[letter] += math.exp(float(row.get("logprob") or -99))
+    total = sum(found.values())
+    if not total:  # this Ollama tells no probabilities: the letter itself
+        said = _answer_part(data.get("message") or {})[:1].upper()
+        return [float(c == said) for c in letters]
+    return [p / total for p in found.values()]
+
+
 def _answer_part(message: dict) -> str:
     """The answer without the thinking some models put around it, or hide it in."""
     text = re.sub(r"<think>.*?</think>", "", message.get("content") or "", flags=re.S | re.I)
@@ -256,7 +288,7 @@ def _post(body: dict, timeout: float, token=None) -> dict:
         raise ModelError("the local model took too long to answer") from error
     except OSError as error:
         raise ModelError("the local model isn't running. Start Ollama, or pick a cloud model in Settings") from error
-    text, thinking, calls, reason = [], [], [], ""
+    text, thinking, calls, reason, chances = [], [], [], "", []
     remove = token.on_cancel(response.close)
     try:
         for line in response:
@@ -270,6 +302,7 @@ def _post(body: dict, timeout: float, token=None) -> dict:
             text.append(message.get("content") or "")
             thinking.append(message.get("thinking") or "")
             calls += message.get("tool_calls") or []
+            chances += part.get("logprobs") or []
             if part.get("done"):
                 reason = part.get("done_reason") or ""
                 break
@@ -282,7 +315,7 @@ def _post(body: dict, timeout: float, token=None) -> dict:
         remove()
         response.close()
     return {"message": {"content": "".join(text), "thinking": "".join(thinking), "tool_calls": calls},
-            "done_reason": reason}
+            "done_reason": reason, "logprobs": chances}
 
 
 def _refused(error: urllib.error.HTTPError, name: str) -> ModelError:

@@ -43,10 +43,17 @@ class Planner:
 
 
 class StepsTests(unittest.TestCase):
-    def go(self, request, *plans, world=None, answers=(), **kw):
-        self.model = Planner(*plans, **kw)
+    def go(self, request, *plans, world=None, answers=(), pick=None, **kw):
+        """pick: the label (its start) of the option the model prefers when a step is weighed; None = the plan itself."""
+        self.model, self.weighed = Planner(*plans, **kw), []
+
+        def choice(_system, user, n, *_a, **_k):
+            rows = [line[3:] for line in user.splitlines() if re.match(r"[A-Z]\. ", line)][-n:]
+            self.weighed.append(rows)
+            at = next((i for i, r in enumerate(rows) if pick and r.startswith(pick)), 0)
+            return [0.9 if i == at else 0.1 / n for i in range(n)]
         with SimWorld(**(world or {})) as w, mock.patch("voicepilot.core.llm.json_call", self.model), \
-                mock.patch.object(steps, "RETRY_WAIT_S", 0), mock.patch.object(engine.time, "sleep"):
+                mock.patch("voicepilot.core.llm.pick", choice), mock.patch.object(steps, "RETRY_WAIT_S", 0), mock.patch.object(engine.time, "sleep"):
             ok, reply = steps.run(request, "test", CancelToken())
             for said in answers:
                 waiting = engine.pending_approval()
@@ -266,6 +273,22 @@ class StepsTests(unittest.TestCase):
         w, ok, reply = self.go("pause my downloads", [step("steam_download", action="pause")])
         self.assertTrue(ok)
         self.assertEqual(set(w.downloads.values()), {"paused"})
+
+    def test_an_open_request_is_asked_about_once_before_anything_changes(self):
+        w, ok, reply = self.go("set it to 80", [step("audio_volume", percent=80)], [step("audio_volume", percent=80)],
+                               pick="ask", answers=["the volume"])
+        self.assertTrue(ok, reply)
+        self.assertEqual((w.volume, self.ran(w).count("volume_set")), (80, 1))
+        self.assertEqual(len(self.weighed), 1, "asked again after the answer")
+
+    def test_what_was_not_meant_for_rory_changes_nothing(self):
+        w, _, _ = self.go("set it to 80", [step("audio_volume", percent=80)], pick="nothing")
+        self.assertEqual(len(self.weighed), 1)
+        self.assertNotIn("volume_set", self.ran(w))
+
+    def test_a_look_up_is_not_weighed(self):
+        self.go("how loud is it", [step("audio_state")])
+        self.assertEqual(self.weighed, [])
 
     def test_values_are_never_guessed(self):
         w, ok, _ = self.go("limit the fps", [step("display_tune", setting="fps_limit", value="something")],
