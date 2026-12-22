@@ -264,13 +264,16 @@ class Bridge:
             pass
 
     async def _open_external(self, stack, name: str):
+        import shutil
+
         from mcp import ClientSession, StdioServerParameters
         from mcp.client.stdio import stdio_client
 
         from voicepilot.control import session as live
 
         spec = EXTERNAL[name]
-        params = StdioServerParameters(command=spec["command"], args=list(spec["args"]), env=live.env())
+        # The full path: the live session's PATH, used below, doesn't know the folder Rory was built in.
+        params = StdioServerParameters(command=shutil.which(spec["command"]) or spec["command"], args=list(spec["args"]), env=live.env())
         read, write = await stack.enter_async_context(stdio_client(params))
         client = await stack.enter_async_context(ClientSession(read, write))
         await client.initialize()
