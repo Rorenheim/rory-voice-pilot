@@ -442,6 +442,11 @@ def change(goal: str) -> tuple[bool, str]:
             progress.stage("acting", text)
             progress.step(i, 4, text)
 
+    best = lookup(goal, 1)
+    if best and best[0][1]["kind"] == "submenu" and best[0][0] >= 0.9:  # a page of settings was named, not one of them
+        entry = best[0][1]
+        ok, message = open_page(entry["tab"], entry["nested"] or entry["name"])
+        return ok, f"{entry['name']} is open." if ok else message
     show(1, "Finding the setting…")
     hits = [e for _s, e in lookup(goal, 14) if e["kind"] not in ("tab", "submenu")]
     extra = {"change": {"type": "string", "enum": CHANGES}, "value": {"type": "string"}}

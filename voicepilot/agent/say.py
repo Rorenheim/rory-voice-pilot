@@ -88,6 +88,9 @@ def _special(name: str, a: dict, result: dict) -> str:
     if name == "steam_cloud" and a.get("action") != "status":
         return f"{a.get('game')}'s cloud saves are syncing again." if a.get("action") == "retry" else \
             f"Kept {'this PC' if a.get('action') == 'keep_local' else 'the cloud'}'s saves for {a.get('game')}."
+    if name == "steam_side_menu":
+        return "The Steam menu is open." if a.get("menu") == "steam" else \
+            f"The {a['tab']} are open." if str(a.get("tab")).endswith("s") else f"The {a.get('tab') or 'quick access'} menu is open."
     if name == "steam_page":
         if a.get("game"):
             section = str(a.get("section") or "page").replace("_", " ")
@@ -154,7 +157,7 @@ def _special(name: str, a: dict, result: dict) -> str:
                  "reshade": "The ReShade effect", "blur": "The background blur", "fps_limit": "The FPS limit",
                  "overlay": "The performance overlay"}.get(
             str(a.get("setting")), str(a.get("setting") or "It").replace("_", " ").capitalize())
-        value = str(a.get("value") or "").strip()
+        value = {"true": "on", "false": "off"}.get(str(a.get("value")).strip().lower(), str(a.get("value") or "").strip())
         return f"{label} is {value.lower()}." if value.lower() in ("on", "off") else f"{label} is set to {value}."
     if name == "game_setting":
         value = str(a.get("value") or "").strip()

@@ -86,6 +86,25 @@ def _said_number(args, request, part=""):
     return {**args, "value": said[0]} if len(said) == 1 and planned != said and value not in _ON | _OFF else args
 
 
+def _page_said(args, _request, part=""):
+    """The user named a settings page or submenu exactly: that one, not the page above it or one that sounds alike."""
+    from voicepilot.skills import steam_settings
+
+    if args.get("game") or not part:
+        return args
+    entry = steam_settings.page_named(part)
+    if entry is None or entry["kind"] == "tab" and not (args.get("page") == "settings" or args.get("tab") or "setting" in part.lower()):
+        return args
+    if entry["kind"] == "tab" and args.get("submenu"):
+        inner = steam_settings.page_named(args["submenu"], entry["tab"])
+        entry = inner if inner is not None and inner["kind"] == "submenu" else entry
+    out = {k: v for k, v in args.items() if k not in ("submenu", "tab")}
+    out.update(page="settings", tab=entry["tab"].lower())
+    if entry["kind"] == "submenu":
+        out["submenu"] = entry["name"]
+    return out
+
+
 def _screen_numbers(args, _request, part=""):
     """"4k 60": the number that is left over is the refresh rate."""
     alone = [int(n) for n in re.findall(r"(?<![\w.,])\d{2,3}(?![\w%])", part)]
@@ -287,7 +306,7 @@ _TABS = ("system", "internet", "storage", "bluetooth", "display", "power", "audi
      {"page": enum("home", "library", "store", "wishlist", "downloads", "friends", "media", "news", "profile", "search", "settings", "game"),
       "tab": enum(*_TABS), "submenu": S, "game": S,
       "section": enum("page", "properties", "controller", "achievements", "dlc", "workshop", "screenshots", "news", "store")}, ["page"],
-     traits=("opens",))
+     traits=("opens",), tidy=_page_said)
 def _steam_page(page="", tab="", submenu="", game="", section=""):
     if game:
         if "store" in (page.lower().strip(), section.lower().strip()):

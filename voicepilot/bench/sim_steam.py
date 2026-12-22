@@ -254,6 +254,11 @@ class GameModeWorld(SimWorld):
         self._leave_game()
         page = str(page or "").lower().strip()
         if page.startswith("setting") or "settings" in page or tab and page in ("", "steam"):
+            if submenu and not tab:
+                from voicepilot.skills import steam_settings
+
+                entry = steam_settings.page_named(submenu)
+                tab = entry["tab"] if entry else tab
             said = tab or page
             key = steamui.tab_key(said) if said not in ("settings", "setting") else ""
             if tab and not key:

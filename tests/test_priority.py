@@ -74,5 +74,27 @@ class PlaceholderTest(unittest.TestCase):
             self.assertFalse(steps._spilled({"target": value}), value)
 
 
+class PageSaidTest(unittest.TestCase):
+    """The page the user named wins over the plan's."""
+
+    def setUp(self):
+        steam_catalog.use(self, full=True)
+
+    def said(self, words, **planned):
+        return capabilities._page_said(planned, words, words)
+
+    def test_a_submenu_is_opened_not_the_page_above_it(self):
+        self.assertEqual(self.said("open the HTTP proxy settings", page="settings", tab="internet"),
+                         {"page": "settings", "tab": "internet", "submenu": "HTTP Proxy"})
+
+    def test_settings_of_the_store_are_not_the_store(self):
+        self.assertEqual(self.said("open the store settings", page="store"), {"page": "settings", "tab": "store"})
+        self.assertEqual(self.said("open the store", page="store"), {"page": "store"})
+
+    def test_words_that_name_no_page_change_nothing(self):
+        self.assertEqual(self.said("take me home", page="home"), {"page": "home"})
+        self.assertEqual(self.said("", page="settings", tab="audio"), {"page": "settings", "tab": "audio"})
+
+
 if __name__ == "__main__":
     unittest.main()
