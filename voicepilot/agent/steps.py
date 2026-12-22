@@ -632,7 +632,9 @@ def _carry_out(job: Run, tools: list, by_name: dict, background: str) -> tuple[b
             if single:  # a part that may have been skipped: a tool that already ran has covered it
                 single = False
                 ran = {(o["tool"], o["args"].get("action")) for o in job.outcomes}
-                made["steps"] = [s for s in made["steps"] if s[0] not in CONTROL and (s[0], s[1].get("action")) not in ran]
+                last = _key(job.outcomes[-1]["tool"], job.outcomes[-1]["args"]) if job.outcomes else ""
+                made["steps"] = [s for s in made["steps"] if s[0] not in CONTROL and (
+                    _key(*s) != last if _has(s[0], "opens") else (s[0], s[1].get("action")) not in ran)]
                 if not made["steps"] or made.get("garbled"):
                     continue
                 job.skipped = []
@@ -789,7 +791,7 @@ def _try_on_screen(job: Run, by_name: dict) -> bool:
     failed = [o for o in failed if not any(g["tool"] == o["tool"] for g in good) and not (good and _is_read(o))]
     for o in failed:
         t = by_name.get(o["tool"])
-        if t is None or t.needs_approval(o["args"]):
+        if t is None or _screen_cannot(job, o) or t.needs_approval(o["args"]):
             return False
         if t.domain not in _BY_HAND | ({"audio", "display", "system"} if _is(o, outcome.UNAVAILABLE) else set()):
             return False
@@ -844,7 +846,7 @@ def _still_open(job: Run) -> str:
         return ""
     failed = [o for o in job.outcomes if not o["ok"] and not _is(o, outcome.DECLINED) and not _covered(job, o)]
     fixed = {o["tool"] for o in job.outcomes if o["ok"]}
-    if failed and failed[-1]["tool"] not in fixed and job.repairs < MAX_REPAIRS and failed[-1] is job.outcomes[-1]:
+    if failed and not _screen_cannot(job, failed[-1]) and failed[-1]["tool"] not in fixed and job.repairs < MAX_REPAIRS and failed[-1] is job.outcomes[-1]:
         job.repairs += 1
         return _repair(job)
     did = [o for o in job.outcomes if o["ok"]]
@@ -857,6 +859,11 @@ def _still_open(job: Run) -> str:
         return ("The page is open now, but the user asked a question and nothing was read yet. Plan the tool that reads "
                 "what is open.")
     return ""
+
+
+def _screen_cannot(job: Run, o: dict) -> bool:
+    """The TV itself can't do it. Another tool doesn't change that, and HDR instead of VRR is not what was asked."""
+    return _is(o, outcome.UNAVAILABLE) and _has(o["tool"], "device") and job.snap.get("session") == "gamescope"
 
 
 def _gave_up_early(job: Run, by_name: dict) -> bool:

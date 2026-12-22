@@ -35,6 +35,9 @@ _STOP = {"the", "and", "for", "with", "this", "that", "can", "you", "please", "m
          "one", "its", "just", "now", "then", "back", "game", "games", "steam", "open", "show", "user", "only", "when"}
 
 
+_SETS = re.compile(r"^\W*(?:(?:and|then|please|just|can you|could you|uh+m?)\W+)*(set|turn|switch|change|make|enable|disable|put|don'?t|never|stop|allow|use)\b", re.I)
+
+
 def _words(text: str) -> set[str]:
     out = set()
     for w in re.findall(r"[a-z0-9]+", (text or "").lower()):
@@ -82,6 +85,8 @@ def _catalog(text: str) -> dict[str, tuple[float, dict, str]]:
         best = steam_settings.lookup(text, 1)
         if best and best[0][1]["kind"] not in ("tab", "submenu"):
             score, entry = best[0]
+            if not settings_named(text):  # "volume to 30" is the TV's volume, not the slider in Steam's settings
+                score /= 2
             out["steam_setting"] = (score, {"change": text}, steam_settings.where(entry))
             out["steam_setting_value"] = (score, {"setting": entry["name"]}, steam_settings.where(entry))
     except Exception:  # noqa: BLE001 - no catalog: the other signals still count
@@ -113,9 +118,18 @@ def settings_named(text: str) -> list[dict]:
         return []
 
 
+_LEAVES = re.compile(r"\b(close|quit|exit|kill|leave|stop)\b", re.I)
+
+
+def _place(text: str, snap: dict) -> str:
+    """What is in front when this gets done: once the game is closed, that is Steam."""
+    here = front(snap)
+    return "steam" if here == "game" and _LEAVES.search(text) else here
+
+
 def scores(text: str, tools: list, snap: dict, outcomes: list = ()) -> dict[str, float]:
     """How well each tool fits this step, by name."""
-    here, named = front(snap), _named(text, snap)
+    here, named = _place(text, snap), _named(text, snap)
     words, known = _words(text), _catalog(text)
     free = bool(_FREE.search(text)) and not known.get("steam_page")
     on_settings = str(snap.get("steam_page") or "").startswith("settings")
@@ -168,7 +182,7 @@ def hint(text: str, tools: list, snap: dict, outcomes: list = ()) -> str:
     line = f"In front: {where}." + (f" Tools that fit the words best: {', '.join(fit)}." if fit else "")
     if "steam_page" in known and found.get("steam_page", 0) > W["exact"]:
         line += f" Steam has a settings page {known['steam_page'][2]}."
-    at, named = front(snap), _named(text, snap)
+    at, named = _place(text, snap), _named(text, snap)
     if named != "game" and (at != "game" or named == "steam"):
         own = settings_named(text)
         if own:
@@ -180,7 +194,10 @@ def hint(text: str, tools: list, snap: dict, outcomes: list = ()) -> str:
 def objection(steps: list, words: list[str], tools: list, snap: dict, outcomes: list = ()) -> str:
     """Why another tool fits a planned step clearly better, or "". Only steps done by hand are questioned: between two
     direct tools the planner knows better than a table."""
-    for (name, _args), text in zip(steps, words):
+    for (name, args), text in zip(steps, words):
+        if name == "steam_setting_value" and _SETS.search(text) and any(t.name == "steam_setting" for t in tools):
+            log.info("priority: %s questioned, %r wants a change", name, text)
+            return f'For "{text}" your last plan only told the value of {args.get("setting")}. steam_setting changes it.'
         if name not in _BY_HAND or not text:
             continue
         found = scores(text, tools, snap, outcomes)

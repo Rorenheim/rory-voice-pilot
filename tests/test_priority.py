@@ -96,5 +96,76 @@ class PageSaidTest(unittest.TestCase):
         self.assertEqual(self.said("", page="settings", tab="audio"), {"page": "settings", "tab": "audio"})
 
 
+class PlannedValuesTest(unittest.TestCase):
+    """The user's words repair what the plan got wrong."""
+
+    def tuned(self, words, setting, value):
+        out = capabilities._said_number({"setting": setting, "value": value}, words, words)
+        return out["setting"], out["value"]
+
+    def test_off_is_off(self):
+        self.assertEqual(self.tuned("take the frame limit off again", "fps_limit", "default"), ("fps_limit", "off"))
+        self.assertEqual(self.tuned("vibrance back to zero", "vibrance", "oh, wait"), ("vibrance", "off"))
+        self.assertEqual(self.tuned("background blur off", "blur", "f"), ("blur", "off"))
+
+    def test_the_option_that_was_named(self):
+        self.assertEqual(self.tuned("show the performance overlay on level 2", "fps_limit", "on")[0], "overlay")
+        self.assertEqual(self.tuned("limit it to 60", "fps_limit", "60"), ("fps_limit", "60"))
+        self.assertEqual(self.tuned("use FSR", "scaling", "fsr"), ("scaling", "fsr"))
+
+    def test_the_last_number_counts_after_a_change_of_mind(self):
+        self.assertEqual(self.tuned("cap the fps at 30, no, 60", "fps_limit", "30"), ("fps_limit", "60"))
+        self.assertEqual(self.tuned("set it from 30 to 60 fps", "fps_limit", "60"), ("fps_limit", "60"))
+
+    def test_what_the_plan_forgot(self):
+        self.assertEqual(capabilities._menu_said({"menu": "quick_access"}, "", "open friends in the quick menu")["tab"], "friends")
+        words = "open the properties of Cuphead"
+        self.assertEqual(capabilities._page_said({"page": "game", "game": "Cuphead"}, words, words)["section"], "properties")
+        with mock.patch.object(capabilities, "call", lambda *_a, **_k: {"collections": [{"name": "Roguelikes"}, {"name": "Co-op"}]}):
+            out = capabilities._collection_said({"action": "remove", "game": "Hades"}, "", "take Hades out of roguelikes")
+        self.assertEqual(out["name"], "Roguelikes")
+
+    def test_the_setting_keeps_the_users_words(self):
+        out = capabilities._setting_said({"change": "startup movie"}, "", "pick the Hades startup movie")
+        self.assertEqual(out["change"], "pick the Hades startup movie")
+
+    def test_the_tv_cannot_do_it_is_the_end_of_it(self):
+        job = SimpleNamespace(snap=STEAM, outcomes=[])
+        o = {"tool": "display_tune", "args": {}, "ok": False, "result": {"ok": False, "outcome": "unavailable", "reason": "no VRR"}}
+        self.assertTrue(steps._screen_cannot(job, o))
+        self.assertFalse(steps._screen_cannot(SimpleNamespace(snap={"session": "desktop"}), o))
+
+
+class NamedSettingsTest(unittest.TestCase):
+    def setUp(self):
+        steam_catalog.use(self, full=True)
+
+    def names(self, text):
+        return [e["name"] for e in priority.settings_named(text)]
+
+    def test_a_setting_of_steam_is_recognised(self):
+        self.assertEqual(self.names("turn on reduce motion"), ["Reduce Motion"])
+        self.assertIn("Download region", self.names("switch the download region to Austria"))
+
+    def test_everyday_words_and_gamescope_features_are_not(self):
+        for text in ("volume to 30", "HDR on please", "limit the fps to 60", "set color vibrance to 70", "put the console to sleep"):
+            self.assertEqual(self.names(text), [], text)
+
+    def test_telling_a_value_is_not_changing_it(self):
+        tools = [t for t in capabilities.CAPS.values() if t.name.startswith("steam_setting")]
+        planned = [("steam_setting_value", {"setting": "User Interface Scale"})]
+        self.assertIn("steam_setting", priority.objection(planned, ["set the user interface scale to 90"], tools, STEAM))
+        self.assertEqual(priority.objection(planned, ["what's the user interface scale"], tools, STEAM), "")
+
+    def test_opening_a_page_changes_no_setting(self):
+        from voicepilot.skills import steam_settings, steamdom
+
+        with mock.patch.object(steamdom, "available", lambda: True), \
+                mock.patch.object(steam_settings, "open_page", return_value=(True, "")) as opened, \
+                mock.patch.object(steam_settings, "_choose", side_effect=AssertionError("asked the model")):
+            self.assertTrue(steam_settings.change("open the Steam display settings")[0])
+        opened.assert_called_once_with("Display", "")
+
+
 if __name__ == "__main__":
     unittest.main()

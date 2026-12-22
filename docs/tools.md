@@ -137,7 +137,7 @@ Your own tools appear under "plugins" on your PC ([write-a-tool.md](write-a-tool
 | `display_option` | changes; only looks for: list | Gamescope's own technical options by name, for what display_tune doesn't have: list them, or set one. |
 | `display_set` | changes | Change the screen: resolution ('1080p', '4k', '2560x1440'), refresh (Hz), hdr (turn HDR on or off), scale (desktop only). |
 | `display_state` | looks | Read the screen: about = picture (resolution, refresh rate, HDR, VRR, FPS limit, night mode and every other picture option), modes (what the screen can do), hdr (brightness and support), performance (fps), effects (ReShade), app (what is in front). |
-| `display_tune` | changes | Picture options: hdr (on/off), and in Game Mode fps_limit (0 = none), vrr, night_mode (0-100), brightness (%), low_latency, tearing, scaling (fsr, nis, sgsr, linear, nearest, pixel), sharpness (0-20, 0 = sharpest), vibrance (0-100), underscan (0-50, when a TV cuts off the edges), fake_hdr (on/off: HDR look for SDR games), sdr_brightness (nits, in HDR), blur, composite (on/off), reshade (an effect's name or off), overlay (performance overlay, 0 = off to 4). |
+| `display_tune` | changes | Picture options: hdr (on/off), and in Game Mode fps_limit (0 = none), vrr, night_mode (0-100), brightness (%), low_latency, tearing, scaling (fsr, nis, sgsr, linear, nearest, pixel), sharpness (0-20, 0 = sharpest), vibrance (0-100), underscan (0-50, when a TV cuts off the edges), fake_hdr (on/off: HDR look for SDR games), sdr_brightness (nits, in HDR), blur, composite (on/off: force compositing), reshade (an effect's name or off), overlay (performance overlay, 0 = off to 4). |
 | `screenshot` | changes | Take a screenshot of the screen and save it in Pictures. |
 
 ## system

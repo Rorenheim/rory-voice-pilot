@@ -427,6 +427,9 @@ def read(name: str) -> dict:
             "message": f"{entry['name']} is {'' if value in ('on', 'off') else 'set to '}{value}."}
 
 
+_OPENS = re.compile(r"\W*(?:(?:please|can you|could you|just|uh+m?)\W+)*(?:open|show|go (?:back )?to|take me to|bring up|pull up)\b", re.I)
+
+
 def change(goal: str) -> tuple[bool, str]:
     token = current_token()
     progress = current_progress()
@@ -443,9 +446,12 @@ def change(goal: str) -> tuple[bool, str]:
             progress.step(i, 4, text)
 
     best = lookup(goal, 1)
-    if best and best[0][1]["kind"] == "submenu" and best[0][0] >= 0.9:  # a page of settings was named, not one of them
-        entry = best[0][1]
-        ok, message = open_page(entry["tab"], entry["nested"] or entry["name"])
+    entry = best[0][1] if best and best[0][1]["kind"] == "submenu" and best[0][0] >= 0.9 else None
+    if entry is None and _OPENS.match(goal) and not any(
+            s >= 0.75 and e["kind"] not in ("tab", "submenu") for s, e in lookup(goal, 4)):
+        entry = page_named(goal)
+    if entry is not None:  # a page of settings was named, not one of them: open it and change nothing
+        ok, message = open_page(entry["tab"], entry["nested"] or (entry["name"] if entry["kind"] == "submenu" else ""))
         return ok, f"{entry['name']} is open." if ok else message
     show(1, "Finding the setting…")
     hits = [e for _s, e in lookup(goal, 14) if e["kind"] not in ("tab", "submenu")]

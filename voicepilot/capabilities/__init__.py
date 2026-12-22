@@ -82,15 +82,76 @@ def cap(name: str, group: str, description: str, params: dict | None = None, req
 def _said_number(args, request, part=""):
     """"40 frames per second" must not become a limit of 1."""
     value = str(args.get("value") or "").strip().lower()
-    said, planned = re.findall(r"\d+", part or request), re.findall(r"\d+", value)
-    return {**args, "value": said[0]} if len(said) == 1 and planned != said and value not in _ON | _OFF else args
+    words = part or request
+    args = {**args, "setting": _tune_said(args.get("setting"), words)}
+    said, planned = re.findall(r"\d+", words), re.findall(r"\d+", value)
+    changed_mind = re.search(r"\d+\W+(?:(?:oh|uh+m?|no|nope|wait|actually|sorry|i mean|make (?:it|that)|rather)\W+)+(?:to )?(\d+)\D*$", words, re.I)
+    if changed_mind:
+        return {**args, "value": changed_mind.group(1)}
+    if len(said) == 1 and planned != said and value not in _ON | _OFF:
+        return {**args, "value": said[0]}
+    if not planned and value not in _ON | _OFF | _TUNE_WORDS and _SAID_OFF.search(words):  # "default", "back to normal"
+        return {**args, "value": "off"}
+    return args
+
+
+_SAID_OFF = re.compile(r"\b(off|zero|remove|stop|disable|reset|no more|get rid|back to normal|clear|without)\b", re.I)
+_TUNE_WORDS = {"fsr", "nis", "sgsr", "linear", "nearest", "pixel", "always", "conditional"}
+
+
+def _tune_said(setting, words: str):
+    """The option the user named, when the plan has one they didn't name."""
+    said = set(re.findall(r"[a-z]+", (words or "").lower()))
+    named = [k for k in ("hdr", *_TUNE) if set(k.split("_")) <= said]
+    planned = set(str(setting or "").split("_"))
+    return named[0] if len(named) == 1 and not planned & said and setting != named[0] else setting
+
+
+def _setting_said(args, _request, part=""):
+    """"startup movie" alone doesn't say which one: the user's own words do."""
+    return {**args, "change": part} if len(part.split()) > len(str(args.get("change") or "").split()) else args
+
+
+def _value_said(args, _request, part=""):
+    """The user's words, when they fit one of Steam's settings better than the plan's version of them."""
+    from voicepilot.skills import steam_settings
+
+    def fits(text):
+        found = [s for s, e in steam_settings.lookup(text, 4) if e["kind"] not in ("tab", "submenu", "button")] if text else []
+        return found[0] if found else 0
+
+    return {**args, "setting": part} if fits(part) > fits(str(args.get("setting") or "")) else args
+
+
+def _named_choice(choices: tuple, words: str) -> str:
+    """The one choice the words name, or ""."""
+    said = " " + " ".join(re.findall(r"[a-z0-9]+", (words or "").lower())) + " "
+    named = [c for c in choices if f" {c} " in said]
+    return named[0] if len(named) == 1 else ""
+
+
+def _menu_said(args, _request, part=""):
+    return args if args.get("tab") or args.get("menu") == "steam" else {**args, "tab": _named_choice(_MENU_TABS, part)}
+
+
+def _collection_said(args, _request, part=""):
+    """The collection's name when the plan forgot it: "take Slay the Spire out of roguelikes"."""
+    if args.get("action") == "list" or args.get("name"):
+        return args
+    known = call("steam_list_collections").get("collections") or []
+    names = [str(c.get("name") if isinstance(c, dict) else c) for c in known]
+    said = _named_choice(tuple(n.lower() for n in names), part)
+    return {**args, "name": next(n for n in names if n.lower() == said)} if said else args
 
 
 def _page_said(args, _request, part=""):
     """The user named a settings page or submenu exactly: that one, not the page above it or one that sounds alike."""
     from voicepilot.skills import steam_settings
 
-    if args.get("game") or not part:
+    if args.get("game"):
+        section = _named_choice(("properties", "achievements", "dlc", "workshop", "screenshots", "news"), part)
+        return {**args, "section": section} if section and args.get("section") in (None, "", "page") else args
+    if not part:
         return args
     entry = steam_settings.page_named(part)
     if entry is None or entry["kind"] == "tab" and not (args.get("page") == "settings" or args.get("tab") or "setting" in part.lower()):
@@ -296,6 +357,7 @@ def _game_rebind(goal):
 
 # ---- steam
 
+_MENU_TABS = ("notifications", "friends", "voice chat", "quick settings", "performance", "music", "help")
 _TABS = ("system", "internet", "storage", "bluetooth", "display", "power", "audio", "controller", "keyboard", "customization",
          "accessibility", "notifications", "friends & chat", "downloads", "cloud", "in game", "compatibility", "remote play",
          "game recording", "home", "library", "store")
@@ -324,8 +386,8 @@ def _steam_back():
 
 
 @cap("steam_side_menu", "steam", "Open a menu at the side of the TV: quick_access (the ... menu, with a tab) or steam (the Steam menu).",
-     {"menu": enum("quick_access", "steam"), "tab": enum("notifications", "friends", "voice chat", "quick settings", "performance", "music", "help")},
-     ["menu"], traits=("opens",))
+     {"menu": enum("quick_access", "steam"), "tab": enum(*_MENU_TABS)},
+     ["menu"], traits=("opens",), tidy=_menu_said)
 def _steam_side_menu(menu="quick_access", tab=""):
     return call("steam_open_menu", which="main" if menu == "steam" else "quick_access", **({"tab": tab} if tab and menu != "steam" else {}))
 
@@ -350,7 +412,7 @@ def _steam_library_view(show="all games"):
 @cap("steam_collection", "steam", "The collections in the Steam library: list them, add a game to one or remove it, create or delete one. "
      "(Opening one: steam_library_view.)",
      {"action": enum("list", "add", "remove", "create", "delete"), "name": S, "game": S}, ["action"], "reversible",
-     reads=("list",), asks=("delete",))
+     reads=("list",), asks=("delete",), tidy=_collection_said)
 def _steam_collection(action, name="", game=""):
     if action == "list":
         return call("steam_list_collections")
@@ -405,7 +467,7 @@ def _steam_cloud(action, game):
 
 
 @cap("steam_setting_value", "steam", "Tell what one of Steam's own settings is set to: setting = its name or what it is about.",
-     {"setting": S}, ["setting"], wish="setting")
+     {"setting": S}, ["setting"], wish="setting", tidy=_value_said)
 def _steam_setting_value(setting):
     return call("steam_read_setting", name=setting)
 
@@ -413,7 +475,7 @@ def _steam_setting_value(setting):
 @cap("steam_setting", "steam", "Change one of Steam's own settings, in words: startup movie, Reduce Motion, UI sounds, screensaver, "
      "sleep time, download limits, notifications, controller rumble, game recording, language... It opens the right page itself.",
      {"change": S}, ["change"], "reversible",
-     if_asked="names a setting of Steam to change, and not only wants the settings opened", wish="change")
+     if_asked="names a setting of Steam to change, and not only wants the settings opened", wish="change", tidy=_setting_said)
 def _steam_setting(change):
     return call("steam_set_setting", request=change)
 
@@ -854,7 +916,7 @@ def _display_option(action, name="", value=""):
 
 @cap("display_set", "display", "Change the screen: resolution ('1080p', '4k', '2560x1440'), refresh (Hz), "
      "hdr (turn HDR on or off), scale (desktop only).", {"resolution": S, "refresh": I, "hdr": B, "scale": {"type": "number"}},
-     [], "reversible", tidy=_screen_numbers)
+     [], "reversible", tidy=_screen_numbers, traits=("device",))
 def _display_set(resolution="", refresh=None, hdr=None, scale=None):
     if _session() != "gamescope":
         args = {k: v for k, v in (("resolution", resolution), ("refresh", refresh), ("hdr", hdr),
@@ -904,9 +966,9 @@ _OFF = {"0", "false", "off", "no", "none", "disable", "disabled", "unlimited", "
 @cap("display_tune", "display", "Picture options: hdr (on/off), and in Game Mode fps_limit (0 = none), vrr, night_mode (0-100), "
      "brightness (%), low_latency, tearing, scaling (fsr, nis, sgsr, linear, nearest, pixel), sharpness (0-20, 0 = sharpest), "
      "vibrance (0-100), underscan (0-50, when a TV cuts off the edges), fake_hdr (on/off: HDR look for SDR games), "
-     "sdr_brightness (nits, in HDR), blur, composite (on/off), reshade (an effect's name or off), overlay (performance overlay, 0 = off to 4).",
+     "sdr_brightness (nits, in HDR), blur, composite (on/off: force compositing), reshade (an effect's name or off), overlay (performance overlay, 0 = off to 4).",
      {"setting": enum("hdr", *_TUNE), "value": S}, ["setting", "value"], "reversible",
-     leave_out=lambda: {} if _session() == "gamescope" else {"setting": ("fake_hdr",)}, tidy=_said_number)
+     leave_out=lambda: {} if _session() == "gamescope" else {"setting": ("fake_hdr",)}, tidy=_said_number, traits=("device",))
 def _display_tune(setting, value):
     value = str(value).strip(" \t.,:;!'\"")
     if setting == "hdr":
