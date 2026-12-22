@@ -58,9 +58,13 @@ def _steam_page():
     if t is None:
         return None
     page = t.run()
-    if isinstance(page, dict):
-        return {k: page[k] for k in ("page", "title", "url", "mode") if page.get(k)} or None
-    return page
+    route = str(page.get("route") or "") if isinstance(page, dict) else ""
+    if not route:
+        return None
+    from voicepilot.skills import steamdom
+
+    tab = steamdom.tab_from_route(route)
+    return f"settings, {tab} page" if tab else route.strip("/") or None
 
 
 def _game():

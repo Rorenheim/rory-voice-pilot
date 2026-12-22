@@ -125,6 +125,10 @@ def enum(*values):
     return {"type": "string", "enum": list(values)}
 
 
+def _norm(text) -> str:
+    return re.sub(r"[^a-z0-9]+", " ", str(text or "").lower()).strip()
+
+
 # ---- apps and windows
 
 @cap("app_open", "apps", "Start a desktop app that is not a game (browser, Discord, file manager, ...).",
@@ -273,16 +277,69 @@ def _game_rebind(goal):
 
 # ---- steam
 
-@cap("steam_page", "steam", "Open a Steam client page: library, store, downloads, friends (the friends list), "
-     "profile, news, screenshots, settings (tab = a settings tab), or a game's page (game, section = page, "
-     "properties, controller, achievements, ...).", {"page": S, "tab": S, "game": S, "section": S}, [],
+_TABS = ("system", "internet", "storage", "bluetooth", "display", "power", "audio", "controller", "keyboard", "customization",
+         "accessibility", "notifications", "friends & chat", "downloads", "cloud", "in game", "compatibility", "remote play",
+         "game recording", "home", "library", "store")
+
+
+@cap("steam_page", "steam", "Open a page of Steam. For settings: tab = one of the settings tabs, submenu = a page on that tab, "
+     "by name. For a game's own page in Steam: game, section.",
+     {"page": enum("home", "library", "store", "wishlist", "downloads", "friends", "media", "news", "profile", "search", "settings", "game"),
+      "tab": enum(*_TABS), "submenu": S, "game": S,
+      "section": enum("page", "properties", "controller", "achievements", "dlc", "workshop", "screenshots", "news", "store")}, ["page"],
      traits=("opens",))
-def _steam_page(page="", tab="", game="", section=""):
+def _steam_page(page="", tab="", submenu="", game="", section=""):
     if game:
         if "store" in (page.lower().strip(), section.lower().strip()):
             return _steam_store(game)
         return call("steam_open_game_page", game=game, section=section or "page")
-    return call("steam_open_page", page=page or "library", tab=tab)
+    if page == "game":
+        return failed("which game?")
+    more = {"submenu": submenu} if submenu and _norm(submenu) != _norm(tab) else {}
+    return call("steam_open_page", page="settings" if tab or submenu else page or "library", tab=tab, **more)
+
+
+@cap("steam_back", "steam", "Go back to the page Steam showed before, or close the side menu that is open.", traits=("opens", "looks"))
+def _steam_back():
+    return call("steam_back")
+
+
+@cap("steam_side_menu", "steam", "Open a menu at the side of the TV: quick_access (the ... menu, with a tab) or steam (the Steam menu).",
+     {"menu": enum("quick_access", "steam"), "tab": enum("notifications", "friends", "voice chat", "quick settings", "performance", "music", "help")},
+     ["menu"], traits=("opens",))
+def _steam_side_menu(menu="quick_access", tab=""):
+    return call("steam_open_menu", which="main" if menu == "steam" else "quick_access", **({"tab": tab} if tab and menu != "steam" else {}))
+
+
+@cap("steam_notifications", "steam", "What the notifications in Steam say.")
+def _steam_notifications():
+    return call("steam_get_notifications")
+
+
+@cap("steam_search", "steam", "Search Steam for games by words: in the library or in the store.",
+     {"text": S, "where": enum("library", "store")}, ["text", "where"], traits=("opens",))
+def _steam_search(text, where="library"):
+    return call("steam_search", text=text, where=where or "library")
+
+
+@cap("steam_library_view", "steam", "Show part of the library: show = all games, installed, favorites, collections, great on deck, "
+     "non-steam, or the name of a collection.", {"show": S}, ["show"], traits=("opens",))
+def _steam_library_view(show="all games"):
+    return call("steam_library_view", tab=show)
+
+
+@cap("steam_collection", "steam", "The collections in the Steam library: list them, add a game to one or remove it, create or delete one. "
+     "(Opening one: steam_library_view.)",
+     {"action": enum("list", "add", "remove", "create", "delete"), "name": S, "game": S}, ["action"], "reversible",
+     reads=("list",), asks=("delete",))
+def _steam_collection(action, name="", game=""):
+    if action == "list":
+        return call("steam_list_collections")
+    if not name:
+        return failed("which collection?")
+    if action in ("add", "remove") and not game:
+        return failed("which game?")
+    return call("steam_edit_collection", name=name, game=game, action=action)
 
 
 @cap("steam_store", "steam", "Open a game's page in the Steam store, owned or not, and tell its price. It never buys.",
@@ -328,8 +385,14 @@ def _steam_cloud(action, game):
     return call("steam_resolve_cloud_conflict", game=game, keep=action.removeprefix("keep_"))
 
 
-@cap("steam_setting", "steam", "Change one of Steam's own settings, in words: startup movie, overlay, "
-     "Reduce Motion, download limits, notifications, language...",
+@cap("steam_setting_value", "steam", "Tell what one of Steam's own settings is set to: setting = its name or what it is about.",
+     {"setting": S}, ["setting"], wish="setting")
+def _steam_setting_value(setting):
+    return call("steam_read_setting", name=setting)
+
+
+@cap("steam_setting", "steam", "Change one of Steam's own settings, in words: startup movie, Reduce Motion, UI sounds, screensaver, "
+     "sleep time, download limits, notifications, controller rumble, game recording, language... It opens the right page itself.",
      {"change": S}, ["change"], "reversible",
      if_asked="names a setting of Steam to change, and not only wants the settings opened", wish="change")
 def _steam_setting(change):
@@ -391,17 +454,15 @@ def _steam_proton(game, version):
 
 _CLIENT = {"go_offline": ("steam_set_offline", {"offline": True}), "go_online": ("steam_set_offline", {"offline": False}),
            "check_updates": ("steam_check_for_updates", {}), "restart_steam": ("steam_restart_steam", {}),
-           "open_big_picture": ("steam_open_big_picture", {}), "exit_big_picture": ("steam_exit_big_picture", {}),
-           "quick_access_menu": ("steam_open_menu", {"which": "quick_access"}), "steam_menu": ("steam_open_menu", {"which": "main"})}
+           "open_big_picture": ("steam_open_big_picture", {}), "exit_big_picture": ("steam_exit_big_picture", {})}
 
 
 @cap("steam_client", "steam", "The Steam client itself: go offline or online, check for client updates, restart Steam, "
-     "open or leave Big Picture, open the quick access (...) menu or the Steam menu.", {"action": enum(*_CLIENT)}, ["action"], "reversible",
+     "open or leave Big Picture.", {"action": enum(*_CLIENT)}, ["action"], "reversible",
      if_asked={"go_offline": "wants to go offline on Steam, or not be seen there", "go_online": "wants Steam back online",
                "check_updates": "asks about an update of Steam itself, not of a game", "restart_steam": "wants Steam restarted",
                "open_big_picture": "wants Big Picture or the TV interface opened",
-               "exit_big_picture": "wants to leave Big Picture", "quick_access_menu": "wants the quick access menu",
-               "steam_menu": "wants the Steam menu itself, not a page such as the library or settings"})
+               "exit_big_picture": "wants to leave Big Picture"})
 def _steam_client(action):
     tool, args = _CLIENT[action]
     return call(tool, **args)
@@ -590,21 +651,21 @@ def _search_web(query):
                    lambda: _cdp().open_url("https://www.google.com/search?q=" + urllib.parse.quote(query)))
 
 
-@cap("web_look", "web", "What the browser page shows now: its buttons, links, fields and text, each with a #id "
+@cap("web_look", "web", "What the browser page shows now: its buttons, links, fields and text, by name "
      "(popups and cookie banners included).",
      traits=("looks",))
 def _web_look():
     return _cdp_or(lambda: call("ui_look"), lambda: _cdp().look())
 
 
-@cap("web_click", "web", "Click a button or link on the web page: target = its visible text or #id from web_look. "
+@cap("web_click", "web", "Click a button or link on the web page: target = its visible text. "
      "Reports whether the page changed.", {"target": S}, ["target"], "reversible",
      traits=("screen",))
 def _web_click(target):
     return _cdp_or(lambda: call("ui_click", target=target), lambda: _cdp().click(target))
 
 
-@cap("web_type", "web", "Type into a field on the web page: field = its label or #id (empty = the focused one); "
+@cap("web_type", "web", "Type into a field on the web page: field = its label (empty = the focused one); "
      "mode = replace or clear what is in it; submit = press Enter after.",
      {"text": S, "field": S, "mode": enum("type", "replace", "clear", "delete_word"), "submit": B}, ["mode"], "reversible",
      traits=("screen",))
@@ -743,9 +804,31 @@ def _bluetooth(action, device=""):
 
 # ---- display
 
-@cap("display_state", "display", "The screen's current resolution, refresh rate, HDR and scale.")
-def _display_state():
-    return call("gamescope_get_display_state") if _session() == "gamescope" else call("display_get")
+@cap("display_state", "display", "Read the screen: about = picture (resolution, refresh rate, HDR, VRR, FPS limit, night mode and every other "
+     "picture option), modes (what the screen can do), hdr (brightness and support), performance (fps), effects (ReShade), app (what is in front).",
+     {"about": enum("picture", "modes", "hdr", "performance", "effects", "app")})
+def _display_state(about="picture"):
+    if _session() != "gamescope":
+        return call("display_get")
+    return call({"modes": "gamescope_get_modes", "hdr": "gamescope_get_hdr_state", "performance": "gamescope_get_performance",
+                 "effects": "gamescope_list_reshade_effects", "app": "gamescope_get_focus"}.get(about, "gamescope_get_display_state"))
+
+
+@cap("display_option", "display", "Gamescope's own technical options by name, for what display_tune doesn't have: list them, or set one.",
+     {"action": enum("list", "set"), "name": S, "value": S}, ["action"], "reversible", reads=("list",),
+     available=lambda: _session() == "gamescope", if_asked={"set": "names an option of gamescope to set"})
+def _display_option(action, name="", value=""):
+    options = call("gamescope_list_convars")
+    if action == "list" or not options.get("ok"):
+        return options
+    known = options.get("convars") or {}
+    want = _norm(name).replace("option", "").split()
+    fit = [k for k in known if want and all(w in _norm(k) for w in want)]
+    key = name if name in known else fit[0] if len(fit) == 1 else ""
+    if not key:
+        return failed(f"gamescope has no option {name}" + (f"; it has {', '.join(fit[:6])}" if fit else ""))
+    text = str(value).strip().lower()
+    return call("gamescope_set_convar", name=key, value="true" if text in ("on", "yes") else "false" if text in ("off", "no") else text)
 
 
 @cap("display_set", "display", "Change the screen: resolution ('1080p', '4k', '2560x1440'), refresh (Hz), "
@@ -790,6 +873,8 @@ _TUNE = {"fps_limit": ("gamescope_set_fps_limit", "fps", int), "vrr": ("gamescop
          "sharpness": ("gamescope_set_scaling", "sharpness", int),
          "vibrance": ("gamescope_set_color_vibrance", "percent", int), "underscan": ("gamescope_set_underscan", "level", int),
          "fake_hdr": ("gamescope_set_hdr_itm", "enabled", bool),
+         "sdr_brightness": ("gamescope_set_sdr_brightness_in_hdr", "nits", int), "blur": ("gamescope_set_blur", "mode", str),
+         "reshade": ("gamescope_set_reshade", "effect", str), "composite": ("gamescope_set_composite_force", "enabled", bool),
          "overlay": ("steam_set_performance_overlay", "level", int)}
 _ON = {"1", "true", "on", "yes", "enable", "enabled", "allow", "allowed"}
 _OFF = {"0", "false", "off", "no", "none", "disable", "disabled", "unlimited", "remove"}
@@ -798,7 +883,7 @@ _OFF = {"0", "false", "off", "no", "none", "disable", "disabled", "unlimited", "
 @cap("display_tune", "display", "Picture options: hdr (on/off), and in Game Mode fps_limit (0 = none), vrr, night_mode (0-100), "
      "brightness (%), low_latency, tearing, scaling (fsr, nis, sgsr, linear, nearest, pixel), sharpness (0-20, 0 = sharpest), "
      "vibrance (0-100), underscan (0-50, when a TV cuts off the edges), fake_hdr (on/off: HDR look for SDR games), "
-     "overlay (performance overlay, 0 = off to 4 = everything).",
+     "sdr_brightness (nits, in HDR), blur, composite (on/off), reshade (an effect's name or off), overlay (performance overlay, 0 = off to 4).",
      {"setting": enum("hdr", *_TUNE), "value": S}, ["setting", "value"], "reversible",
      leave_out=lambda: {} if _session() == "gamescope" else {"setting": ("fake_hdr",)}, tidy=_said_number)
 def _display_tune(setting, value):
@@ -823,6 +908,10 @@ def _display_tune(setting, value):
             {"night_mode": 50, "overlay": 1}.get(setting) if text in _ON else None
     else:
         v = text or None
+        if setting == "blur" and text in _ON | _OFF:
+            v = "always" if text in _ON else "off"
+        if setting == "reshade":
+            v = "" if text in _OFF or not text else value
     if v is None:
         return {"ok": False, "error": f"{setting} needs " + ("on or off" if kind is bool else "a number")
                 + f", not '{text[:30]}'"}

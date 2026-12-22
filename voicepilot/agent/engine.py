@@ -229,8 +229,17 @@ def _doing(t, args: dict) -> str:
         return f"Saying {_q(a.get('text'))} in game chat"
     if n == "steam_send_message":
         return f"Sending {_q(a.get('text'))} to {a.get('friend')}"
-    if n == "steam_open_page":
-        return f"Opening Steam {a.get('page') or ''} {a.get('tab') or ''}".strip()
+    if n in ("steam_open_page", "steam_page"):
+        if a.get("game"):
+            return f"Opening {a['game']} in Steam"
+        what = str(a.get("submenu") or a.get("tab") or a.get("page") or "")
+        return f"Opening {what[:1].upper()}{what[1:]}" + (" settings" if a.get("tab") and not a.get("submenu") else "")
+    if n == "steam_setting":
+        return f"Steam: {str(a.get('change') or '')[:40]}"
+    if n == "steam_setting_value":
+        return f"Looking up {a.get('setting')}"
+    if n in ("ui_click", "web_click"):
+        return f"Clicking {a.get('target')}"
     words = n.split("_", 1)[-1].replace("_", " ") if n.split("_", 1)[0] in ("steam", "audio", "gamescope",
                                                                           "notes", "memory") else n.replace("_", " ")
     main = next((str(v) for k, v in a.items() if k in ("game", "app", "target", "friend", "title", "query",
@@ -421,8 +430,8 @@ def _run_tool(task_id: int, step: dict, t, args: dict, token, progress, tried: d
     started = time.monotonic()
     result = t.call(args, settle_s=0.3)
     ok = result["ok"]
-    if ok and t.permission != "read":
-        tried.clear()  # the world changed: a call that failed before may work now, and reads are stale
+    if ok and (t.permission != "read" or "opens" in (t.traits or ())):
+        tried.clear()  # the world changed, or another page is open: a call that failed before may work now, and reads are stale
     if ok:
         undo.keep(task_id, t, args, back, result)
     tried[key] = "ok" if ok else "failed"

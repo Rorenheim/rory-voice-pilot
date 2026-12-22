@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import itertools
 import json
+import re
 import logging
 import os
 import shutil
@@ -193,15 +194,28 @@ def _summary(view: dict, limit: int = 60) -> dict:
     # Overlays first (banners, dialogs): they are what blocks the page.
     els = sorted(els, key=lambda e: not e.get("fixed"))[:limit]
     return {"ok": True, "url": view.get("url"), "title": view.get("title"),
-            "elements": [f"#{e['id']} {e['tag']}{'/' + e['role'] if e['role'] else ''}"
-                         f"{'[' + e['type'] + ']' if e['tag'] == 'input' else ''}: {e['text']}"
-                         + (" (overlay)" if e.get("fixed") else "") for e in els],
+            "elements": [name + (f" [{e['type'] or 'text'} field]" if e["tag"] == "input" else " [on top]" if e.get("fixed") else "")
+                         for name, e in _named(els)],
             "text": view.get("text", "")[:800]}
 
 
+def _named(els: list[dict]) -> list[tuple[str, dict]]:
+    """Each element by its text; the same text again is "Buy (2)"."""
+    seen: dict[str, int] = {}
+    out = []
+    for e in els:
+        text = e["text"]
+        seen[text] = seen.get(text, 0) + 1
+        out.append((text if seen[text] == 1 else f"{text} ({seen[text]})", e))
+    return out
+
+
 def _find(view: dict, target: str) -> dict | None:
-    target = (target or "").strip()
+    target = re.sub(r"\s*\[[^\]]*(field|on top)\]\s*$", "", (target or "").strip())
     els = view.get("elements", [])
+    named = dict(_named(els)).get(target) if re.search(r"\(\d+\)$", target) else None
+    if named:
+        return named
     if target.startswith("#"):
         return next((e for e in els if e["id"] == target[1:]), None)
     want = target.lower()

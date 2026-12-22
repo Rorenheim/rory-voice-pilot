@@ -426,6 +426,15 @@ def open_settings_tab(label: str) -> bool:
     return selected_tab() == name
 
 
+def fill_search(text: str) -> bool:
+    """Put text into the search field of Steam's search page, as typing does."""
+    script = """(() => { const f = [...document.querySelectorAll('input')].find(e => e.offsetParent && e.type !== 'checkbox');
+      if (!f) return null; f.focus();
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(f, %s);
+      f.dispatchEvent(new Event('input', {bubbles: true})); return f.value; })()""" % json.dumps(text)
+    return _until(lambda: _run(script) == text, 3.0, 0.3)
+
+
 # ---- settings catalog --------------------------------------------------------------
 _SKIP_NESTED = re.compile(
     r"\b(delete|remove|forget|reset|factory|sign out|log out|uninstall|power|points shop|faq|"

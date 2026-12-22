@@ -26,7 +26,7 @@ import re
 import time
 
 from voicepilot import memory
-from voicepilot.agent import context, say, scenes, schemas, state, store
+from voicepilot.agent import context, priority, say, scenes, schemas, state, store
 from voicepilot.agent import engine as E
 from voicepilot.agent import tools as registry
 from voicepilot.core import llm, outcome
@@ -262,6 +262,8 @@ def _unasked_game(name: str, args: dict, said: str) -> bool:
 # An argument the planner could not know yet ("[from the email]"), and JSON that ran into a value.
 _BLANK = re.compile(r"^\s*[\[<{(].*[\])}>]\s*$|[\[<{][^\])}>]*\b(from|date|time|name|title|insert|tbd|here)\b[^\])}>]*[\])}>]|\b(to be (filled|determined|added)|placeholder|based on (the )?(email|result|look)|"
                     r"(result|output|content) (of|from) (the )?(step|previous|above|email))\b", re.I | re.S)
+# Copied from a description instead of filled in: "#<n>", "{name}", "[game]".
+_COPIED = re.compile(r"#?<[^<>]{0,30}>|\{\{?\w{0,30}\}?\}|^\s*#?n\s*$|^\s*\[\w{1,20}\]\s*$", re.I)
 _SPILL = re.compile(r"[\"'}\]]*\}\s*\]|\*\*Note\*\*|\"(tool|args|steps)\"\s*:")
 
 
@@ -280,7 +282,7 @@ def _written_too_early(step: tuple, before: list) -> bool:
 
 
 def _spilled(args: dict) -> bool:
-    return any(isinstance(v, str) and _SPILL.search(v) for v in args.values())
+    return any(isinstance(v, str) and (_SPILL.search(v) or k not in LONG_TEXT and _COPIED.search(v)) for k, v in args.items())
 
 
 def _prompt(tools: list) -> str:
@@ -422,6 +424,7 @@ class Run:
         self.repairs = 0
         self.tried: dict[str, str] = {}
         self.reply = ""
+        self.snap: dict = {}                   # what was in front when the task started
         self.kind = "do"                        # do, ask or both: what the first plan says the user wants
         self.parts: list[str] = []
         self.skipped: list[str] = []            # parts the first plan had no step for
@@ -552,6 +555,7 @@ def run(request: str, source: str, token, progress=None, task_id: int | None = N
     by_name = {t.name: t for t in tools}
     E._set_task(task_id, status="running", environment=env, memories=found, pid=os.getpid())
     job = Run(request, task_id, token, progress)
+    job.snap = snap
     if resumed:
         job.restore()
     try:
@@ -579,6 +583,7 @@ def _carry_out(job: Run, tools: list, by_name: dict, background: str) -> tuple[b
     problem = ""
     checked = False
     controls = tuple(CONTROL)
+    questioned = False
     # what may name a game besides the request: a misheard name, the running game, earlier turns
     spoken = background.split("Facts (installed games and more):")[0] + " " + _sounds_like(job.request)
     garbled = 0
@@ -612,13 +617,16 @@ def _carry_out(job: Run, tools: list, by_name: dict, background: str) -> tuple[b
             job.rounds += 1
             # A small model repeats its plan when it is only told not to, so what must not come again is left
             # out of the schema: look-ups that are done, and a tool that was just turned down.
-            known = {o["tool"] for o in job.outcomes if o["ok"] and _is_read(o) and not _has(o["tool"], "looks")} \
+            known = {o["tool"] for n, o in enumerate(job.outcomes) if o["ok"] and _is_read(o)
+                     and not _has(o["tool"], "looks") and not _changed_since(job, n)} \
                 - {t.name for t in tools if t.reads}
             # A tool that turned out not to be there (service signed out, app gone) makes room for the others.
             gone = {o["tool"] for o in job.outcomes if _is(o, outcome.UNAVAILABLE)}
             offered = [t for t in tools if t.name not in known | refused | gone]
             offered = [_without(t, "action", "create") if t.name == "note" and no_new_note else t for t in offered]
-            made = plan(rest or job.request, offered, background, job.results, problem, controls)
+            snap = state.snapshot() if job.outcomes else job.snap
+            hint = priority.hint(rest or job.request, offered, snap, job.outcomes)
+            made = plan(rest or job.request, offered, background + hint, job.results, problem, controls)
             problem = rest = ""
             extra = single
             if single:  # a part that may have been skipped: a tool that already ran has covered it
@@ -632,6 +640,12 @@ def _carry_out(job: Run, tools: list, by_name: dict, background: str) -> tuple[b
                 garbled += 1
                 problem = f"Your last plan had a broken value for {made['garbled']}. Give each argument a short, plain value."
                 continue
+            if not questioned and made["steps"]:
+                words = [_step_words(rest or job.request, made, n) for n in range(len(made["steps"]))]
+                problem = priority.objection(made["steps"], words, offered, snap, job.outcomes)
+                if problem:  # asked once per task; the planner may keep its choice
+                    questioned = True
+                    continue
             job.lost = bool(made.get("unknown") or job.lost) and not made["steps"]  # no clicking around on such a plan
             if made.get("unknown") and not made["steps"]:
                 if garbled < 2:
@@ -858,13 +872,36 @@ def _is_read(o: dict) -> bool:
 
 
 def _without_repeats(job: Run, steps: list) -> list:
-    """Drop steps that already succeeded in this task; look-ups on screen may be repeated."""
-    ran = {_key(o["tool"], o["args"]) for o in job.outcomes}
+    """Drop steps that already ran and would find nothing new. Going back to a page or looking something up again is
+    normal once something has changed since. A plan that only says everything over again is dropped whole, and so is
+    a change that was already made: "10 louder" must not run twice."""
+    last = {_key(o["tool"], o["args"]): n for n, o in enumerate(job.outcomes)}
+    times = [_key(o["tool"], o["args"]) for o in job.outcomes]
+    real = [s for s in steps if s[0] not in CONTROL]
+    replay = len(real) > 1 and all(_key(*s) in last for s in real)
     out = []
     for name, args in steps:
-        if _has(name, "looks") or name in CONTROL or _key(name, args) not in ran:
+        key = _key(name, args)
+        if _has(name, "looks") or name in CONTROL or key not in last:
+            out.append((name, args))
+        elif not replay and times.count(key) < 3 and _changed_since(job, last[key]) \
+                and (_has(name, "opens") or _is_read({"tool": name, "args": args})):
             out.append((name, args))
     return out
+
+
+def _changed_since(job: Run, n: int) -> bool:
+    """Something was changed or opened after the n-th step."""
+    return any(o["ok"] and (not _is_read(o) or _has(o["tool"], "opens")) for o in job.outcomes[n + 1:])
+
+
+def _step_words(request: str, made: dict, n: int) -> str:
+    """The words of the request that the n-th planned step is for."""
+    of, parts = made.get("of") or [], made.get("parts") or []
+    if len(parts) < 2:
+        return request if len(made["steps"]) == 1 else ""
+    part = of[n] if n < len(of) else None
+    return parts[part - 1] if isinstance(part, int) and 0 < part <= len(parts) else ""
 
 
 def _screen_says(job: Run) -> str:

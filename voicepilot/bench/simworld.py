@@ -68,6 +68,8 @@ def _pick(said, options):
 
 
 class SimWorld:
+    not_state: frozenset = frozenset()  # attributes that are no part of the PC's state
+
     def __init__(self, session: str = "desktop", running: str = "", page: str = "desktop", windows=(),
                  fail: dict | None = None, **state):
         self.session, self.page = session, page
@@ -124,7 +126,7 @@ class SimWorld:
 
     def _state(self) -> dict:
         self._saved()
-        skip = {"before", "calls", "start", "fail", "fail_once", "focused", "_patches", "_tmp", "_old_db"}
+        skip = {"before", "calls", "start", "fail", "fail_once", "focused", "_patches", "_tmp", "_old_db"} | self.not_state
         return {k: copy.deepcopy(v) for k, v in vars(self).items() if k not in skip}
 
     def _saved(self) -> None:

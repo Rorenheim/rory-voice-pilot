@@ -2,7 +2,7 @@
 
 Written from the code by `rory tools > docs/tools.md`. Don't edit it by hand.
 
-These are the 80 tools the model is offered, in 12 groups. For each request, code narrows them to the ones that can matter and
+These are the 88 tools the model is offered, in 12 groups. For each request, code narrows them to the ones that can matter and
 that work in the current session, and the model plans with those.
 
 - **looks**: changes nothing.
@@ -48,17 +48,24 @@ Your own tools appear under "plugins" on your PC ([write-a-tool.md](write-a-tool
 | `controller` | changes; only looks for: list | The gamepad: list = which are connected and their battery, turn_off, identify (it rumbles). |
 | `game_library` | changes | Where a game sits in the Steam library: favorite, unfavorite, hide, unhide; or when Steam updates it: update_always, update_on_launch (only when the game is started), update_first (before others). |
 | `steam_add_app` | changes | Add an installed Linux app (not a Steam game) to the Steam library. |
-| `steam_client` | changes | The Steam client itself: go offline or online, check for client updates, restart Steam, open or leave Big Picture, open the quick access (...) menu or the Steam menu. |
+| `steam_back` | looks | Go back to the page Steam showed before, or close the side menu that is open. |
+| `steam_client` | changes | The Steam client itself: go offline or online, check for client updates, restart Steam, open or leave Big Picture. |
 | `steam_cloud` | changes; only looks for: status; asks for: keep_local, keep_cloud | Steam Cloud saves of a game: status, retry a failed sync, or settle a conflict by keeping this PC's saves (keep_local) or the cloud's (keep_cloud). |
+| `steam_collection` | changes; only looks for: list; asks for: delete | The collections in the Steam library: list them, add a game to one or remove it, create or delete one. (Opening one: steam_library_view.) |
 | `steam_download` | changes; only looks for: list | Downloads and updates: list, pause, resume, queue or remove. game = only that game's; empty = all of them. |
 | `steam_friends` | looks | The user's Steam friends and what they're playing. |
 | `steam_install` | asks | Open Steam's install dialog for a game the user owns. |
 | `steam_invite` | asks | Invite a Steam friend to the running game. |
 | `steam_launch_options` | changes | Set a game's launch options ('' clears them). |
+| `steam_library_view` | looks | Show part of the library: show = all games, installed, favorites, collections, great on deck, non-steam, or the name of a collection. |
 | `steam_message` | asks | Send a Steam chat message to a friend. |
-| `steam_page` | looks | Open a Steam client page: library, store, downloads, friends (the friends list), profile, news, screenshots, settings (tab = a settings tab), or a game's page (game, section = page, properties, controller, achievements, ...). |
+| `steam_notifications` | looks | What the notifications in Steam say. |
+| `steam_page` | looks | Open a page of Steam. For settings: tab = one of the settings tabs, submenu = a page on that tab, by name. For a game's own page in Steam: game, section. |
 | `steam_proton` | changes | Choose the Proton version (compatibility tool) a game runs with, e.g. 'Proton Experimental' or 'GE-Proton'. version 'default' = Steam's choice. (Which one it uses now: game_details.) |
-| `steam_setting` | changes | Change one of Steam's own settings, in words: startup movie, overlay, Reduce Motion, download limits, notifications, language... |
+| `steam_search` | looks | Search Steam for games by words: in the library or in the store. |
+| `steam_setting` | changes | Change one of Steam's own settings, in words: startup movie, Reduce Motion, UI sounds, screensaver, sleep time, download limits, notifications, controller rumble, game recording, language... It opens the right page itself. |
+| `steam_setting_value` | looks | Tell what one of Steam's own settings is set to: setting = its name or what it is about. |
+| `steam_side_menu` | looks | Open a menu at the side of the TV: quick_access (the ... menu, with a tab) or steam (the Steam menu). |
 | `steam_state` | looks | Only about the Steam client, not the internet: mode (desktop or Big Picture), online, which page is open. |
 | `steam_storage` | changes; only looks for: list; asks for: move | Steam library folders: list them with free space, or move a game to another folder or drive (folder = its number, or part of its path). |
 | `steam_store` | looks | Open a game's page in the Steam store, owned or not, and tell its price. It never buys. |
@@ -70,9 +77,9 @@ Your own tools appear under "plugins" on your PC ([write-a-tool.md](write-a-tool
 | Tool | Permission | What it does |
 |---|---|---|
 | `screen_task` | changes | Work out a task on screen by looking and using mouse and keyboard, step by step. Use when no other tool fits. |
-| `ui_click` | looks | Click something on screen with the mouse: a button, link, banner option, close button, menu item or field. target = its visible text (e.g. a button's label), '#<n>' from ui_look, or a short description for an icon ('the X in the top right of the popup'). expect = text that should appear after the click, if you know it. It looks again afterwards and reports whether the screen changed; if nothing changed it tries the next match. |
+| `ui_click` | looks | Click something on screen with the mouse: a button, link, banner option, close button, menu item or field. target = its visible text, such as a button's label, or a short description for an icon ('the X in the top right of the popup'). expect = text that should appear after the click, if you know it. It looks again afterwards and reports whether the screen changed; if nothing changed it tries the next match. |
 | `ui_key` | looks | Press keys on whatever has focus: 'enter', 'esc', 'tab', 'ctrl+l', 'down x3'. Looks again afterwards and reports whether the screen changed. |
-| `ui_look` | looks | Take a screenshot and look at it: what is on the screen now, what it says, or whether something is visible. question = what to find out, in words. Also returns the focused window and the visible text elements, each with a number and its position (x, y from 0 to 1000). |
+| `ui_look` | looks | Take a screenshot and look at it: what is on the screen now, what it says, or whether something is visible. question = what to find out, in words. Also returns the focused window and the names of the visible elements, as ui_click takes them. |
 | `ui_scroll` | looks | Scroll the focused window. direction = up or down; amount = notches (default 5). |
 | `ui_type` | looks | Type text into a field on screen. field = the field's visible label or placeholder to click first (empty = whatever has focus). mode = type, or replace, clear or delete_word (the last word) in that field. submit=true presses Enter afterwards. |
 
@@ -89,11 +96,11 @@ Your own tools appear under "plugins" on your PC ([write-a-tool.md](write-a-tool
 | Tool | Permission | What it does |
 |---|---|---|
 | `search_web` | changes | Search the web for something in the browser. |
-| `web_click` | changes | Click a button or link on the web page: target = its visible text or #id from web_look. Reports whether the page changed. |
-| `web_look` | looks | What the browser page shows now: its buttons, links, fields and text, each with a #id (popups and cookie banners included). |
+| `web_click` | changes | Click a button or link on the web page: target = its visible text. Reports whether the page changed. |
+| `web_look` | looks | What the browser page shows now: its buttons, links, fields and text, by name (popups and cookie banners included). |
 | `web_open` | changes | Open a website by name or address in the browser. |
 | `web_read` | looks | Read the text of the web page open in the browser (articles, results, mail lists). |
-| `web_type` | changes | Type into a field on the web page: field = its label or #id (empty = the focused one); mode = replace or clear what is in it; submit = press Enter after. |
+| `web_type` | changes | Type into a field on the web page: field = its label (empty = the focused one); mode = replace or clear what is in it; submit = press Enter after. |
 
 ## mail
 
@@ -127,9 +134,10 @@ Your own tools appear under "plugins" on your PC ([write-a-tool.md](write-a-tool
 
 | Tool | Permission | What it does |
 |---|---|---|
+| `display_option` | changes; only looks for: list | Gamescope's own technical options by name, for what display_tune doesn't have: list them, or set one. |
 | `display_set` | changes | Change the screen: resolution ('1080p', '4k', '2560x1440'), refresh (Hz), hdr (turn HDR on or off), scale (desktop only). |
-| `display_state` | looks | The screen's current resolution, refresh rate, HDR and scale. |
-| `display_tune` | changes | Picture options: hdr (on/off), and in Game Mode fps_limit (0 = none), vrr, night_mode (0-100), brightness (%), low_latency, tearing, scaling (fsr, nis, sgsr, linear, nearest, pixel), sharpness (0-20, 0 = sharpest), vibrance (0-100), underscan (0-50, when a TV cuts off the edges), fake_hdr (on/off: HDR look for SDR games), overlay (performance overlay, 0 = off to 4 = everything). |
+| `display_state` | looks | Read the screen: about = picture (resolution, refresh rate, HDR, VRR, FPS limit, night mode and every other picture option), modes (what the screen can do), hdr (brightness and support), performance (fps), effects (ReShade), app (what is in front). |
+| `display_tune` | changes | Picture options: hdr (on/off), and in Game Mode fps_limit (0 = none), vrr, night_mode (0-100), brightness (%), low_latency, tearing, scaling (fsr, nis, sgsr, linear, nearest, pixel), sharpness (0-20, 0 = sharpest), vibrance (0-100), underscan (0-50, when a TV cuts off the edges), fake_hdr (on/off: HDR look for SDR games), sdr_brightness (nits, in HDR), blur, composite (on/off), reshade (an effect's name or off), overlay (performance overlay, 0 = off to 4). |
 | `screenshot` | changes | Take a screenshot of the screen and save it in Pictures. |
 
 ## system

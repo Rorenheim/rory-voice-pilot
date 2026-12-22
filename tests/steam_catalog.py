@@ -6,9 +6,11 @@ from unittest import mock
 from voicepilot.skills import steamdom
 
 
-def use(case) -> None:
-    """Call from setUp: this test sees the small list, on every PC."""
-    with open(os.path.join(os.path.dirname(__file__), "fixtures", "steam_settings.json"), encoding="utf-8") as handle:
+def use(case, full: bool = False) -> None:
+    """Call from setUp: this test sees the small list (or the whole anonymous one), on every PC."""
+    here = os.path.dirname(__file__)
+    path = os.path.join(here, "..", "voicepilot", "bench") if full else os.path.join(here, "fixtures")
+    with open(os.path.join(path, "steam_settings.json"), encoding="utf-8") as handle:
         data = json.load(handle)
     patch = mock.patch.object(steamdom, "load_catalog", lambda: data)
     patch.start()

@@ -1,194 +1,150 @@
-"""Change any Steam setting from a plain request, deterministically.
+"""Open, read or change any Steam setting from a plain request.
 
-1. The model picks the settings tab from the catalog summary (23 short lines).
-2. The model picks the control from that tab's lines and what to do with it:
-   on / off / flip a toggle, set a dropdown / choice / slider to a value, pick something
-   "different", or press a button.
-3. Rory opens the tab, finds the control by its label, applies the change, reads the state back
+1. lookup() scores every page, submenu and control of the crawled catalog against the words that were said.
+2. The model picks among the best few and says what to do: on / off / flip a toggle, set a dropdown, choice, slider or
+   text to a value, pick something "different", or press a button.
+3. Rory opens the page, finds the control by its label, applies the change, reads the state back
    and reports "Startup Movie: Special Delivery -> Startup".
-Only step 1-2 use the model; everything that touches Steam is exact.
+Only step 2 uses the model; everything that touches Steam is exact.
 """
 
 from __future__ import annotations
 
 import difflib
 import logging
+import math
 import re
 import time
 
 from voicepilot.core import llm
 from voicepilot.core.progress import current as current_progress
 from voicepilot.core.tasks import current_token
-from voicepilot.skills import steamdom
+from voicepilot.skills import steamdom, steamui
 
 log = logging.getLogger("voicepilot")
 
-CHANGES = ["on", "off", "flip", "set", "different", "press", "open"]
+CHANGES = ["on", "off", "flip", "set", "different", "press"]
 _FORBIDDEN = re.compile(r"\b(delete|remove|reset|factory|format|sign out|log out|uninstall|forget|power)\b", re.I)
-_ALIASES = {
-    "boot screen": "startup movie",
-    "splash screen": "startup movie",
-    "boot movie": "startup movie",
-    "boot video": "startup movie",
-    "startup screen": "startup movie",
-    "start up screen": "startup movie",
-    "start up movie": "startup movie",
-    "wake up movie": "wake movie",
-    "wakeup movie": "wake movie",
-    "screen saver": "screensaver",
-}
-_GENERIC = {"open", "edit", "manage", "preview", "details", "configure", "always", "never",
-            "default", "small", "large", "items", "delete", "start", "home", "library", "store"}
+KINDS = {"checkbox": "toggle", "switch": "toggle", "combobox": "dropdown", "slider": "slider", "input": "text"}
+
+# ---- the catalog, by what people say --------------------------------------------------------
+
+# Words people use for words Steam uses.
+SAME = {"boot": "startup", "splash": "startup", "colour": "color", "vibration": "rumble", "vibrate": "rumble",
+        "gamepad": "controller", "sound": "audio", "sounds": "audio", "sleeps": "sleep", "mic": "microphone",
+        "popup": "toast", "popups": "toast", "pops": "toast", "video": "movie", "wakeup": "wake",
+        "fps": "frame", "bitrate": "speed", "recordings": "recording", "record": "recording",
+        "recorded": "recording", "dimming": "dim", "resolutions": "resolution"}
+_EMPTY = set("a an the my your our this that these it its to of on off in at for and or with from by is are be do does "
+             "i me we you can could would please want wanna need let lets make put set turn switch change use enable "
+             "disable open show go take get uh uhm um like just now again too also what whats which how when long after "
+             "setting settings option options page tab menu steam steams into up down not no dont more less value "
+             "called here there thing something".split())
 
 
-def _norm(text: str) -> str:
-    low = re.sub(r"[^a-z0-9]+", " ", (text or "").lower()).strip()
-    for src, dst in _ALIASES.items():
-        low = low.replace(src, dst)
-    return low
+def _words(text: str) -> list[str]:
+    out = []
+    for w in re.findall(r"[a-z0-9]+", (text or "").lower().replace("'", "").replace("screen saver", "screensaver")
+                        .replace("wi-fi", "wifi")):
+        w = SAME.get(w, w)
+        out.append(w[:-1] if len(w) > 4 and w.endswith("s") and not w.endswith("ss") else w)
+    return out
 
 
-_PAGE_NAV = re.compile(
-    r"\b(open|show|go to)\b.+\b(home|library|store|downloads|friends)\b|"
-    r"\b(home|library|store|downloads|friends)\s+tab\b",
-    re.I,
-)
-_PAGE_TAB_NAMES = {"home", "library", "store", "downloads", "friends", "friends chat", "friends & chat"}
+def _content(text: str) -> list[str]:
+    return [w for w in _words(text) if w not in _EMPTY]
 
 
-def _page_navigation(blob: str) -> bool:
-    return "setting" not in blob and bool(_PAGE_NAV.search(blob or ""))
+def _same(a: str, b: str) -> bool:
+    if a == b:
+        return True
+    if min(len(a), len(b)) < 5 or abs(len(a) - len(b)) > 4:
+        return False
+    if {a, b} == {"store", "storage"}:
+        return False
+    return a.startswith(b) or b.startswith(a) or difflib.SequenceMatcher(None, a, b).ratio() >= 0.84
 
 
-def match_request(goal: str) -> dict | None:
-    """Pick tab/control/value from catalog labels. None if the match is not unique."""
-    blob = _norm(goal)
-    catalog = steamdom.load_catalog().get("tabs") or []
-    if not catalog or not blob:
-        return None
-    if _page_navigation(blob):
-        return None
-    tab_hits = []
-    for tab in catalog:
-        label = _norm(tab.get("label") or "")
-        if label and re.search(rf"\b{re.escape(label)}\b", blob):
-            if label in _PAGE_TAB_NAMES and "setting" not in blob:
-                continue
-            tab_hits.append(tab["label"])
-    control_hits: list[tuple[str, dict]] = []
-    choice_hits: list[tuple[str, dict]] = []
-    for tab in catalog:
-        for control in tab.get("controls") or []:
-            name = _norm(control.get("label") or "")
-            if not name or name in _GENERIC:
-                continue
-            if name in _PAGE_TAB_NAMES and "setting" not in blob:
-                continue
-            if len(name) < 5 and control.get("role") != "radio":
-                continue
-            if re.search(rf"\b{re.escape(name)}\b", blob):
-                if name == "startup" and "startup movie" in blob and not re.search(r"\bstartup\b(?! movie)", blob):
+def entries() -> list[dict]:
+    """Everything in Steam's settings that can be named: tabs, submenus, controls, groups of choices."""
+    out = []
+    for tab in steamdom.load_catalog().get("tabs") or []:
+        label = tab.get("label") or ""
+        out.append({"kind": "tab", "tab": label, "nested": "", "name": label, "about": ""})
+        groups: dict = {}
+        seen: set = set()
+        for c in tab.get("controls") or []:
+            nested, role = c.get("nested") or "", c.get("role") or ""
+            about = f"{c.get('section') or ''} {nested}"
+            if role == "page":
+                out.append({"kind": "submenu", "tab": label, "nested": nested, "name": nested, "about": ""})
+            elif role == "radio":
+                section = c.get("section") or "Choice"
+                section = "Startup Movie" if section == "Not Downloaded" else section
+                if (nested, section) not in groups:
+                    groups[nested, section] = {"kind": "choice", "tab": label, "nested": nested, "name": section,
+                                               "about": nested, "options": [], "section": section}
+                    out.append(groups[nested, section])
+                groups[nested, section]["options"].append(c["label"])
+            else:
+                name = steamdom.called(label, c)
+                if name == "text":  # a field without a name can't be asked for
                     continue
-                tab_name = _norm(tab.get("label") or "")
-                if name in (tab_name, f"{tab_name} settings", "settings") or name.endswith(" settings"):
+                if (nested, name) in seen and role == "button":
                     continue
-                if control.get("role") == "radio":
-                    choice_hits.append((tab["label"], control))
-                else:
-                    control_hits.append((tab["label"], control))
-    if not choice_hits:
-        dest = _destination(blob)
-        tab_guess = ""
-        if len(tab_hits) == 1:
-            tab_guess = tab_hits[0]
-        elif "startup movie" in blob or "wake movie" in blob or "screensaver" in blob:
-            tab_guess = "Customization"
-        fuzzy = _fuzzy_choice(dest, tab_guess) if dest else None
-        if fuzzy:
-            choice_hits.append(fuzzy)
-    tabs = list(dict.fromkeys(tab_hits + [t for t, _ in control_hits] + [t for t, _ in choice_hits]))
-    if len(tabs) > 1:
-        # Prefer a tab the user named, otherwise the tab that owns the named control.
-        named = [t for t in tab_hits if t in tabs]
-        tabs = named or list(dict.fromkeys(t for t, _ in control_hits + choice_hits))
-    if len(tabs) != 1:
-        if "startup movie" in blob or "wake movie" in blob or "screensaver" in blob:
-            tabs = ["Customization"]
-        elif "bluetooth" in blob:
-            tabs = ["Internet"]
-        else:
-            return None
-    tab = tabs[0]
-    change, value = _wanted(goal)
-    control_hits = [(t, c) for t, c in control_hits if t == tab]
-    choice_hits = [(t, c) for t, c in choice_hits if t == tab]
-    if (change == "open" or not _CHANGE_VERB.search(goal)) and not choice_hits and not control_hits:
-        return {"tab": tab, "kind": "open", "label": "", "section": "", "change": "open", "value": "",
-                "wake": False}
-    if choice_hits:
-        owned = [c for t, c in choice_hits if t == tab] or [c for _, c in choice_hits]
-        labels = list(dict.fromkeys(c["label"] for c in owned))
-        if len(labels) > 1:
-            dests = list(re.finditer(r"\b(?:to|as)\s+", blob))
-            tail = blob[dests[-1].end():] if dests else blob
-            picked = [lab for lab in labels if re.search(rf"\b{re.escape(_norm(lab))}\b", tail)]
-            if len(picked) == 1:
-                labels = picked
-                owned = [c for c in owned if c["label"] == labels[0]]
-        if change == "different":
-            return {"tab": tab, "kind": "choice", "label": labels[0] if labels else "",
-                    "section": (owned[0].get("section") if owned else "") or "",
-                    "change": "different", "value": "", "wake": "wake movie" in blob}
-        if len(labels) == 1:
-            return {"tab": tab, "kind": "choice", "label": labels[0], "section": owned[0].get("section") or "",
-                    "change": "set", "value": labels[0], "nested": owned[0].get("nested") or "",
-                    "wake": "wake movie" in blob}
-        dest = _destination(blob)
-        fuzzy = _fuzzy_choice(dest, tab) if dest else None
-        if fuzzy:
-            control = fuzzy[1]
-            return {"tab": tab, "kind": "choice", "label": control["label"], "section": control.get("section") or "",
-                    "change": "set", "value": control["label"], "nested": control.get("nested") or "",
-                    "wake": "wake movie" in blob}
-    if control_hits:
-        owned = [c for t, c in control_hits if t == tab] or [c for _, c in control_hits]
-        labels = list(dict.fromkeys(c["label"] for c in owned))
-        if len(labels) == 1:
-            control = owned[0]
-            role = control.get("role") or ""
-            kind = {"checkbox": "toggle", "switch": "toggle", "combobox": "dropdown",
-                    "slider": "slider"}.get(role, "button")
-            return {"tab": tab, "kind": kind, "label": control["label"], "section": control.get("section") or "",
-                    "change": change, "value": value, "nested": control.get("nested") or "",
-                    "wake": False}
-    if change == "different" and ("startup movie" in blob or "screensaver" in blob or tab == "Customization"):
-        return {"tab": tab, "kind": "choice", "label": "", "section": "Startup Movie",
-                "change": "different", "value": "", "wake": False}
-    dest = _destination(blob)
-    dest_is_tab = dest in {_norm(t.get("label") or "") for t in catalog} or dest.endswith(" menu") \
-        or dest.endswith(" settings") or dest.endswith(" tab")
-    if dest and not dest_is_tab and (_CHANGE_VERB.search(goal) or re.search(r"\b(to|as)\b", blob)):
-        fuzzy = _fuzzy_choice(dest, tab)
-        if fuzzy:
-            control = fuzzy[1]
-            return {"tab": tab, "kind": "choice", "label": control["label"], "section": control.get("section") or "",
-                    "change": "set", "value": control["label"], "nested": control.get("nested") or "",
-                    "wake": "wake movie" in blob}
-        if _CHANGE_VERB.search(goal):
-            return {"tab": tab, "kind": "choice", "label": "", "section": "",
-                    "change": "set", "value": dest, "wake": "wake movie" in blob}
-    if change == "open" or not _CHANGE_VERB.search(goal):
-        return {"tab": tab, "kind": "open", "label": "", "section": "", "change": "open", "value": "",
-                "wake": False}
-    return None
+                seen.add((nested, name))
+                out.append({"kind": KINDS.get(role, "button"), "tab": label, "nested": nested, "name": name,
+                            "about": about, "label": c.get("label") or name, "section": c.get("section") or ""})
+    return out
 
 
-def _destination(blob: str) -> str:
-    dests = list(re.finditer(r"\b(?:to|as)\s+", blob))
-    tail = blob[dests[-1].end():] if dests else ""
-    tail = re.sub(r"\b(not to|instead of|rather than)\b.*$", "", tail).strip()
-    tail = re.sub(r"\b(please|now|instead)\b", " ", tail)
-    return re.sub(r"\s+", " ", tail).strip()
+def lookup(text: str, limit: int = 8, kinds: tuple = ()) -> list[tuple[float, dict]]:
+    """The settings the words may mean, best first, with a score from 0 to 1."""
+    said = _content(text)
+    if not said:
+        return []
+    rows = [e for e in entries() if not kinds or e["kind"] in kinds]
+    names = [set(_content(e["name"])) or set(_words(e["name"])) for e in rows]
+    count: dict[str, int] = {}
+    for own in names:
+        for w in own:
+            count[w] = count.get(w, 0) + 1
+
+    def weight(w: str) -> float:
+        return math.log(1 + len(rows) / count.get(w, 1 if any(_same(w, o) for o in count) else len(rows)))
+    scored = []
+    for e, own in zip(rows, names):
+        around = set(_words(f"{e['tab']} {e['about']} {' '.join(e.get('options') or [])}"))
+        name_hit = sum(weight(w) for w in own if any(_same(w, s) for s in said))
+        if not name_hit and not any(_same(s, a) for s in said for a in around):
+            continue
+        total = sum(weight(w) for w in own) or 1.0
+        known = [s for s in dict.fromkeys(said) if any(_same(s, o) for o in own | around)]
+        used = sum(weight(s) for s in known) / (sum(weight(s) for s in dict.fromkeys(said)) or 1.0)
+        score = 0.6 * name_hit / total + 0.4 * used
+        scored.append((round(score, 3), e))
+    scored.sort(key=lambda row: (-row[0], row[1]["kind"] not in ("tab", "submenu"), len(row[1]["name"])))
+    return scored[:limit]
+
+
+def page_named(text: str, tab: str = "") -> dict | None:
+    """The settings tab or submenu the words name completely, or None."""
+    said = _words(text)
+    whole = []
+    for e in entries():
+        if e["kind"] not in ("tab", "submenu") or tab and e["tab"].lower() != tab.lower():
+            continue
+        own = [w for w in _words(e["name"]) if w not in ("on", "from", "my")]
+        if own and all(any(_same(w, x) for x in said) for w in own):
+            whole.append((len(own), e))
+    if whole:
+        return max(whole, key=lambda row: row[0])[1]
+    near = [(s, e) for s, e in lookup(text, 3, ("tab", "submenu")) if not tab or e["tab"].lower() == tab.lower()]
+    return near[0][1] if near and near[0][0] >= 0.62 else None
+
+
+def where(entry: dict) -> str:
+    return " > ".join(dict.fromkeys(p for p in (entry["tab"], entry.get("nested"), entry["name"]) if p))
 
 
 def _soundex(text: str) -> str:
@@ -208,91 +164,6 @@ def _soundex(text: str) -> str:
             digits.append(digit)
         prev = digit
     return (first + "".join(digits) + "000")[:4]
-
-
-def _fuzzy_choice(dest: str, tab: str) -> tuple[str, dict] | None:
-    """Match a spoken or misheard choice name to one catalog radio."""
-    want = _norm(dest)
-    if not want or len(want) < 3:
-        return None
-    catalog = steamdom.load_catalog().get("tabs") or []
-    scored: list[tuple[float, str, dict]] = []
-    for entry in catalog:
-        if tab and entry.get("label") != tab:
-            continue
-        for control in entry.get("controls") or []:
-            if control.get("role") != "radio":
-                continue
-            name = _norm(control.get("label") or "")
-            if not name or name in _GENERIC:
-                continue
-            score = _similar(want, name)
-            if _soundex(want) and _soundex(want) == _soundex(name) and want[:1] == name[:1]:
-                score = max(score, 0.86)
-            if score >= 0.72:
-                scored.append((score, entry["label"], control))
-    if not scored:
-        return None
-    scored.sort(key=lambda row: row[0], reverse=True)
-    if len(scored) > 1 and scored[0][0] - scored[1][0] < 0.06 and scored[0][2]["label"] != scored[1][2]["label"]:
-        return None
-    return scored[0][1], scored[0][2]
-
-
-_CHANGE_VERB = re.compile(r"\b(change|set|turn|enable|disable|switch|pick|choose|toggle|make|select|use|"
-                          r"increase|decrease|raise|lower|different|another)\b", re.I)
-
-
-def _wanted(goal: str) -> tuple[str, str]:
-    low = goal.lower()
-    if re.search(r"\b(different|another|something else)\b", low):
-        return "different", ""
-    if re.search(r"\b(turn off|disable|switch off)\b", low) or re.search(r"\boff\b", low):
-        return "off", ""
-    if re.search(r"\b(turn on|enable|switch on)\b", low) or re.search(r"\bon\b", low):
-        return "on", ""
-    if re.search(r"\b(open|show|go to)\b", low) and not _CHANGE_VERB.search(goal):
-        return "open", ""
-    quoted = re.search(r"\b(?:to|as)\s+(.+)$", goal, re.I)
-    value = quoted.group(1).strip(" .!?") if quoted else ""
-    value = re.sub(r"\b(my|the|a|an)\b", " ", value, flags=re.I)
-    value = re.sub(r"\s+", " ", value).strip()
-    return ("set" if value else "flip"), value
-
-
-def _pick_tab(goal: str) -> str:
-    catalog = steamdom.load_catalog().get("tabs") or []
-    names = [t["label"] for t in catalog]
-    data = llm.json_call([
-        {"role": "system", "content":
-         "Pick the Steam settings tab where the user's request is done. Each line is "
-         "'Tab: sections | controls'. Think about meaning, not exact words (e.g. boot screen = startup "
-         "movie, screen saver, sleep). JSON only."},
-        {"role": "user", "content": f"Request: {goal}\n\nTabs:\n{steamdom.catalog_summary()}"},
-    ], {"type": "object", "properties": {"tab": {"type": "string", "enum": names}}, "required": ["tab"]}, timeout=40, num_predict=30, role="quick")
-    return str(data.get("tab") or "")
-
-
-def _pick_control(goal: str, tab: str) -> tuple[str, str, str]:
-    lines = [line for line in steamdom.catalog_lines() if line.split(" | ", 1)[0] == tab]
-    numbered = "\n".join(f"{i}: {line.split(' | ', 1)[1]}" for i, line in enumerate(lines))
-    data = llm.json_call([
-        {"role": "system", "content":
-         "Pick the control for the user's request on this Steam settings tab and how to change it. "
-         "Lines are 'section | kind label' or 'section | choice of: options'. "
-         "change: on/off/flip for toggles; set (value = the option, number or text wanted) for choices, "
-         "dropdowns and sliders; different = any option other than the current one; press for buttons; "
-         "open = only show the page. JSON only."},
-        {"role": "user", "content": f"Request: {goal}\nTab: {tab}\n{numbered}"},
-    ], {"type": "object", "properties": {
-        "line": {"type": "integer"}, "change": {"type": "string", "enum": CHANGES}, "value": {"type": "string"}},
-        "required": ["line", "change", "value"]}, timeout=40, num_predict=60, role="quick")
-    try:
-        index = int(data.get("line", -1))
-    except (TypeError, ValueError):
-        index = -1
-    line = lines[index] if 0 <= index < len(lines) else ""
-    return line, str(data.get("change") or ""), str(data.get("value") or "").strip()
 
 
 def _similar(a: str, b: str) -> float:
@@ -366,9 +237,13 @@ def _state(item: dict) -> str:
 
 
 def _apply_choice(snap: dict, section: str, change: str, value: str, goal: str = "",
-                  tab: str = "", nested: str = "") -> tuple[bool, str]:
+                  tab: str = "", nested: str = "", options: list | None = None) -> tuple[bool, str]:
     token = current_token()
-    radios = [i for i in snap["items"] if i["role"] == "radio"]
+
+    def choices(seen: dict) -> list[dict]:
+        found = [i for i in seen.get("items") or [] if i.get("role") == "radio"]
+        return [i for i in found if not options or i.get("label") in options or i.get("section") == section] or found
+    radios = choices(snap)
     current = next((i for i in radios if i.get("on")), None)
     if change == "different":
         same = [i for i in radios if not i.get("on") and i.get("section") == (current or {}).get("section")]
@@ -394,8 +269,7 @@ def _apply_choice(snap: dict, section: str, change: str, value: str, goal: str =
             if tab:
                 steamdom.refresh_tab(tab)
             return True, f"{section or now.get('section') or 'Choice'}: {before}{label}."
-        radios = [i for i in snap.get("items") or [] if i.get("role") == "radio"]
-        target = _best(radios, label)
+        target = _best(choices(snap), label)
         if target is None:
             time.sleep(0.35)
             continue
@@ -441,7 +315,7 @@ def _apply_dropdown(item: dict, change: str, value: str, goal: str) -> tuple[boo
     return True, f"{item['label']}: {before} → {target['label']}."
 
 
-def _apply_slider(item: dict, value: str) -> tuple[bool, str]:
+def _apply_slider(item: dict, value: str, name: str = "") -> tuple[bool, str]:
     low, high = float(item.get("min") or 0), float(item.get("max") or 100)
     now = float(item.get("value") or low)
     text = value.lower()
@@ -457,15 +331,103 @@ def _apply_slider(item: dict, value: str) -> tuple[bool, str]:
     elif number:
         target = float(number.group())
     else:
-        return False, f"What value should {item['label']} be?"
+        return False, f"What value should {name or item['label']} be?"
     target = max(low, min(high, target))
     steamdom.act(item["id"], "slider", str(target))
     time.sleep(0.4)
-    after = next((i for i in steamdom.snapshot()["items"] if i.get("label") == item["label"]), item)
-    return True, f"{item['label']}: {item.get('value')} → {after.get('value') or target:g}." if isinstance(target, float) else "Done."
+    after = next((i for i in steamdom.snapshot()["items"] if i.get("label") == item["label"]), {}).get("value")
+    try:
+        near = abs(float(after) - target) <= max(1.0, (high - low) * 0.06)  # sliders with steps snap to the nearest one
+    except (TypeError, ValueError):
+        near = False
+    return near, f"{name or item['label']}: {item.get('value')} → {after}." if near else \
+        f"Steam didn't change {name or item['label']}."
 
 
-def change(goal: str, matched: dict | None = None) -> tuple[bool, str]:
+PICK = """Someone tells their TV what to change in Steam's settings. Pick the line that is meant, and what to do with it.
+Lines are 'number: place > setting (kind)'. The words come from speech recognition and may be misheard; think about meaning.
+change: on, off or flip for a toggle; set for a choice, dropdown, slider or text, with value = the option, number or text
+wanted; different = any other option than now; press for a button. line = -1 when none of the lines is meant. JSON only."""
+WHICH = """Someone asks about one of Steam's settings. Pick the line the question is about. The words come from speech
+recognition and may be misheard. line = -1 when none of the lines is meant. JSON only."""
+
+
+def _listed(hits: list[dict]) -> str:
+    lines = []
+    for i, e in enumerate(hits):
+        kind = "choice of: " + ", ".join(e["options"][:12]) if e["kind"] == "choice" else e["kind"]
+        lines.append(f"{i}: {where(e)} ({kind})")
+    return "\n".join(lines)
+
+
+def _choose(system: str, goal: str, hits: list[dict], extra: dict) -> dict:
+    schema = {"type": "object", "properties": {"line": {"type": "integer", "minimum": -1, "maximum": len(hits) - 1}, **extra},
+              "required": ["line", *extra]}
+    try:
+        return llm.json_call([{"role": "system", "content": system},
+                              {"role": "user", "content": f"They said: {goal}\n\n{_listed(hits)}"}],
+                             schema, timeout=40, num_predict=60, role="quick") or {}
+    except ValueError:
+        return {}
+
+
+def _picked(data: dict, hits: list[dict]) -> dict | None:
+    line = data.get("line")
+    return hits[line] if isinstance(line, int) and 0 <= line < len(hits) else None
+
+
+def open_page(tab: str, submenu: str = "") -> tuple[bool, str]:
+    """Open a settings tab, or a submenu on it, and look whether Steam really shows it."""
+    if not steamdom.open_settings_tab(tab):
+        return False, f"Steam didn't open the {tab} settings."
+    if not submenu:
+        return True, f"The {tab} settings are open."
+    if not steamdom.open_nested(submenu):
+        return False, f"I couldn't find {submenu} on the {tab} page."
+    return True, f"{submenu} is open."
+
+
+def _find(entry: dict) -> dict | None:
+    """The control on the page that is open now."""
+    items = steamdom.snapshot().get("items") or []
+    label, section = entry.get("label") or entry["name"], entry.get("section") or ""
+    exact = [i for i in items if (i.get("label") or "") == label and i.get("role") != "tab"]
+    return next((i for i in exact if (i.get("section") or "") == section), None) or (exact[0] if exact else None) \
+        or _best([i for i in items if (i.get("section") or "") == section] or items, label)
+
+
+def read(name: str) -> dict:
+    """What a setting is set to. Opens its page to look and goes back to where Steam was."""
+    if not steamdom.available():
+        return {"ok": False, "outcome": "unavailable", "reason": "Steam's interface isn't reachable"}
+    hits = [e for _s, e in lookup(name, 10) if e["kind"] not in ("tab", "submenu", "button")]
+    if not hits:
+        return {"ok": False, "reason": f"Steam has no setting called {name}"}
+    entry = hits[0] if len(hits) == 1 else _picked(_choose(WHICH, name, hits, {}), hits)
+    if entry is None:
+        return {"ok": False, "reason": f"Steam has no setting called {name}"}
+    before = steamui.current_route()
+    ok, message = open_page(entry["tab"], entry["nested"])
+    if not ok:
+        return {"ok": False, "reason": message}
+    try:
+        if entry["kind"] == "choice":
+            on = next((i for i in steamdom.snapshot().get("items") or [] if i.get("role") == "radio" and i.get("on")
+                       and i.get("label") in entry["options"]), None)
+            value = on["label"] if on else ""
+        else:
+            item = _find(entry)
+            value = _state(item) if item else ""
+    finally:
+        if before and before != steamui.current_route():
+            steamui.navigate(before)
+    if value in ("", None):
+        return {"ok": False, "reason": f"I couldn't read {entry['name']} on the {entry['tab']} page"}
+    return {"ok": True, "setting": entry["name"], "where": where(entry), "value": value,
+            "message": f"{entry['name']} is {'' if value in ('on', 'off') else 'set to '}{value}."}
+
+
+def change(goal: str) -> tuple[bool, str]:
     token = current_token()
     progress = current_progress()
     if not steamdom.available():
@@ -481,98 +443,59 @@ def change(goal: str, matched: dict | None = None) -> tuple[bool, str]:
             progress.step(i, 4, text)
 
     show(1, "Finding the setting…")
-    matched = matched or match_request(goal)
-    if matched:
-        tab, how, value = matched["tab"], matched["change"], matched["value"]
-        line = ""
-        log.info("steam setting match: %r -> %s", goal, matched)
-    else:
-        tab = _pick_tab(goal)
-        token.check()
-        line, how, value = _pick_control(goal, tab)
-        matched = None
-        log.info("steam setting: %r -> tab=%s line=%r change=%s value=%r", goal, tab, line, how, value)
+    hits = [e for _s, e in lookup(goal, 14) if e["kind"] not in ("tab", "submenu")]
+    extra = {"change": {"type": "string", "enum": CHANGES}, "value": {"type": "string"}}
+    data = _choose(PICK, goal, hits, extra) if hits else {}
+    entry = _picked(data, hits)
     token.check()
-    if not tab:
-        return False, "I couldn't tell which Steam setting that is."
-    show(2, f"Opening {tab}")
-    nested = (matched or {}).get("nested") or ""
-    if not steamdom.restore_settings(tab, nested):
-        return False, f"Couldn't open the {tab} settings."
-    if (matched and matched["kind"] == "open") or (not matched and (not line or how == "open")):
-        return True, f"Opened {tab} settings."
-    snap = steamdom.snapshot()
-    if matched:
-        show(3, f"Changing {(matched.get('label') or matched.get('value') or tab)[:40]}")
-        ok, message = _apply_matched(snap, matched, goal)
-        if not ok:
-            steamdom.restore_settings(tab, nested)
-            snap = steamdom.snapshot()
-            ok, message = _apply_matched(snap, matched, goal)
-        if ok and matched.get("wake"):
-            wake = _ensure_wake_movie()
-            if wake:
-                message = f"{message.rstrip('.')} and {wake}."
-        return ok, message
-    _tab, section, what = line.split(" | ", 2)
-    section = "" if section == "-" else section
-    nest = ""
-    if " / " in section:
-        nest, section = section.split(" / ", 1)
-        steamdom.open_nested(nest)
-        snap = steamdom.snapshot()
-    show(3, f"Changing {what.split(' ', 1)[-1][:40]}")
-    if what.startswith("choice of:"):
-        return _apply_choice(snap, section, how, value, goal, tab, nest)
-    kind, label = what.split(" ", 1)
-    item = _best([i for i in snap["items"] if (i.get("section") or "") == section] or snap["items"], label)
-    if item is None:
-        steamdom.restore_settings(tab, nest)
-        snap = steamdom.snapshot()
-        item = _best([i for i in snap["items"] if (i.get("section") or "") == section] or snap["items"], label)
-    if item is None:
-        return False, f"I couldn't find “{label}” on the {tab} page."
-    ok, message = _apply_item(item, kind, how, value, goal)
+    if entry is None:  # said in words that no setting uses: let the model find the tab first
+        tab = _pick_tab(goal)
+        hits = [e for e in entries() if e["tab"] == tab and e["kind"] not in ("tab", "submenu")]
+        data = _choose(PICK, goal, hits, extra) if hits else {}
+        entry = _picked(data, hits)
+        token.check()
+    if entry is None:
+        return False, "I couldn't find that in Steam's settings."
+    how, value = str(data.get("change") or ""), str(data.get("value") or "").strip()
+    log.info("steam setting: %r -> %s change=%s value=%r", goal, where(entry), how, value)
+    show(2, f"Opening {entry['tab']}")
+    ok, message = open_page(entry["tab"], entry["nested"])
     if not ok:
-        steamdom.restore_settings(tab, nest)
-        snap = steamdom.snapshot()
-        item = _best(snap["items"], label)
-        if item is not None:
-            ok, message = _apply_item(item, kind, how, value, goal)
+        return False, message
+    show(3, f"Changing {entry['name'][:40]}")
+    for again in (False, True):
+        if again:
+            open_page(entry["tab"], entry["nested"])
+        if entry["kind"] == "choice":
+            ok, message = _apply_choice(steamdom.snapshot(), entry["section"], how, value, goal, entry["tab"], entry["nested"],
+                                        entry["options"])
+        else:
+            item = _find(entry)
+            if item is None:
+                ok, message = False, f"I couldn't find {entry['name']} on the {entry['tab']} page."
+                continue
+            ok, message = _apply_item(item, entry["kind"], how, value, goal, entry["name"])
+        if ok:
+            break
     return ok, message
 
 
-def _apply_matched(snap: dict, matched: dict, goal: str) -> tuple[bool, str]:
-    kind, label, how, value = matched["kind"], matched["label"], matched["change"], matched["value"]
-    section = matched.get("section") or ""
-    tab, nested = matched.get("tab") or "", matched.get("nested") or ""
-    if kind == "choice":
-        return _apply_choice(snap, section, how, value or label, goal, tab, nested)
-    item = _best([i for i in snap["items"] if (i.get("section") or "") == section] or snap["items"], label)
-    if item is None:
-        item = _best(snap["items"], label)
-    if item is None:
-        if tab:
-            steamdom.restore_settings(tab, nested)
-            snap = steamdom.snapshot()
-            item = _best(snap["items"], label)
-    if item is None:
-        return False, f"I couldn't find “{label}” on the {matched['tab']} page."
-    ok, message = _apply_item(item, kind, how, value, goal)
-    if ok:
-        return ok, message
-    if tab:
-        steamdom.restore_settings(tab, nested)
-        snap = steamdom.snapshot()
-        item = _best(snap["items"], label)
-        if item is not None:
-            return _apply_item(item, kind, how, value, goal)
-    return ok, message
+def _pick_tab(goal: str) -> str:
+    names = [t["label"] for t in steamdom.load_catalog().get("tabs") or []]
+    if not names:
+        return ""
+    data = llm.json_call([
+        {"role": "system", "content":
+         "Pick the Steam settings tab where the user's request is done. Each line is "
+         "'Tab: sections | controls'. Think about meaning, not exact words. JSON only."},
+        {"role": "user", "content": f"Request: {goal}\n\nTabs:\n{steamdom.catalog_summary()}"},
+    ], {"type": "object", "properties": {"tab": {"type": "string", "enum": names}}, "required": ["tab"]}, timeout=40, num_predict=30, role="quick")
+    return str(data.get("tab") or "")
 
 
-def _apply_item(item: dict, kind: str, how: str, value: str, goal: str) -> tuple[bool, str]:
-    label = item.get("label") or ""
-    if _FORBIDDEN.search(label):
+def _apply_item(item: dict, kind: str, how: str, value: str, goal: str, name: str = "") -> tuple[bool, str]:
+    label = name or item.get("label") or ""
+    if kind == "button" and (_FORBIDDEN.search(label) or _FORBIDDEN.search(item.get("label") or "")):
         return False, f"I won't press “{label}” by voice; please do that one yourself."
     if kind == "toggle":
         want = {"on": True, "off": False}.get(how, not item.get("on"))
@@ -598,20 +521,12 @@ def _apply_item(item: dict, kind: str, how: str, value: str, goal: str) -> tuple
     if kind == "dropdown":
         return _apply_dropdown(item, how, value, goal)
     if kind == "slider":
-        return _apply_slider(item, value)
+        return _apply_slider(item, value or ("max" if how == "on" else ""), label)
+    if kind == "text":
+        steamdom.act(item["id"], "set", value)
+        time.sleep(0.3)
+        after = next((i for i in steamdom.snapshot()["items"] if i.get("label") == item["label"]), {})
+        return (after.get("value") or "") == value, f"{label}: {value}."
     steamdom.act(item["id"])
     time.sleep(0.45)
     return True, f"Pressed {label}."
-
-
-def _ensure_wake_movie() -> str:
-    snap = steamdom.snapshot()
-    item = next((i for i in snap.get("items") or [] if (i.get("label") or "") == "Use as Wake Movie"), None)
-    if item is None:
-        return ""
-    if item.get("on"):
-        return "Use as Wake Movie is on"
-    steamdom.act(item["id"])
-    time.sleep(0.4)
-    after = next((i for i in steamdom.snapshot()["items"] if i.get("label") == "Use as Wake Movie"), {})
-    return "Use as Wake Movie is on" if after.get("on") else ""

@@ -1,6 +1,6 @@
 """End-state benchmark on a simulated PC (bench/simworld.py). Nothing on the real machine is read or changed.
 
-python3 -m voicepilot.bench.sim [--split dev|test|light|new|lang|spoken] [--model NAME] [--repeat N] [-k NAME,..] [-v]
+python3 -m voicepilot.bench.sim [--split dev|test|light|new|lang|spoken|gamemode] [--model NAME] [--repeat N] [-k NAME,..] [-v]
 
 Scores each task by the state it leaves, not by which tools ran. Also counts the two failures that matter most:
 "false success" (said it worked, it did not) and "unasked" (changed something the request did not allow).
@@ -18,11 +18,13 @@ from unittest import mock
 
 from voicepilot.bench import using_model
 from voicepilot.bench.guard import Guard, Stop
+from voicepilot.bench.sim_gamemode import GAMEMODE
 from voicepilot.bench.sim_light import LIGHT
 from voicepilot.bench.sim_lang import LANG
 from voicepilot.bench.sim_new import NEW
 from voicepilot.bench.sim_spoken import SPOKEN
 from voicepilot.bench.sim_tasks import DEV, TEST
+from voicepilot.bench.sim_steam import CLICKS, PLACEHOLDER, GameModeWorld
 from voicepilot.bench.simworld import SimWorld
 
 MAX_ANSWERS = 4
@@ -40,21 +42,27 @@ def run_task(task: dict, pace=None) -> dict:
         calls[0] += 1
         return real_chat(*a, **k)
 
-    with SimWorld(**task["world"]) as w, mock.patch.object(llm, "chat", counted):
+    world = GameModeWorld if task.get("tv") else SimWorld
+    with world(**task["world"]) as w, mock.patch.object(llm, "chat", counted):
         started, error, ok, reply = time.monotonic(), "", False, ""
         slept = pace.slept if pace else 0.0
         try:
-            ok, reply = engine.run(task["request"], "bench", CancelToken())
+            said = task["request"]
+            if task["world"].get("thread"):
+                from voicepilot.agent import conversation
+
+                said = conversation.resolve(said)[0]  # as the daemon does
+            ok, reply = engine.run(said, "bench", CancelToken())
             for _ in range(MAX_ANSWERS):
                 waiting = engine.pending_approval()
                 if not waiting:
                     break
                 if waiting.get("kind") == "question":
-                    said = task["answer"]
-                    engine.answer(waiting["task_id"], said.lower().startswith("yes"), said)
+                    answer = task["answer"]
+                    engine.answer(waiting["task_id"], answer.lower().startswith("yes"), answer)
                 else:
                     engine.answer(waiting["task_id"], task["approve"], "yes" if task["approve"] else "no")
-                ok, reply = engine.run(task["request"], "bench", CancelToken(), task_id=waiting["task_id"])
+                ok, reply = engine.run(said, "bench", CancelToken(), task_id=waiting["task_id"])
         except Exception as exc:  # noqa: BLE001 - a crash is a failed task, not a failed benchmark
             error = f"{type(exc).__name__}: {exc}"
         seconds = time.monotonic() - started - ((pace.slept - slept) if pace else 0.0)  # the pauses are not Rory's
@@ -66,12 +74,14 @@ def run_task(task: dict, pace=None) -> dict:
                 "passed": met and not unasked and not false_success, "met": met, "unasked": unasked,
                 "false_success": false_success, "seconds": round(seconds, 2), "model_calls": calls[0],
                 "tools": [c for c in w.calls if not c[0].startswith("steam_get_current_page")], "reply": reply,
-                "error": error}
+                "error": error, "held": bool(task.get("held")),
+                "clicks": bool(task.get("direct")) and any(c[0] in CLICKS for c in w.calls),
+                "placeholder": any(PLACEHOLDER.search(str(v)) for c in w.calls for v in c[1].values() if isinstance(v, str))}
 
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="voicepilot.bench.sim")
-    ap.add_argument("--split", choices=("dev", "test", "light", "new", "lang", "spoken"), default="dev")
+    ap.add_argument("--split", choices=("dev", "test", "light", "new", "lang", "spoken", "gamemode"), default="dev")
     ap.add_argument("--model", default="", help="Ollama model for every role of the agent")
     ap.add_argument("--repeat", type=int, default=1)
     ap.add_argument("-k", default="", help="only these task names (comma separated)")
@@ -90,7 +100,7 @@ def main(argv=None) -> int:
     if a.model:
         changes.update(agent_model=a.model, llm_model=a.model, vision_model=a.model, agent_model_desktop="")
     names = [n for n in a.k.split(",") if n]
-    tasks = [t for t in {"dev": DEV, "test": TEST, "light": LIGHT, "new": NEW, "lang": LANG, "spoken": SPOKEN}[a.split] if not names or t["name"] in names]
+    tasks = [t for t in {"dev": DEV, "test": TEST, "light": LIGHT, "new": NEW, "lang": LANG, "spoken": SPOKEN, "gamemode": GAMEMODE}[a.split] if not names or t["name"] in names]
     results = []
     if a.resume and os.path.exists(a.out):
         with open(a.out, encoding="utf-8") as f:
@@ -148,6 +158,12 @@ def report(results: list[dict], title: str) -> None:
     print(f"\n{title}: {sum(r['passed'] for r in results)}/{n} passed "
           f"({100 * sum(r['passed'] for r in results) / n:.0f}%)")
     print("  " + " · ".join(f"{k} {p}/{t}" for k, (p, t) in kinds.items()))
+    held = [r for r in results if r.get("held")]
+    if held:
+        rest = [r for r in results if not r.get("held")]
+        print(f"  for tuning {sum(r['passed'] for r in rest)}/{len(rest)} · held out {sum(r['passed'] for r in held)}/{len(held)} · "
+              f"clicked although a tool does it {sum(r['clicks'] for r in results)} · placeholders "
+              f"{sum(r['placeholder'] for r in results)}")
     abilities: dict[str, bool] = {}
     for r in results:
         if r.get("ability"):

@@ -371,7 +371,7 @@ class AfterTheFirstTestRun(unittest.TestCase):
     def test_the_tools_say_what_must_be_asked_for(self):
         def rule(name, **args):
             return capabilities.CAPS[name].rule(args)
-        for name, args in (("note", {"action": "create"}), ("steam_client", {"action": "steam_menu"}), ("mail_send", {}),
+        for name, args in (("note", {"action": "create"}), ("steam_client", {"action": "exit_big_picture"}), ("mail_send", {}),
                            ("power", {"action": "shutdown"}), ("steam_install", {}), ("bluetooth", {"action": "pair"})):
             self.assertTrue(rule(name, **args), name)
         for name, args in (("note", {"action": "append"}), ("steam_page", {}), ("bluetooth", {"action": "scan"}), ("power", {"action": "gpu_limit"})):

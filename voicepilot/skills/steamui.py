@@ -11,39 +11,11 @@ import urllib.request
 
 from voicepilot.skills import desktop
 from voicepilot.control import session
-from voicepilot.control.uinput import devices
 
 log = logging.getLogger("voicepilot")
 
 _DEBUG = "http://127.0.0.1:8080"
 _SKIP_TITLES = ("notificationtoasts",)
-
-# Settings sidebar, top to bottom, from the live Steam UI.
-SIDEBAR = (
-    "system",
-    "internet",
-    "storage",
-    "display",
-    "audio",
-    "controller",
-    "keyboard",
-    "customization",
-    "accessibility",
-    "notifications",
-    "friends",
-    "downloads",
-    "cloud",
-    "in-game",
-    "compatibility",
-    "family",
-    "remote play",
-    "in-game voice",
-    "game recording",
-    "home",
-    "library",
-    "store",
-    "interface",
-)
 
 # Tabs that are also main Steam pages. Opening them needs the word settings, or a
 # settings-style phrase such as "library settings" / "go to the Store tab".
@@ -69,6 +41,8 @@ TABS = {
                 "ready": ("display", "automatically scale")},
     "audio": {"label": "Audio", "urls": ("steam://settings/audio", "steam://settings/voice"),
               "routes": ("/settings/audio", "/settings/voice"), "ready": ("audio", "output device", "ui sounds")},
+    "power": {"label": "Power", "urls": ("steam://settings/power",), "routes": ("/settings/power",),
+              "ready": ("dim display after", "sleep after")},
     "bluetooth": {"label": "Bluetooth", "urls": ("steam://settings/bluetooth",), "routes": ("/settings/bluetooth",),
                   "ready": ("bluetooth",)},
     "storage": {"label": "Storage", "urls": ("steam://settings/storage",), "routes": ("/settings/storage",),
@@ -437,68 +411,29 @@ def open_settings() -> tuple[bool, str]:
     return True, "Opened Steam settings."
 
 
-def _keyboard_select(tab: str) -> bool:
-    if tab not in SIDEBAR:
-        return False
-    index = SIDEBAR.index(tab)
-    devices.hold_pad()
-    try:
-        return _keyboard_select_held(tab, index)
-    finally:
-        devices.release_pad()
-
-
-def _keyboard_select_held(tab: str, index: int) -> bool:
-    devices.key("home")
-    time.sleep(0.15)
-    for _ in range(index):
-        devices.pad_button("ddown")
-        devices.key("down")
-        time.sleep(0.08)
-    devices.pad_button("a")
-    devices.key("enter")
-    time.sleep(0.4)
-    return True
-
-
 def open_tab(tab: str) -> tuple[bool, str]:
+    """Open a settings tab. True only when Steam shows that tab."""
     key = tab_key(tab) or tab
     info = TABS.get(key)
     if not info:
-        return False, f'Unknown Steam settings tab "{tab}".'
-    open_settings()
+        return False, f'Steam has no settings tab "{tab}".'
     label = info["label"]
+    if current_route():  # Big Picture or Game Mode: the page tells which tab is open
+        from voicepilot.skills import steamdom
+
+        return (True, f"The {label} settings are open.") if steamdom.open_settings_tab(label) else \
+            (False, f"Steam didn't open the {label} settings.")
+    open_settings()
     for url in info["urls"]:
         execute_url(url)
         time.sleep(0.45)
-        blob = visible_text()
-        if _tab_ready(key, blob):
-            return True, f"Opened Steam {label} settings."
-    for route in info["routes"]:
-        navigate(route)
-        time.sleep(0.35)
-        blob = visible_text()
-        if _tab_ready(key, blob):
-            return True, f"Opened Steam {label} settings."
-    if click_label(label) or click_label(label + "s"):
+        if _tab_ready(key, visible_text()):
+            return True, f"The {label} settings are open."
+    if click_label(label):
         time.sleep(0.45)
-        blob = visible_text()
-        if _tab_ready(key, blob):
-            return True, f"Opened Steam {label} settings."
-    if available():
-        # Tree is present; one more click after focusing the sidebar.
-        devices.key("left")
-        time.sleep(0.1)
-        if click_label(label):
-            time.sleep(0.4)
-            return True, f"Opened Steam {label} settings."
-    _keyboard_select(key)
-    blob = visible_text()
-    if _tab_ready(key, blob):
-        return True, f"Opened Steam {label} settings."
-    if not available():
-        return True, f"Opened Steam settings and moved to {label}."
-    return False, f"Could not open the Steam {label} settings tab."
+        if _tab_ready(key, visible_text()):
+            return True, f"The {label} settings are open."
+    return False, f"Steam didn't open the {label} settings."
 
 
 _FRIENDS_VIEW = re.compile(r"\b(friends?( list)?|chat|who'?s online)\b")

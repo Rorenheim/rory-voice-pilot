@@ -202,24 +202,68 @@ async def get_current_page() -> dict:
     return {"ok": True, "route": route, "ui_mode": {4: "big picture / game mode", 7: "desktop"}.get(mode, mode)}
 
 
-@server.tool(meta=READ)
-@guarded
-async def open_page(page: str, tab: str = "") -> dict:
-    """Open a Steam page: home, library, store, friends, media, downloads, settings (optionally a settings
-    tab such as display, audio, controller, customization, storage, downloads, notifications)."""
+# page -> how Steam's own navigator opens it in Big Picture, and the start of the route that shows it worked
+_NAV = {"home": ("nav.Home()", "/library/home"), "library": ("nav.LibraryTab('AllGames')", "/library"),
+        "downloads": ("nav.Downloads()", "/downloads"), "friends": ("nav.Chat()", "/chat"),
+        "media": ("win.Navigate('/media')", "/media"), "store": ("nav.SteamWeb('https://store.steampowered.com/')", "/steamweb"),
+        "wishlist": ("nav.SteamWeb('https://store.steampowered.com/wishlist/')", "/steamweb"),
+        "news": ("nav.SteamWeb('https://store.steampowered.com/news/')", "/steamweb"),
+        "profile": ("nav.SteamWeb('https://steamcommunity.com/my/')", "/steamweb"),
+        "search": ("win.Navigate('/search')", "/search"), "collections": ("nav.LibraryTab('Collections')", "/library")}
+_SAME_PAGE = {"screenshots": "media", "recordings": "media", "chat": "friends", "friends & chat": "friends", "games": "library"}
+_WINDOW = """const win = SteamUIStore.WindowStore.GamepadUIMainWindowInstance; if (!win) return null;
+  const nav = win.Navigator; win.MenuStore.CloseSideMenus();"""
+
+
+async def _navigate(call: str, starts: str) -> dict:
+    """Run one of Steam's own navigation calls and look whether the page changed to it."""
     from voicepilot.skills import steamui
 
-    if page.lower().strip() == "settings" and tab and tab.lower().strip() in BIG_PICTURE_ONLY:
-        if await js("return await SteamClient.UI.GetUIMode();") == 7:
-            return _unsupported(f"Steam's desktop window has no {tab} settings tab: it exists only in Big Picture "
-                                "and Game Mode. Call open_big_picture first, then open the tab.")
     before = await _blocking(steamui.current_route)
-    if page.lower().strip() == "settings" and tab:
-        ok, msg = await _blocking(steamui.open_tab, tab)
-    else:
-        ok, msg = await _blocking(steamui.open_page, f"{page} {tab}".strip())
+    if await js(f"{_WINDOW} {call}; return true;") is None:
+        return _unsupported("this page can only be opened in Big Picture or Game Mode")
+
+    async def there():
+        return str(await _blocking(steamui.current_route) or "").startswith(starts)
+    good = bool(await _wait(there, 4, 0.2))
     after = await _blocking(steamui.current_route)
-    return {"ok": ok, "message": msg, "before": before, "after": after, "verified": bool(ok)}
+    return {"ok": good, "before": before, "after": after, "verified": good,
+            **({} if good else {"reason": f"Steam still shows {after or 'another page'}"})}
+
+
+@server.tool(meta=READ)
+@guarded
+async def open_page(page: str = "", tab: str = "", submenu: str = "") -> dict:
+    """Open a Steam page: home, library, store, wishlist, friends, media, downloads, search, settings. For settings:
+    tab such as display, audio, controller, and submenu = a page on that tab, such as Adjust Display Colors."""
+    from voicepilot.skills import steam_settings, steamui
+
+    page, tab = (page or "").lower().strip(), (tab or "").strip()
+    before = await _blocking(steamui.current_route)
+    if not before and tab.lower() in BIG_PICTURE_ONLY and await js("return await SteamClient.UI.GetUIMode();") == 7:
+        return _unsupported(f"Steam's desktop window has no {tab} settings tab: it exists only in Big Picture "
+                            "and Game Mode. Call open_big_picture first, then open the tab.")
+    if tab or submenu or "setting" in page:
+        said = f"{tab or page.replace('settings', '')} {submenu}".strip()
+        entry = await _blocking(steam_settings.page_named, said, "") if said else None
+        if entry and before:
+            sub = entry["nested"] if submenu or entry["kind"] == "submenu" else ""
+            if submenu and not sub:
+                return {"ok": False, "reason": f"there is no {submenu} on the {entry['tab']} page", "submenus": [
+                    e["name"] for e in steam_settings.entries() if e["kind"] == "submenu" and e["tab"] == entry["tab"]]}
+            ok, msg = await _blocking(steam_settings.open_page, entry["tab"], sub)
+        elif said:
+            ok, msg = await _blocking(steamui.open_tab, tab or said)
+        else:
+            ok, msg = await _blocking(steamui.open_settings)
+        after = await _blocking(steamui.current_route)
+        return {"ok": ok, "message": msg, "before": before, "after": after, "verified": bool(ok),
+                **({} if ok else {"reason": msg})}
+    name = _SAME_PAGE.get(page, page or "library")
+    if before and name in _NAV:
+        return {**await _navigate(*_NAV[name]), "message": f"Steam's {name} is open."}
+    ok, msg = await _blocking(steamui.open_page, page)
+    return {"ok": ok, "message": msg, "before": before, "after": await _blocking(steamui.current_route), "verified": None}
 
 
 @server.tool(meta=REV)
@@ -266,23 +310,163 @@ async def open_store_page(appid: int) -> dict:
 @server.tool(meta=READ)
 @guarded
 async def back() -> dict:
-    """Go back one page in Steam's UI."""
-    from voicepilot.skills import steamdom
+    """Go back one page in Steam's UI, or close the side menu that is open."""
+    from voicepilot.skills import steamdom, steamui
 
-    return {"ok": await _blocking(steamdom.back)}
+    if await js("""const m = (SteamUIStore.WindowStore.GamepadUIMainWindowInstance || {}).MenuStore;
+      if (!m || !m.IsAnySideMenuVisible()) return false; m.CloseSideMenus(); return true;"""):
+        return {"ok": True, "message": "The menu is closed.", "verified": True}
+    before = await _blocking(steamui.current_route)
+    await _blocking(steamdom.back)
+
+    async def moved():
+        return await _blocking(steamui.current_route) != before
+    good = bool(await _wait(moved, 2, 0.2))
+    return {"ok": good, "before": before, "after": await _blocking(steamui.current_route), "verified": good,
+            **({"message": "Went back one page."} if good else {"reason": "there is no page to go back to"})}
+
+
+QUICK_ACCESS = {"notifications": 0, "remote play": 1, "voice chat": 2, "friends": 3, "quick settings": 4,
+                "performance": 5, "help": 6, "music": 7}
 
 
 @server.tool(meta=READ)
 @guarded
-async def open_menu(which: str = "quick_access") -> dict:
-    """Open Game Mode's side menus: 'quick_access' (the ... menu) or 'main' (the Steam menu)."""
+async def open_menu(which: str = "quick_access", tab: str = "") -> dict:
+    """Open Game Mode's side menus: 'quick_access' (the ... menu) or 'main' (the Steam menu). tab, for quick access:
+    notifications, friends, voice chat, quick settings, performance, music, help, remote play."""
+    key = (tab or "").lower().strip().replace("_", " ")
+    if key and key not in QUICK_ACCESS:
+        return {"ok": False, "reason": f"quick access has no {tab}", "tabs": list(QUICK_ACCESS)}
+    number = QUICK_ACCESS.get(key)
+    call = "m.OpenMainMenu()" if which == "main" else f"m.OpenQuickAccessMenu({'' if number is None else number})"
     done = await js("""const w = SteamUIStore.WindowStore.GamepadUIMainWindowInstance;
-      if (!w || !w.MenuStore) return null;
-      if (%s === "main") { w.MenuStore.OpenMainMenu(); } else { w.MenuStore.OpenQuickAccessMenu(); } return true;"""
-                    % json.dumps(which))
+      if (!w || !w.MenuStore) return null; const m = w.MenuStore; %s;
+      await new Promise(r => setTimeout(r, 400)); return {open: !!m.IsAnySideMenuVisible(), tab: m.m_eQuickAccessTab};""" % call)
     if not done:
         return _unsupported("Side menus exist only in Game Mode / Big Picture.")
-    return {"ok": True, "opened": which}
+    good = done["open"] and (number is None or which == "main" or done["tab"] == number)
+    name = "The Steam menu" if which == "main" else "Quick access" + (f", {key}," if key else "")
+    return {"ok": good, "message": f"{name} is open.", "opened": which, "verified": good,
+            **({} if good else {"reason": "Steam didn't open the menu"})}
+
+
+@server.tool(meta=READ)
+@guarded
+async def get_notifications() -> dict:
+    """The notifications waiting in Steam's tray, newest first, as Steam words them."""
+    rows = await js("""const text = o => { const out = []; const walk = (v, d) => { if (d > 4 || v == null) return;
+        if (typeof v === 'string') { if (v.length > 2 && v.length < 200 && !/^(https?:|[0-9a-f]{16,}|#)/i.test(v)) out.push(v); }
+        else if (typeof v === 'object' && !v.$$typeof) Object.values(v).slice(0, 12).forEach(x => walk(x, d + 1)); };
+        walk(o, 0); return [...new Set(out)].slice(0, 4).join(' - '); };
+      return (NotificationStore.GetNotificationsInTray() || []).flat().flatMap(g => (g && g.notifications) || [])
+        .map(n => ({new: !!n.bNewIndicator, time: n.rtCreated, type: n.eType, text: text(n.data)}))
+        .sort((a, b) => b.time - a.time).slice(0, 15);""")
+    rows = rows or []
+    return {"ok": True, "count": len(rows), "notifications": rows}
+
+
+# ---------------------------------------------------------------- search, library views, collections
+
+@server.tool(meta=READ)
+@guarded
+async def search(text: str, where: str = "library") -> dict:
+    """Search Steam: where = library (the user's games, on Steam's search page) or store."""
+    from urllib.parse import quote
+
+    from voicepilot.skills import steamdom
+
+    if where == "store":
+        url = f"https://store.steampowered.com/search/?term={quote(text)}"
+        return {**await _navigate(f"nav.SteamWeb({json.dumps(url)})", "/steamweb"), "message": f"The store shows results for {text}."}
+    opened = await _navigate("win.Navigate('/search')", "/search")
+    if not opened["ok"]:
+        return opened
+    if not await _blocking(steamdom.fill_search, text):
+        return {"ok": False, "reason": "Steam's search field didn't take the text"}
+    return {"ok": True, "message": f"Steam shows results for {text}.", "verified": True}
+
+
+LIBRARY_TABS = {"all games": "AllGames", "installed": "Installed", "favorites": "Favorites", "collections": "Collections",
+                "great on deck": "GreatOnDeck", "non-steam": "DesktopApps", "soundtracks": "Soundtracks"}
+
+
+async def _collections() -> list[dict]:
+    return await js("""return collectionStore.userCollections.map(c => ({id: c.id, name: c.displayName,
+      own: !!c.bIsEditable, games: (c.allApps || []).slice(0, 40).map(a => a.display_name), count: (c.allApps || []).length}));""") or []
+
+
+def _named(name: str, rows: list[dict]) -> dict | None:
+    import difflib
+
+    def plain(text):
+        return re.sub(r"[^a-z0-9]+", "", str(text or "").lower().replace("collection", ""))
+    want = plain(name)
+    hit = next((r for r in rows if plain(r["name"]) == want), None) or \
+        next((r for r in rows if want and (want in plain(r["name"]) or plain(r["name"]) in want)), None)
+    if hit or not want:
+        return hit
+    best = max(rows, key=lambda r: difflib.SequenceMatcher(None, want, plain(r["name"])).ratio(), default=None)
+    return best if best and difflib.SequenceMatcher(None, want, plain(best["name"])).ratio() >= 0.75 else None
+
+
+@server.tool(meta=READ)
+@guarded
+async def library_view(tab: str = "") -> dict:
+    """Open the library on one of its tabs (all games, installed, favorites, collections, great on deck, non-steam,
+    soundtracks) or on one of the user's collections, by name."""
+    key = (tab or "all games").lower().strip()
+    known = next((v for k, v in LIBRARY_TABS.items() if key in (k, k.replace(" ", "")) or key.rstrip("s") == k.rstrip("s")), None)
+    if known:
+        return {**await _navigate(f"nav.LibraryTab({json.dumps(known)})", "/library"), "message": f"The library shows {tab or 'all games'}."}
+    rows = await _collections()
+    hit = _named(tab, rows)
+    if hit is None:
+        return {"ok": False, "reason": f"the library has no {tab}", "tabs": list(LIBRARY_TABS), "collections": [r["name"] for r in rows]}
+    return {**await _navigate(f"nav.Collection({json.dumps(hit['id'])})", "/library/collection"), "message": f"The collection {hit['name']} is open."}
+
+
+@server.tool(meta=READ)
+@guarded
+async def list_collections() -> dict:
+    """The user's Steam library collections and the games in them."""
+    return {"ok": True, "collections": [{k: r[k] for k in ("name", "count", "games")} for r in await _collections()]}
+
+
+@server.tool(meta=REV)
+@guarded
+async def edit_collection(name: str, game: str = "", action: str = "add") -> dict:
+    """Change a library collection: action add or remove (a game), create (with a first game, or empty) or delete."""
+    rows = await _collections()
+    hit = _named(name, [r for r in rows if r["own"]])
+    if action == "create" or (action == "add" and hit is None):
+        appid = (await _appid(game))[0] if game else None
+        await js("""const c = collectionStore.NewUnsavedCollection(%s, undefined, []);
+          %s await collectionStore.SaveCollection(c); return true;""" % (
+            json.dumps(name), f"c.AsDragDropCollection().AddApps([appStore.GetAppOverviewByAppID({appid})]);" if appid else ""))
+
+        async def made():
+            return _named(name, await _collections())
+        now = await _wait(made, 4)
+        return {"ok": bool(now), "before": None, "after": name, "verified": bool(now), "message": f"The collection {name} is there."}
+    if hit is None:
+        return {"ok": False, "reason": f"there is no collection called {name}", "collections": [r["name"] for r in rows]}
+    if action == "delete":
+        await js("await collectionStore.DeleteCollection(%s); return true;" % json.dumps(hit["id"]))
+
+        async def gone():
+            return all(r["id"] != hit["id"] for r in await _collections())
+        good = bool(await _wait(gone, 4))
+        return {"ok": good, "before": hit["name"], "after": None, "verified": good, "message": f"The collection {hit['name']} is deleted."}
+    appid, title = await _appid(game)
+    await js("await collectionStore.AddOrRemoveApp([%d], %s, %s); return true;" % (appid, "true" if action == "add" else "false", json.dumps(hit["id"])))
+    count = "return collectionStore.GetCollection(%s).allApps.some(a => a.appid === %d);" % (json.dumps(hit["id"]), appid)
+
+    async def right():
+        return bool(await js(count)) == (action == "add")
+    good = bool(await _wait(right, 4))
+    return {"ok": good, "game": title, "before": action != "add", "after": action == "add", "verified": good,
+            "message": f"{title} is {'in' if action == 'add' else 'out of'} {hit['name']}."}
 
 
 # ---------------------------------------------------------------- library
@@ -620,6 +804,17 @@ async def list_settings(tab: str = "") -> dict:
     return {"ok": True, "tab": key, "controls": slim}
 
 
+@server.tool(meta=READ)
+@guarded
+async def read_setting(name: str) -> dict:
+    """What one of Steam's own settings is set to, by name: 'Reduce Motion', 'download region', 'sleep after'."""
+    from voicepilot.skills import steam_settings
+
+    if BLOCKED_SETTINGS.search(name):
+        return {"ok": False, "outcome": "declined", "reason": "account, security, family and payment settings are off limits"}
+    return await _blocking(steam_settings.read, name)
+
+
 @server.tool(meta=REV)
 @guarded
 async def set_setting(request: str) -> dict:
@@ -629,9 +824,9 @@ async def set_setting(request: str) -> dict:
     from voicepilot.skills import steam_settings
 
     if BLOCKED_SETTINGS.search(request):
-        return {"ok": False, "status": "blocked", "reason": "account, security, family and payment settings are off limits"}
-    ok, message = await _blocking(steam_settings.change, request, False)
-    return {"ok": ok, "message": message, "verified": bool(ok), "check": message}
+        return {"ok": False, "outcome": "declined", "reason": "account, security, family and payment settings are off limits"}
+    ok, message = await _blocking(steam_settings.change, request)
+    return {"ok": ok, "message": message, "verified": bool(ok), "check": message, **({} if ok else {"reason": message})}
 
 
 # ---------------------------------------------------------------- Steam Input / controllers

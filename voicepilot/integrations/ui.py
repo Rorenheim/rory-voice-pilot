@@ -1,8 +1,8 @@
 """Seeing and using what is on screen with the mouse and keyboard: buttons, banners, dialogs, menus, fields.
 
 One tool does look -> act -> look again, so a small model never has to remember to check:
-  ui_look()                  what is visible now: focused window, numbered text elements
-  ui_click(target, expect)   find target (text, an element number from ui_look, or a description of an
+  ui_look()                  what is visible now: focused window, the names of what can be read
+  ui_click(target, expect)   find target (a name from ui_look, other text, or a description of an
                              icon), click it, look again, report what changed; retries the next match
   ui_type(text, field)       click the field first if given, then type
   ui_key(keys) / ui_scroll   keys and scrolling on whatever has focus
@@ -15,20 +15,21 @@ No screen-specific recipes live here: the model decides what to click; these too
 from __future__ import annotations
 
 import logging
+import re
 import time
 
 from voicepilot.agent.tools import tool
 
 log = logging.getLogger("voicepilot")
 
-_last: dict = {}  # the latest look: words and observation, so "#3" refers to what the model saw
+_last: dict = {}  # the latest look: name -> word, so "Display (left)" is the one the model saw
 
 
 def _observe():
     from voicepilot.skills.agent import Observation
 
     obs = Observation()
-    _last.update(obs=obs, words=list(obs.words), at=time.monotonic())
+    _last["names"] = _names(obs.words)
     return obs
 
 
@@ -39,11 +40,31 @@ def _focused() -> dict:
     return {"app": win.get("cls"), "title": win.get("caption")} if win else {}
 
 
-def _elements(obs, limit: int = 60) -> list[dict]:
-    out = []
-    for i, w in enumerate(obs.words[:limit]):
-        out.append({"n": i, "text": w.text, "x": round(w.cx * 1000), "y": round(w.cy * 1000)})
+_PLACE = re.compile(r"\s*\(((?:top|bottom|left|right|middle)(?: (?:left|right))?)(?:,? \w+)?\)\s*$", re.I)
+
+
+def _place(w) -> str:
+    side = "left" if w.cx < 0.34 else "right" if w.cx > 0.66 else ""
+    level = "top" if w.cy < 0.25 else "bottom" if w.cy > 0.75 else ""
+    return f"{level} {side}".strip() or "middle"
+
+
+def _names(words) -> dict:
+    """What each text on screen is called: the text itself, with its place when the same text is there twice."""
+    texts = [w.text.strip() for w in words]
+    out: dict = {}
+    for w, text in zip(words, texts):
+        name = text if texts.count(text) == 1 else f"{text} ({_place(w)})"
+        n = 2
+        while name in out:
+            name = f"{text} ({_place(w)}, {['second', 'third', 'fourth', 'fifth'][min(n, 5) - 2]})" if n < 6 else f"{text} ({_place(w)}, {n}th)"
+            n += 1
+        out[name] = w
     return out
+
+
+def _elements(obs, limit: int = 60) -> list[str]:
+    return list(_names(obs.words[:limit]))
 
 
 def _seen(obs, question: str) -> str:
@@ -69,13 +90,12 @@ def _seen(obs, question: str) -> str:
 
 
 @tool("ui_look", "input", "Take a screenshot and look at it: what is on the screen now, what it says, or whether something is "
-      "visible. question = what to find out, in words. Also returns the focused window and the visible text elements, each with "
-      "a number and its position (x, y from 0 to 1000).", {"question": {"type": "string"}}, [],
+      "visible. question = what to find out, in words. Also returns the focused window and the names of the visible elements, "
+      "as ui_click takes them.", {"question": {"type": "string"}}, [],
      traits=("looks",))
 def ui_look(question: str = "") -> dict:
     obs = _observe()
-    out = {"ok": True, "focused": _focused(), "elements": _elements(obs),
-           "note": "Click with ui_click(target='#<n>') or by its text; icons without text by describing them."}
+    out = {"ok": True, "focused": _focused(), "elements": _elements(obs)}
     answer = _seen(obs, question) if (question or "").strip() else ""
     if answer:
         out = {"ok": True, "message": answer, **out}
@@ -147,12 +167,16 @@ def _candidates(obs, target: str) -> list[tuple[float, float, str]]:
     from voicepilot.perceive import ocr
 
     target = (target or "").strip()
-    if target.startswith("#") and target[1:].isdigit():
-        words = _last.get("words") or obs.words
-        i = int(target[1:])
-        return [(words[i].cx, words[i].cy, words[i].text)] if 0 <= i < len(words) else []
-    out: list[tuple[float, float, str]] = []
+    named = _names(obs.words).get(target)
+    if named is not None:
+        return [(named.cx, named.cy, named.text)]
     pool = list(obs.words)
+    place = _PLACE.search(target)
+    if place:
+        target = _PLACE.sub("", target)
+        there = [w for w in pool if _place(w) == place.group(1).lower()]
+        pool = there or pool
+    out: list[tuple[float, float, str]] = []
     for _ in range(3):  # the best text matches, best first
         hit = ocr.find(pool, target)
         if hit is None:
@@ -175,7 +199,7 @@ def _still_there(obs, label: str, at: tuple[float, float]) -> bool:
 
 
 @tool("ui_click", "input", "Click something on screen with the mouse: a button, link, banner option, close "
-      "button, menu item or field. target = its visible text (e.g. a button's label), '#<n>' from ui_look, or a "
+      "button, menu item or field. target = its visible text, such as a button's label, or a "
       "short description for an icon ('the X in the top right of the popup'). expect = text that should appear "
       "after the click, if you know it. It looks again afterwards and reports whether the screen changed; "
       "if nothing changed it tries the next match.",
@@ -204,8 +228,7 @@ def ui_click(target: str, expect: str = "", button: str = "left") -> dict:
                     "focused": _focused(), "verified": True if seen else None}
         before = after
     return {"ok": False, "reason": f"clicking '{target}' did not change the screen", "tried": tried,
-            "focused": _focused(), "verified": False,
-            "note": "Look again (ui_look) and try a different element, or describe the control differently."}
+            "focused": _focused(), "verified": False}
 
 
 @tool("ui_type", "input", "Type text into a field on screen. field = the field's visible label or placeholder "

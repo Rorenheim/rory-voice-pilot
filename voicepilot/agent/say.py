@@ -25,6 +25,7 @@ DONE = {
     "mail_draft": "A draft to {to} is open; nothing is sent yet.", "mail_send": "The email is sent.",
     "calendar_create": "{title} is in your calendar.", 
     "mail_open": "Gmail is open.", "calendar_open": "Your calendar is open.",
+    "steam_back": "Went back.", "steam_search": "Here is what Steam has for {text}.",
     "steam_add_app": "{app} is in your Steam library.", "steam_invite": "Invited {friend}.",
     "steam_proton": "{game} will run with {version}.", 
     "memory_save_preference": "I'll remember that.",
@@ -33,7 +34,10 @@ DONE = {
 TRY = {
     "app_open": "open {name}", "app_close": "close {name}", "window_focus": "switch to {name}",
     "window_minimize": "minimize {name}", "game_launch": "start {game}", "game_close": "close {game}",
-    "game_setting": "change {setting}", "steam_page": "open that Steam page", "steam_setting": "do \"{change}\" in Steam",
+    "game_setting": "change {setting}", "steam_page": "open that Steam page", "steam_setting": "do \"{change}\" in Steam", "steam_setting_value": "look up {setting} in Steam",
+    "steam_back": "go back", "steam_search": "search Steam for {text}", "steam_library_view": "show {show} in the library",
+    "steam_collection": "change the collection {name}", "steam_side_menu": "open that menu", "display_option": "set {name}",
+    "steam_notifications": "read your notifications", "display_state": "read the screen's settings",
     "steam_install": "install {game}", "steam_uninstall": "uninstall {game}", "steam_verify": "check {game}'s files",
     "steam_message": "send that to {friend}", "steam_download": "{action} the download",
     "steam_proton": "change {game}'s Proton version", "steam_client": "{action} in Steam",
@@ -88,7 +92,12 @@ def _special(name: str, a: dict, result: dict) -> str:
         if a.get("game"):
             section = str(a.get("section") or "page").replace("_", " ")
             return f"{a['game']}'s {section} {'are' if section.endswith('s') else 'is'} open in Steam."
-        return f"Steam's {str(a.get('tab') or a.get('page') or 'library')} is open."
+        if a.get("submenu"):
+            return f"{a['submenu']} is open."
+        if a.get("tab"):
+            return f"The {a['tab']} settings are open."
+        page = str(a.get("page") or "library")
+        return f"Steam's {page} {'are' if page.endswith('s') and page != 'news' else 'is'} open."
     if name == "steam_download":
         done = {"pause": "paused", "resume": "running again", "queue": "queued", "remove": "removed from the list"}
         if a.get("action") in done:
@@ -141,7 +150,9 @@ def _special(name: str, a: dict, result: dict) -> str:
         parts += [f"{a['scale']}x scaling"] if a.get("scale") else []
         return f"The display is set to {', '.join(parts)}." if parts else ""
     if name == "display_tune":
-        label = {"vrr": "VRR", "hdr": "HDR", "fps_limit": "The FPS limit", "overlay": "The performance overlay"}.get(
+        label = {"vrr": "VRR", "hdr": "HDR", "fake_hdr": "Fake HDR", "sdr_brightness": "The brightness of normal content",
+                 "reshade": "The ReShade effect", "blur": "The background blur", "fps_limit": "The FPS limit",
+                 "overlay": "The performance overlay"}.get(
             str(a.get("setting")), str(a.get("setting") or "It").replace("_", " ").capitalize())
         value = str(a.get("value") or "").strip()
         return f"{label} is {value.lower()}." if value.lower() in ("on", "off") else f"{label} is set to {value}."
@@ -159,9 +170,7 @@ def _special(name: str, a: dict, result: dict) -> str:
     if name == "steam_client":
         return {"go_offline": "Steam is offline now.", "go_online": "Steam is back online.",
                 "check_updates": "Steam is checking for updates.", "restart_steam": "Steam is restarting.",
-                "open_big_picture": "Big Picture is open.", "exit_big_picture": "Big Picture is closed.",
-                "quick_access_menu": "The quick access menu is open.", "steam_menu": "The Steam menu is open."
-                }.get(str(a.get("action")), "")
+                "open_big_picture": "Big Picture is open.", "exit_big_picture": "Big Picture is closed."}.get(str(a.get("action")), "")
     if name == "game_menu":
         return "The game's menu is open." if a.get("action") != "close" else "The game's menu is closed."
     return ""

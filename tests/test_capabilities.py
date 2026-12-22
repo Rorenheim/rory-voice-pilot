@@ -54,7 +54,7 @@ class CapabilityTests(unittest.TestCase):
     def test_only_capabilities_are_offered(self):
         names = {t.name for t in capabilities.for_groups(list(capabilities.GROUPS))}
         self.assertFalse(any(n.startswith(("kwin_", "gamescope_")) for n in names))
-        self.assertLessEqual(len(names), 80)
+        self.assertLessEqual(len(names), 90)
 
     def test_a_question_about_proton_never_clears_it(self):
         with mock.patch.dict(registry.TOOLS, {n: self.fake(n) for n in ("steam_clear_compat_tool", "steam_get_game")}):
