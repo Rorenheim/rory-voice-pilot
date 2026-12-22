@@ -22,7 +22,7 @@ import re
 import time
 
 from voicepilot import memory
-from voicepilot.agent import context, model, say, scenes, state, store
+from voicepilot.agent import context, model, say, scenes, schemas, state, store
 from voicepilot.agent import engine as E
 from voicepilot.agent import tools as registry
 from voicepilot.core.tasks import Cancelled
@@ -60,7 +60,9 @@ Rules:
 - One step for each thing asked, in the order said. Every part needs a step. Add nothing that was not asked for.
 - Use names, numbers and words exactly as the user said them, even if they look misspelled: the tools match them.
   Never replace a game, person or app with another one, even when it isn't in the list of installed games.
-- Pick the tool that does it directly. ui_click and screen_task are only for things no other tool covers.
+- Pick the tool that does it directly. When none does, use screen_task: it looks at the screen and works it out with mouse and
+  keyboard. Never answer that something can't be done on this PC without having tried that.
+- What is on the screen, what it says or shows: ui_look with the question.
 - "it", "that game" and similar mean what the state below shows (the running game, the open page).
 - A game is running and the user does not say Steam: "settings", "menu" and "controls" mean that game's own.
 - With a web page open, "go to Sport" means the link Sport on that page (a click), unless it names a website.
@@ -109,7 +111,7 @@ def signature(t) -> str:
 def _step_schema(name: str, params: dict, required: list) -> dict:
     props = {}
     for key, spec in (params or {}).items():
-        spec = {k: v for k, v in spec.items() if k in ("type", "enum", "items", "properties", "required", "anyOf")}
+        spec = schemas.argument(spec)
         if isinstance(spec.get("enum"), list):
             spec["enum"] = [v for v in spec["enum"] if v != ""] or spec["enum"]
         spec = spec or {"type": "string"}
@@ -124,7 +126,12 @@ def _step_schema(name: str, params: dict, required: list) -> dict:
 
 
 def schema(tools: list, controls=tuple(CONTROL)) -> dict:
-    variants = [_step_schema(t.name, t.params, t.required) for t in tools]
+    variants = []
+    for t in tools:
+        try:
+            variants.append(_step_schema(t.name, t.params, t.required))
+        except Exception:  # noqa: BLE001 - one malformed tool is left out; the others still plan
+            log.exception("planner: %s left out, its arguments can't be described", t.name)
     variants += [_step_schema(n, *CONTROL[n]) for n in controls]
     return {"type": "object", "properties": {
         "parts": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": MAX_STEPS},
@@ -364,6 +371,7 @@ def plan(request: str, tools: list, background: str, results: list[str], problem
         user += problem + "\n"
     user += f"Request: {request}"
     names = {t.name for t in tools} | set(controls)
+    unknown: list[str] = []
     data = _plan_in_cloud(tools, controls, user)
     if data is None:  # the schema that holds every tool is for local models only
         data = model.json_call([{"role": "system", "content": _prompt(tools)}, {"role": "user", "content": user}],
@@ -371,6 +379,7 @@ def plan(request: str, tools: list, background: str, results: list[str], problem
     steps = []
     for item in data.get("steps") or []:
         if not isinstance(item, dict) or item.get("tool") not in names:
+            unknown.append(str(item.get("tool") if isinstance(item, dict) else item)[:40])
             continue
         step = (item["tool"], _clean(item.get("args")))
         if _spilled(step[1]):
@@ -386,7 +395,8 @@ def plan(request: str, tools: list, background: str, results: list[str], problem
         step = (step[0], _as_said(*step, request))
         if not steps or steps[-1] != step:  # the same step twice in a row is a stutter
             steps.append(step)
-    return {"parts": [str(p).strip() for p in data.get("parts") or [] if str(p).strip()], "steps": steps[:MAX_STEPS]}
+    return {"parts": [str(p).strip() for p in data.get("parts") or [] if str(p).strip()], "steps": steps[:MAX_STEPS],
+            "unknown": unknown}
 
 
 def _plan_in_cloud(tools: list, controls: tuple, user: str) -> dict | None:
@@ -463,6 +473,8 @@ class Run:
         self.parts: list[str] = []
         self.counted = False                    # the parts of the request were compared with what was done
         self.dropped = False                    # a planned step was turned down and nothing took its place
+        self.lost = False                       # the planner named tools that don't exist and planned nothing else
+        self.on_screen = False                  # what no tool could do was handed to the screen agent
 
     # ---- steps as rows
     def add(self, steps: list) -> None:
@@ -620,6 +632,8 @@ def _carry_out(job: Run, tools: list, by_name: dict, background: str) -> tuple[b
         step = job.pending()
         if step is None:
             if job.rounds >= MAX_ROUNDS or job.actions >= MAX_ACTIONS:
+                if _try_on_screen(job, by_name):
+                    continue
                 break
             if job.rounds or job.outcomes:
                 if not problem and not rest:
@@ -632,6 +646,8 @@ def _carry_out(job: Run, tools: list, by_name: dict, background: str) -> tuple[b
                     checked = True
                     problem = _screen_says(job)
                 if not problem and not rest:
+                    if _try_on_screen(job, by_name):
+                        continue
                     break
             if job.progress is not None:
                 job.progress.stage("thinking", "Planning" if not job.rounds else "Planning the next step")
@@ -639,7 +655,9 @@ def _carry_out(job: Run, tools: list, by_name: dict, background: str) -> tuple[b
             # A small model repeats its plan when it is only told not to, so what must not come again is left
             # out of the schema: look-ups that are done, and a tool that was just turned down.
             known = {o["tool"] for o in job.outcomes if o["ok"] and _is_read(o)} - LOOKS - {t.name for t in tools if t.reads}
-            offered = [t for t in tools if t.name not in known | refused]
+            # A tool that turned out not to be there (service signed out, app gone) makes room for the others.
+            gone = {o["tool"] for o in job.outcomes if not o["ok"] and _GONE.search(say.why(o["result"]) or "")}
+            offered = [t for t in tools if t.name not in known | refused | gone]
             offered = [_without_action(t, "create") if t.name == "note" and no_new_note else t for t in offered]
             made = plan(rest or job.request, offered, background, job.results, problem, controls)
             problem = rest = ""
@@ -654,6 +672,12 @@ def _carry_out(job: Run, tools: list, by_name: dict, background: str) -> tuple[b
                 garbled += 1
                 problem = f"Your last plan had a broken value for {made['garbled']}. Give each argument a short, plain value."
                 continue
+            job.lost = bool(made.get("unknown") or job.lost) and not made["steps"]  # no clicking around on such a plan
+            if made.get("unknown") and not made["steps"]:
+                if garbled < 2:
+                    garbled += 1
+                    problem = f"There is no tool called {made['unknown'][0]}. Use only the tools listed."
+                    continue
             parts = parts or made["parts"]
             asked = _parts_of(job.request)  # the model's own list counts only when there clearly are several
             job.parts = max(parts, asked, key=len) if len(asked) > 1 else asked
@@ -683,6 +707,8 @@ def _carry_out(job: Run, tools: list, by_name: dict, background: str) -> tuple[b
             E._event(job.id, "plan", {"round": job.rounds, "parts": made["parts"], "steps": steps})
             log.info("task %d plan %d: %s", job.id, job.rounds, E._compact(steps, 400))
             if not steps:
+                if _try_on_screen(job, by_name):
+                    continue
                 break
             steps, own = scenes.expand(steps)
             if own:  # a scene brings its own tools; noted with the task, so a yes given later still finds them
@@ -741,6 +767,47 @@ def _carry_out(job: Run, tools: list, by_name: dict, background: str) -> tuple[b
     return _finish(job)
 
 
+# Where a failed tool leaves something a person would now do by hand on the screen.
+_BY_HAND = {"apps", "games", "steam", "screen", "web"}
+_GONE = re.compile(r"\bnot available\b.{0,20}\b(on this pc|right now)\b|\bneeds sign-?in\b|\bnot connected\b", re.I)
+_IN_A_MENU = re.compile(r"\b(menus?|settings?|options?|controls?|bindings?|graphics|resolution|quality|v-?sync|subtitles?|"
+                        r"language|brightness|sensitivity|click|button|screen)\b", re.I)
+
+
+def _try_on_screen(job: Run, by_name: dict) -> bool:
+    """Before giving up: hand what is still open to the screen agent, which takes screenshots and uses mouse and keyboard.
+    Once per task, and never around a no, an approval, or while a game is being played."""
+    if job.on_screen or job.lost or "screen_task" not in by_name or job.dropped or job.actions >= MAX_ACTIONS \
+            or not E._asks_for_change(job.request) or E._QUESTION.match(job.request):
+        return False
+    if any(final(o["result"]) for o in job.outcomes) or any(o["tool"] == "screen_task" for o in job.outcomes):
+        return False
+    if any(asked.search(job.request) for name, asked in _ONLY_IF_ASKED.items()
+           if by_name.get(name) and by_name[name].permission == "sensitive"):
+        return False
+    failed = [o for o in job.outcomes if not o["ok"] and not _covered(job, o)]
+    good = [o for o in job.outcomes if o["ok"] and not _is_read(o)]
+    failed = [o for o in failed if not any(g["tool"] == o["tool"] for g in good)]
+    for o in failed:
+        t = by_name.get(o["tool"])
+        if t is None or t.needs_approval(o["args"]):
+            return False
+        missing = o["result"].get("unsupported") or _GONE.search(say.why(o["result"]) or "")
+        if t.domain not in _BY_HAND | ({"audio", "display", "system"} if missing else set()):
+            return False
+    if not failed and (good or job.reply and not _CANNOT.match(job.reply)):
+        return False
+    if state.snapshot().get("running_game") and not _IN_A_MENU.search(job.request):
+        return False  # clicking around in a running game would be playing it
+    goal = job.request
+    if good:
+        goal += " (already done, leave it: " + "; ".join(say.done(o["tool"], o["args"], o["result"]) for o in good)[:300] + ")"
+    log.info("task %d: no tool did it, trying it on the screen: %s", job.id, goal[:200])
+    job.on_screen, job.reply = True, ""
+    job.add([("screen_task", {"goal": goal})])
+    return True
+
+
 def _from_scene(task_id: int, name: str):
     """The tool, when a scene that runs in this task uses it."""
     from voicepilot import capabilities
@@ -765,7 +832,8 @@ def _repair(job: Run) -> str:
     last = bad[-1]
     return (f"{last['tool']}({E._compact(last['args'], 120)}) failed: {say.why(last['result']) or 'nothing changed'}. "
             "Plan only what is still missing. Do it another way if a tool really offers one, with other arguments or "
-            "another tool; otherwise use answer to say in a few words that it didn't work and why. "
+            "another tool, or screen_task to do it on the screen; otherwise use answer to say in a few words that it didn't "
+            "work and why. "
             "Never repeat what is done, and never do something the user did not ask for instead.")
 
 
@@ -853,7 +921,7 @@ _CANNOT = re.compile(r"\W*(?:(?:i'?m )?sorry\W+(?:but )?)?i(?: can'?t| cannot| c
 
 
 # "set the volume to 40 and tell me which output is in use": a question after an action still wants its answer
-_ALSO_TELL = re.compile(r"\b(?:and|then|,)\s+(?:(?:also|then|please)\s+)*(?:tell me|let me know|say|what|which|who|how (?:many|much|long|"
+_ALSO_TELL = re.compile(r"\b(?:and|then|,)\s+(?:(?:also|then|please)\s+)*(?:tell me|let me know|say|check|look up|read|see|what|which|who|how (?:many|much|long|"
                         r"big|full)|when|where|is|are|do i|does)\b", re.I)
 
 
@@ -895,8 +963,10 @@ def _finish(job: Run) -> tuple[bool, str]:
 
 
 def _covered(job: Run, failed: dict) -> bool:
-    """A screen step that failed on the way to one that worked."""
+    """A step that failed on the way to one that worked."""
     after = job.outcomes[job.outcomes.index(failed) + 1:]
+    if job.on_screen and any(o["ok"] and o["tool"] == "screen_task" for o in after):
+        return True
     return failed["tool"] in SCREEN | LOOKS and any(o["ok"] and o["tool"] in SCREEN | {"game_setting"} for o in after)
 
 

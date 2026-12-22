@@ -48,6 +48,12 @@ _APP_ALIASES = {
     "steam": "Steam",
     "firefox": "Firefox",
     "spotify": "Spotify",
+    "settings": "System Settings",
+    "pc settings": "System Settings",
+    "computer settings": "System Settings",
+    "files": "Dolphin",
+    "file manager": "Dolphin",
+    "file explorer": "Dolphin",
 }
 _SKIP_DESKTOP = ("NoDisplay=true", "Hidden=true")
 _KWIN_CALLS = 0
@@ -399,9 +405,12 @@ def installed_apps() -> list[dict]:
 
 
 def resolve_app(said: str) -> dict | None:
-    query = _APP_ALIASES.get(_norm(said), said).strip()
-    if not query:
+    if not said.strip():
         return None
+    exact = next((a for a in installed_apps() if _norm(a["name"]) == _norm(said)), None)
+    if exact is not None:  # on GNOME there is an app called just "Settings" or "Files"
+        return exact
+    query = _APP_ALIASES.get(_norm(said), said).strip()
     q = _norm(query)
     best = None
     best_score = 0.0
@@ -416,8 +425,10 @@ def resolve_app(said: str) -> dict | None:
             difflib.SequenceMatcher(None, q, name).ratio(),
             difflib.SequenceMatcher(None, q, desktop_id).ratio(),
         )
-        if q == name or q in name or name in q:
+        if q == name or re.search(rf"\b{re.escape(q)}\b", name) or re.search(rf"\b{re.escape(name)}\b", q):
             score += 0.5
+        elif q in name or name in q:  # only part of a word: "settings" is System Settings before KDebugSettings
+            score = max(score + 0.1, 0.56)
         elif q in (app.get("kinds") or []):  # "calculator", "terminal": said by what it is, not by its name
             score = max(score, 0.56)
         if score > best_score:

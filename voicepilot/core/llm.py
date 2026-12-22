@@ -226,6 +226,25 @@ def vision_model() -> str:
     return str(cfg.get("vision_model") or "qwen3.5:4b")
 
 
+_sees: dict[str, bool] = {}
+
+
+def can_see(model: str) -> bool:
+    """Whether Ollama says this model takes pictures."""
+    if model not in _sees:
+        import json as _json
+        import urllib.request as _url
+
+        request = _url.Request(config.load()["ollama_url"].rstrip("/") + "/api/show", _json.dumps({"model": model}).encode(),
+                               {"Content-Type": "application/json"})
+        try:
+            with _url.urlopen(request, timeout=3) as response:
+                _sees[model] = "vision" in (_json.load(response).get("capabilities") or [])
+        except Exception:  # noqa: BLE001 - not known now: ask again next time
+            return False
+    return _sees[model]
+
+
 def installed_models() -> list[str]:
     import json as _json
     import urllib.request as _url

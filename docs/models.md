@@ -72,7 +72,7 @@ python -m voicepilot.cli cloud set monthly_limit_usd 5
 python -m voicepilot.cli cloud set send_screenshots off
 ```
 
-You can also do this in the panel, under Settings. Pick a provider, then paste a key or press "Sign in with ChatGPT", which shows the link and code.
+You can also do this in the panel, under Settings. Pick a provider, then paste a key or press "Sign in", which shows the link and code.
 
 The `cloud` config block holds the same settings:
 

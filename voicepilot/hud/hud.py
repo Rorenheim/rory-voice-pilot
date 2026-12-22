@@ -166,6 +166,8 @@ class Pill(Gtk.Window):
         self.t0 = time.monotonic()
         self.stage_at = self.t0
         self.appear = 0.0          # 0 = a dot, 1 = full pill
+        self.rect_path = ""        # where the pill's place on screen is written, so Rory doesn't read or click itself
+        self.rect_told: list | None = None
         self.leaving = False
         self.width_now = float(PILL_H)
         self.width_target = float(MIN_W)
@@ -422,7 +424,28 @@ class Pill(Gtk.Window):
                 or self._note_moving(now)
                 or (self.note_appear < 1 if self.note is not None else self.note_appear > 0))
 
+    def tell_rect(self, shown: bool) -> None:
+        """The pill's place as fractions of the screen [left, top, right, bottom], for perceive/screen.py."""
+        rect = None
+        if shown and self.offset:
+            width, height = max(1, self.get_allocated_width()), max(1, self.geo_h)
+            half = max(self.width_now, self.width_target, PILL_H) / 2 + 6
+            left, top = self.offset
+            rect = [round(v, 3) for v in ((left + (WIDTH / 2 - half) * self.scale) / width, top / height,
+                                          (left + (WIDTH / 2 + half) * self.scale) / width,
+                                          (top + HEIGHT * self.scale) / height)]
+        if rect == self.rect_told or not self.rect_path:
+            return
+        self.rect_told = rect
+        try:
+            with open(self.rect_path + ".new", "w", encoding="utf-8") as handle:
+                json.dump({"pid": os.getpid(), "rect": rect}, handle)
+            os.replace(self.rect_path + ".new", self.rect_path)
+        except OSError:
+            pass
+
     def _tick(self) -> bool:
+        self.tell_rect(self.pill_on or self.appear > 0)
         now = time.monotonic()
         step = min(0.05, max(0.001, now - self.tick_at))
         self.tick_at = now
@@ -451,6 +474,7 @@ class Pill(Gtk.Window):
         self.queue_draw()
         if not self.pill_on and self.appear <= 0 and self.note is None and self.note_appear <= 0:
             self.hide()
+            self.tell_rect(False)
             self.tick_source = 0
             return False
         if not self.pill_on and self.appear <= 0 and self.note is not None \
@@ -736,6 +760,7 @@ def main(argv: list[str]) -> int:
         print("usage: hud.py SOCKET [--gamescope]", file=sys.stderr)
         return 2
     pill = Pill(gamescope="--gamescope" in argv)
+    pill.rect_path = argv[1] + ".rect"
     server = Server(argv[1], pill)
     owner = int(os.environ.get("RORY_HUD_OWNER") or 0)
 

@@ -890,13 +890,22 @@ def install() -> None:
                 CAPS[t.name] = t
 
 
+def usable(t: Tool) -> bool:
+    """Whether the tool can run right now. A service that is signed out or gone takes only its own tools away."""
+    try:
+        return t.available is None or bool(t.available())
+    except Exception:  # noqa: BLE001 - it can't even say so
+        log.exception("tool %s: its availability check failed, leaving it out", t.name)
+        return False
+
+
 def for_groups(groups: list[str]) -> list[Tool]:
-    """The capability tools of these groups plus the core, in a stable order."""
+    """The capability tools of these groups plus the core that can be used now, in a stable order."""
     registry.load()
     names = [n for n, t in CAPS.items() if t.domain in groups]
     out = []
     for n in CORE + names:
         t = CAPS.get(n)
-        if t is not None and t not in out and t.permission != "blocked":
+        if t is not None and t not in out and t.permission != "blocked" and usable(t):
             out.append(t)
     return out

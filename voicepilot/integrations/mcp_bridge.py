@@ -372,11 +372,12 @@ def _local_runner(module, name: str):
 
 
 def _register(server: str, domain: str, listed: list, permission, runner, describe=None, available=None) -> None:
+    from voicepilot.agent import schemas
     from voicepilot.agent.tools import Tool, add
 
-    for t in listed:
+    def one(t) -> None:
         schema = t.input_schema or {}
-        props = schema.get("properties") or {}
+        props = schemas.inline(schema.get("properties") or {}, schema)  # the definitions don't travel with a tool
         for prop in props.values():  # keep the schema small for the model
             prop.pop("title", None)
         allowed = permission(t)
@@ -384,6 +385,12 @@ def _register(server: str, domain: str, listed: list, permission, runner, descri
         add(Tool(name=f"{server}_{t.name}", domain=domain, description=describe(text, props) if describe else text,
                  run=runner(t.name, allowed), params=props, required=list(schema.get("required") or []),
                  permission=allowed, verify=_verify if allowed != "read" else None, available=available))
+
+    for t in listed:
+        try:
+            one(t)
+        except Exception:  # noqa: BLE001 - one odd tool must not take the server's others down
+            log.exception("tools: %s_%s left out", server, getattr(t, "name", "?"))
 
 
 def _register_own() -> None:

@@ -72,7 +72,7 @@ Your own tools appear under "plugins" on your PC ([write-a-tool.md](write-a-tool
 | `screen_task` | changes | Work out a task on screen by looking and using mouse and keyboard, step by step. Use when no other tool fits. |
 | `ui_click` | looks | Click something on screen with the mouse: a button, link, banner option, close button, menu item or field. target = its visible text (e.g. a button's label), '#<n>' from ui_look, or a short description for an icon ('the X in the top right of the popup'). expect = text that should appear after the click, if you know it. It looks again afterwards and reports whether the screen changed; if nothing changed it tries the next match. |
 | `ui_key` | looks | Press keys on whatever has focus: 'enter', 'esc', 'tab', 'ctrl+l', 'down x3'. Looks again afterwards and reports whether the screen changed. |
-| `ui_look` | looks | Look at the screen now: the focused window and the visible text elements, each with a number and its position (x, y from 0 to 1000). Use before ui_click when you need to see the screen. |
+| `ui_look` | looks | Take a screenshot and look at it: what is on the screen now, what it says, or whether something is visible. question = what to find out, in words. Also returns the focused window and the visible text elements, each with a number and its position (x, y from 0 to 1000). |
 | `ui_scroll` | looks | Scroll the focused window. direction = up or down; amount = notches (default 5). |
 | `ui_type` | looks | Type text into a field on screen. field = the field's visible label or placeholder to click first (empty = whatever has focus). mode = type, or replace, clear or delete_word (the last word) in that field. submit=true presses Enter afterwards. |
 

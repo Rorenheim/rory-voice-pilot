@@ -2,10 +2,9 @@
 
 Each turn it observes, decides one action, acts, and checks the result:
   observe  screenshot -> OCR (numbered text items with positions), the open windows and which
-           one is focused, the Steam page if Big Picture is up. On the desktop (GPU free, no game)
-           the screenshot itself also goes to the vision model, so icons and layout are visible.
-           In a game the warm 4B text model decides from the text, and the vision model is called
-           for a single turn only when text isn't enough (icon menus, nothing changing).
+           one is focused, the Steam page if Big Picture is up. The screenshot itself goes to the
+           vision model every turn, so icons and layout are visible. Without a vision model the
+           text model decides from the text alone.
   act      click a text item or (when seeing) a point, keys and shortcuts (ctrl+l, alt+tab),
            controller buttons, typing, scrolling, opening an app or a URL.
   explore  when stuck or about to give up, it searches the web for how-to steps once and keeps
@@ -229,7 +228,7 @@ class Observation:
         screen.save(path)
         with Image.open(path) as img:
             img.load()
-            self.image = img.convert("RGB")
+            self.image = screen.without_pill(img.convert("RGB"))
         try:
             os.remove(path)
         except OSError:
@@ -283,7 +282,7 @@ def _decide(obs: Observation, prompt: str, see: bool, use_gpu: bool) -> dict:
     message = {"role": "user", "content": prompt}
     if see:
         message["images"] = [obs.png_b64()]
-        model = llm.vision_model()
+        model = _eyes()
         kwargs = dict(keep_alive="2m", num_ctx=8192, num_predict=220)
     else:
         model = llm.action_model()
@@ -294,6 +293,14 @@ def _decide(obs: Observation, prompt: str, see: bool, use_gpu: bool) -> dict:
     except Exception:  # noqa: BLE001
         log.exception("agent: model call failed")
         return {}
+
+
+def _eyes() -> str:
+    """The model that looks at the screen: the one already planning this task if it can see, so nothing is swapped."""
+    from voicepilot.agent import model as planner
+
+    current = planner.current()
+    return current if llm.can_see(current) else llm.vision_model()
 
 
 def _vision_ok(use_gpu: bool) -> bool:
@@ -320,6 +327,18 @@ def _lookup_hints(topic: str) -> tuple[str, bool]:
     return hint, True
 
 
+def _about_steam(request: str) -> bool:
+    """"Settings" means Steam's only if Steam is named or in front; otherwise the screen decides what is meant."""
+    if re.search(r"\b(steam|big picture|game mode)\b", request, re.I) or screen.session() == "gamescope":
+        return True
+    try:
+        from voicepilot.integrations import input_tools
+
+        return str((input_tools.focused_window() or {}).get("cls") or "").lower().startswith("steam")
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def run(goal: str, game: dict | None, use_gpu: bool, pause_first: bool = False, hints: str = "",
         request: str = "", done: list[str] | None = None, researched: bool = False) -> tuple[bool, str]:
     """Reach goal on screen. request = the user's whole request; done = earlier steps of it."""
@@ -340,7 +359,7 @@ def run(goal: str, game: dict | None, use_gpu: bool, pause_first: bool = False, 
 
         steamish = steam_settings.looks_like_setting(blob) or steam_settings.match_request(blob) \
             or steamui.settings_tab(blob) or bool(_STEAM_NAV.search(blob))
-        if steamdom.available() and steamish:
+        if steamish and _about_steam(blob) and steamdom.available():
             if (steam_settings.looks_like_setting(goal) or steam_settings.match_request(goal)) and re.search(
                     r"\b(change|set|turn|enable|disable|switch|pick|choose|select|toggle|asked|instead)\b",
                     goal, re.I):
@@ -348,7 +367,7 @@ def run(goal: str, game: dict | None, use_gpu: bool, pause_first: bool = False, 
             return steam_agent.run(goal, use_gpu, steps_hint=hints)
     except Exception:  # noqa: BLE001
         log.exception("agent: steam fallback failed")
-    see_always = False                               # OCR text first; vision only when text is missing
+    see_always = _vision_ok(use_gpu)                 # the model sees every screenshot; the text on it is a help
     in_game = not use_gpu
     if in_game and config.load().get("vision_gpu_in_game", True):
         use_gpu = True                               # the game sits in a menu; model unloads after
@@ -358,7 +377,8 @@ def run(goal: str, game: dict | None, use_gpu: bool, pause_first: bool = False, 
         return _loop(goal, game, use_gpu, pause_first, hints, request, done, researched, see_always, web_notes)
     finally:
         devices.release_pad()
-        llm.unload(llm.vision_model())               # vision is only for unreadable screens
+        if in_game:                                  # give the memory back to the game
+            llm.unload(llm.vision_model())
 
 
 def _loop(goal, game, use_gpu, pause_first, hints, request, done, researched, see_always, web_notes):

@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import copy
 import json
 import logging
+import re
+import urllib.error
 import urllib.request
 
 from voicepilot.core import config, llm
@@ -37,11 +40,56 @@ def _gpu() -> bool:
         return True
 
 
+class ModelError(RuntimeError):
+    """The local model's server refused a request; the text says why."""
+
+
+def _refused(error: urllib.error.HTTPError, name: str) -> ModelError:
+    try:
+        text = error.read().decode("utf-8", "replace")
+        why = str(json.loads(text).get("error") or text)
+    except (ValueError, OSError, AttributeError):
+        why = ""
+    log.warning("ollama refused %s: %s %s", name, error.code, why[:600])
+    if error.code == 404:
+        return ModelError(f"the local model {name} isn't installed. Pick another one in Settings, or run: ollama pull {name}")
+    return ModelError(f"the local model didn't accept the request ({' '.join(why.split())[:300] or error.code})")
+
+
 def _post(body: dict, timeout: float) -> dict:
     url = config.load()["ollama_url"].rstrip("/") + "/api/chat"
     request = urllib.request.Request(url, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(request, timeout=timeout) as response:
-        return json.load(response)
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            return json.load(response)
+    except urllib.error.HTTPError as error:
+        refused = _refused(error, body["model"])
+        if error.code != 400 or not isinstance(body.get("format"), dict):
+            raise refused from error
+    # A schema it can't turn into a grammar. Leave out the one choice it names and ask again; if it names none,
+    # plain JSON still answers, and the callers check what comes back.
+    smaller = _without_refused(body["format"], str(refused))
+    return _post({**body, "format": smaller or "json"}, timeout)
+
+
+def _without_refused(schema: dict, why: str) -> dict | None:
+    """The schema minus the "anyOf" choice (one tool, for the planner) that the error points to."""
+    found = re.search(r"#((?:/[^/\s:]+)*?)/anyOf/(\d+)", why)
+    if not found:
+        return None
+    schema = copy.deepcopy(schema)
+    at = schema
+    try:
+        for key in found.group(1).split("/")[1:]:
+            at = at[int(key)] if isinstance(at, list) else at[key]
+        gone = at["anyOf"].pop(int(found.group(2)))
+    except (KeyError, IndexError, TypeError, ValueError):
+        return None
+    if not at["anyOf"]:
+        return None
+    log.warning("left out of this plan, its schema was refused: %s",
+                ((gone.get("properties") or {}).get("tool") or {}).get("enum") or "one choice")
+    return schema
 
 
 def chat(messages: list[dict], tools: list[dict] | None = None, schema: dict | None = None,

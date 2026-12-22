@@ -92,8 +92,8 @@ class Devices:
                 try:
                     self._keyboard()
                     self._pointer()
-                except OSError:
-                    log.exception("could not create virtual keyboard or pointer")
+                except Exception as error:  # noqa: BLE001 - UInputError is no OSError; made on first use instead
+                    log.warning("no virtual keyboard or pointer yet, trying again when one is needed: %s", error)
         if live_session.session() == "gamescope":
             if gamescope_input.start(timeout=3.0):
                 log.info("gamescope libei input ready")

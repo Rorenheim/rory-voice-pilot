@@ -125,3 +125,21 @@ def save_preview(path: str) -> str:
 def file_b64(path: str) -> str:
     with open(path, "rb") as handle:
         return base64.b64encode(handle.read()).decode("ascii")
+
+
+def without_pill(image):
+    """The screenshot with Rory's own pill blacked out. It names the target of the step ("Clicking Sound"), so it would be
+    the first thing found, and clicked, and its animation would count as a change on screen."""
+    import json
+
+    path = os.path.join(config.RUNTIME_DIR, "rory-hud.sock.rect")
+    try:
+        with open(path, encoding="utf-8") as handle:
+            told = json.load(handle)
+        os.kill(int(told["pid"]), 0)
+        left, top, right, bottom = (float(v) for v in told["rect"])
+    except (OSError, ValueError, TypeError, KeyError):
+        return image  # no pill on screen
+    w, h = image.size
+    image.paste((0, 0, 0), (int(left * w), int(top * h), int(right * w), int(bottom * h)))
+    return image

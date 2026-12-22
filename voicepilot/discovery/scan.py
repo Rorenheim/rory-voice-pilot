@@ -197,9 +197,9 @@ def scan_tools() -> dict:
         else:
             _cap("steam/client", "steam", "supported", "Steam's debugger is reachable")
     for t in tools.TOOLS.values():
-        if t.domain not in ("steam", "gamescope"):
+        if t.domain not in ("steam", "gamescope") or getattr(t, "cap", False):
             continue
-        short = t.name.split("_", 1)[1]
+        short = t.name.split("_", 1)[-1]
         if t.domain == "steam":
             exists = steam_ok.get(short)
             if exists is False:
@@ -214,7 +214,11 @@ def scan_tools() -> dict:
             detail = "works in Game Mode only" if installed else "gamescope is not installed"
         if t.permission == "read" and t.domain == "steam" and steam_ok and short in ("get_downloads", "list_games",
                                                                                      "list_install_folders"):
-            res = t.run(**({"which": "installed", "limit": 1} if short == "list_games" else {}))
+            try:
+                res = t.run(**({"which": "installed", "limit": 1} if short == "list_games" else {}))
+            except Exception:  # noqa: BLE001 - this one tool is limited, the scan goes on
+                log.exception("discovery: %s failed", t.name)
+                res = {}
             status = "supported" if res.get("ok") else "limited"
         _cap(f"{t.domain}/{short}", t.domain, status, detail)
         out[t.domain][short] = status
@@ -268,21 +272,31 @@ def games_changed() -> bool:
 
 # ---------------------------------------------------------------- entry points
 
+def _part(scan, otherwise):
+    """One part of the scan; if it breaks, the others still count."""
+    try:
+        return scan()
+    except Exception:  # noqa: BLE001
+        log.exception("discovery: %s failed", scan.__name__)
+        return otherwise
+
+
 def initialize() -> dict:
     """The full first-run scan."""
     started = time.monotonic()
-    system = scan_system()
-    games = refresh_games()
-    found = scan_tools()
+    system = _part(scan_system, {})
+    games = _part(refresh_games, {})
+    found = _part(scan_tools, {})
+    steam = found.get("steam") or {}
     _fact("initialized", time.time(), "discovery")
     load_index(force=True)
     summary = {
-        "distro": system["distro"], "kernel": system["kernel"],
-        "gpu": ", ".join(g["name"] for g in system["gpus"] if g["name"]) or "unknown",
-        "audio": system["audio_server"], "controllers": system["controllers"], "session": system["session"],
-        "games": games["games"],
-        "steam_tools": {s: sum(1 for v in found["steam"].values() if v == s) for s in set(found["steam"].values())},
-        "gamescope_tools": len(found["gamescope"]),
+        "distro": system.get("distro", "unknown"), "kernel": system.get("kernel", "unknown"),
+        "gpu": ", ".join(g["name"] for g in system.get("gpus") or [] if g["name"]) or "unknown",
+        "audio": system.get("audio_server"), "controllers": system.get("controllers"), "session": system.get("session"),
+        "games": games.get("games", 0),
+        "steam_tools": {s: sum(1 for v in steam.values() if v == s) for s in set(steam.values())},
+        "gamescope_tools": len(found.get("gamescope") or {}),
         "seconds": round(time.monotonic() - started, 1),
     }
     log.info("discovery: %s", summary)
