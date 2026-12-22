@@ -72,6 +72,62 @@ class Window(unittest.TestCase):
             self.assertFalse(recovery.meant_for_rory("open Steam"))
 
 
+class SpokenYes(unittest.TestCase):
+    """From the words the microphone heard to the action that waits for the user's OK."""
+    WAITING = {"task_id": 7, "kind": "approval", "request": "message Kim", "question": "Send 'hi' to Kim?"}
+
+    def said(self, words, answers=False, waiting=WAITING):
+        pilot = object.__new__(daemon.Pilot)
+        pilot._help, pilot._help_listen, pilot._retries = None, False, 0
+        trace = {"source": "followup"}
+        with mock.patch.object(engine, "pending_approval", lambda: waiting), mock.patch.object(engine, "drop_waiting") as drop, \
+                mock.patch.object(engine, "run", return_value=(True, "new request")) as run, mock.patch.object(engine, "recent", return_value=[]), \
+                mock.patch.object(entry, "warm"), mock.patch.object(entry, "speak") as speak, \
+                mock.patch.object(entry, "resume", return_value=(True, "Sent.")) as resume, \
+                mock.patch.object(daemon.stt, "hear", return_value=(words, {})), mock.patch.object(daemon.stt, "second_opinion", return_value=None), \
+                mock.patch.object(daemon.request_log, "keep_audio"), mock.patch("voicepilot.notes.voice.handle", lambda t: None), \
+                mock.patch("voicepilot.skills.watch.match", lambda t: None), \
+                mock.patch("voicepilot.core.llm.json_call", return_value={"answers": answers}):
+            pilot._from_audio(types.SimpleNamespace(token=mock.Mock()), trace, mock.Mock(), "/nonexistent.wav", False, False)
+        return resume, drop, run, speak, trace
+
+    def test_every_yes_does_it(self):
+        for words in ("Yes.", "Yeah.", "Okay.", "Yes, you can do that.", "You can send it.", "Sure, go ahead.", "Yes please.", "That's fine."):
+            resume, drop, _run, _speak, _trace = self.said(words)
+            self.assertEqual(resume.call_args.args[:2], (7, True), words)
+            drop.assert_not_called()
+
+    def test_every_no_leaves_it(self):
+        for words in ("No.", "Nope.", "No, don't."):
+            resume, *_rest = self.said(words)
+            self.assertEqual(resume.call_args.args[:2], (7, False), words)
+
+    def test_a_new_wish_never_approves(self):
+        for words in ("Okay, open the browser.", "Right click the icon."):
+            resume, drop, run, _speak, _trace = self.said(words)
+            resume.assert_not_called()
+            drop.assert_called_once_with(7)
+            run.assert_called_once()
+
+    def test_what_was_not_understood_is_asked_again(self):
+        resume, drop, _run, speak, trace = self.said("Thank you.")
+        resume.assert_not_called()
+        drop.assert_not_called()
+        self.assertEqual(speak.call_args.args[0], "Sorry, was that a yes or a no?")
+        self.assertTrue(trace["listen_again"])
+
+    def test_a_yes_to_nothing_is_still_filler(self):
+        resume, *_rest, trace = self.said("Yes.", waiting=None)
+        resume.assert_not_called()
+        self.assertTrue(trace["quiet"])
+
+    def test_words_for_a_friend_are_no_question_to_rory(self):
+        from voicepilot.agent import conversation
+
+        self.assertFalse(conversation.about_rory('Send a message to Kim, say "How are you doing?"'))
+        self.assertTrue(conversation.about_rory("why did you do that?"))
+
+
 class Asking(unittest.TestCase):
     def finish(self, waiting, source="wake", result="Which one?", ok=True):
         """One task that ends like this, run through the real task manager and the daemon's real finish hook."""

@@ -141,6 +141,14 @@ class StepsTests(unittest.TestCase):
                            [step("note", action="create", title="Beta", text="Friday")], parts=("read the mail", "save a note"))
         self.assertIn("Friday", str(w.notes))
 
+    def test_asking_for_leave_in_an_answer_asks_nobody(self):
+        """A model that copies "May I send...?" from an earlier turn: the step is planned, and Rory asks for real."""
+        w, _ok, reply = self.go("send Alex a message saying hi", [step("answer", text="May I send a message? (Alex, hi)")],
+                                [step("steam_message", friend="Alex", text="hi")])
+        self.assertTrue(self.waiting)
+        self.assertEqual(reply, "Send 'hi' to Alex?")
+        self.assertNotIn("steam_send_message", [c[0] for c in w.calls])
+
     def test_saying_it_is_done_does_not_do_it(self):
         w, ok, reply = self.go("uh take a note, buy batteries", [step("answer", text="I've created the note.")],
                                [step("note", action="create", text="buy batteries")])

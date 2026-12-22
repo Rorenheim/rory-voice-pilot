@@ -80,8 +80,15 @@ def begin() -> None:
 def record(trace: dict) -> None:
     """One finished request: what the user said, what Rory did and replied."""
     text = str(trace.get("text") or "").strip()
-    if not text:
+    asked = _asked_for_ok(trace.get("task_id")) if trace.get("ok") else ""
+    if not text:  # the answer came from the panel: the turn that asked now has its result
+        with _lock:
+            for turn in _thread.turns:
+                if trace.get("task_id") and turn.get("task_id") == trace.get("task_id"):
+                    turn.update(rory=str(trace.get("result") or "")[:240], ok=bool(trace.get("ok")))
         return
+    if asked:  # a model that reads the question itself repeats it instead of doing the step
+        trace = {**trace, "result": "(not done yet: waiting for the user's yes)"}
     turn = {"user": text, "rory": str(trace.get("result") or "")[:240], "ok": bool(trace.get("ok")),
             "route": trace.get("route"), "task_id": trace.get("task_id"),
             "resolved": trace.get("resolved") or ""}
@@ -93,6 +100,18 @@ def record(trace: dict) -> None:
         _thread.busy = False
         _thread.last = time.monotonic()
         _update_focus(turn, tools)
+
+
+def _asked_for_ok(task_id) -> bool:
+    if not task_id:
+        return False
+    try:
+        from voicepilot.agent import engine
+
+        waiting = engine.pending_approval()
+        return bool(waiting and waiting["task_id"] == task_id and waiting.get("kind") != "question")
+    except Exception:  # noqa: BLE001 - the thread is a hint
+        return False
 
 
 def _task_tools(task_id) -> list[str]:
@@ -281,7 +300,11 @@ _ABOUT_ME = re.compile(r"\b(why|what|how|when|did|were|was)\b[^.?!]{0,40}\b(you|
                        r"\b(you|rory)\b[^.?!]{0,20}\b(just|did|do|doing|done|said|opened|closed)\b", re.I)
 
 
+_QUOTED = re.compile(r"[\"“]|\b(?:say|saying|says|tell|write|type|send|message|reply|ask|search|google|note)\b", re.I)
+
+
 def about_rory(text: str) -> bool:
+    text = _QUOTED.split(text or "", maxsplit=1)[0]  # "say how are you doing?" asks a friend, not Rory
     return bool(_ABOUT_ME.search(text or "")) and bool(re.search(r"\?|^\W*(why|what|how|did|were)\b", text or "",
                                                                    re.I))
 

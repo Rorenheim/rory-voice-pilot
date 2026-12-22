@@ -73,7 +73,12 @@ def _continue(task_id: int, request: str, task, progress, trace: dict) -> tuple[
 
 
 _YES = re.compile(r"^\W*(yes|yeah|yep|yup|sure|ok(ay)?|do it|go ahead|confirm(ed)?|approve[ds]?|allow(ed)?|send it|"
-                  r"of course|please do|correct|right)\b", re.I)
+                  r"of course|please|correct|right|absolutely|definitely|certainly|fine|granted|permission granted|"
+                  r"(?:that'?s|sounds) (?:fine|good|right|ok(?:ay)?|correct)|(?:yes )?you (?:can|may)|i (?:do|allow|approve|confirm)|"
+                  r"ya|yah|yea|aye|uh[- ]?huh|mhm)\b", re.I)
+_ONLY_YES = re.compile(r"\b(yes|yeah|yea|yep|yup|ya|yah|aye|uh|huh|mhm|sure|ok|okay|do|did|go|ahead|confirm|confirmed|approve|approved|approves|allow|"
+                       r"allowed|send|it|that|this|of|course|please|correct|right|absolutely|definitely|certainly|fine|granted|permission|"
+                       r"sounds|good|s|you|can|may|i|the|message|thanks|thank|rory|hey|now|just|for|me|and|so|with|have|my)\b|\W", re.I)
 _NO = re.compile(r"^\W*(no|nope|nah|don'?t|do not|cancel|stop|never ?mind|deny|denied|not now|leave it)\b", re.I)
 
 
@@ -84,6 +89,23 @@ def answer_for(text: str) -> bool | None:
     if _YES.search(text):
         return True
     return None
+
+
+def anything_waiting() -> dict | None:
+    """What a yes or no would be about right now: a question of the agent, or a drafted message."""
+    from voicepilot.agent import engine
+    from voicepilot.skills import messengers
+
+    return engine.pending_approval() or ({"kind": "draft"} if messengers.pending() else None)
+
+
+def _verdict(waiting: dict, text: str) -> bool | None:
+    """The user's yes or no to a waiting action; None = they want something else. More words than a yes ("okay, open the
+    browser") could be a new wish, and a wish must never approve anything."""
+    yes = answer_for(text)
+    if yes and _ONLY_YES.sub("", text) and not _is_reply(waiting, text, sure=True):
+        return None
+    return yes
 
 
 _WAKE_CRUMB = re.compile(r"^\W*(?:(?:hey|hi|hay|okay|ok)\s+(?:rory|rori|rorie|lori)|air\s+rory|a\s+rory|errory|errori|"
@@ -106,7 +128,7 @@ question, also partly, vaguely or as a correction of what was understood; false 
 that has nothing to do with the question."""
 
 
-def _is_reply(waiting: dict, text: str) -> bool:
+def _is_reply(waiting: dict, text: str, sure: bool = False) -> bool:
     """Whether the words answer the open question, or start something else."""
     from voicepilot.core import llm
 
@@ -117,9 +139,9 @@ def _is_reply(waiting: dict, text: str) -> bool:
                               "additionalProperties": False}, num_predict=20)
     except tasks.Cancelled:
         raise
-    except Exception:  # noqa: BLE001 - without a judge the next words count as the answer
+    except Exception:  # noqa: BLE001 - without a judge the next words count as the answer, but approve nothing
         log.exception("could not tell whether that was an answer")
-        return True
+        return not sure
     return data.get("answers") is not False
 
 
@@ -136,6 +158,8 @@ def _answered(text: str, task, progress, trace: dict) -> tuple[bool, str] | None
     yes = answer_for(text)
     waiting = engine.pending_approval()
     if waiting:
+        if waiting.get("kind") != "question":
+            yes = _verdict(waiting, text)
         if _is_reply(waiting, text) if waiting.get("kind") == "question" else yes is not None:
             return resume(waiting["task_id"], True if yes is None else yes, text, task, progress, trace)
         engine.drop_waiting(waiting["task_id"])  # a new command: the waiting action is dropped, never approved

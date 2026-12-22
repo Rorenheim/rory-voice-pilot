@@ -303,6 +303,7 @@ _APPROVALS = {
     "notes_delete": "Delete the note {title!q}?",
     "note": "Delete the note {title!q}?",
     "steam_invite": "Invite {friend} to your game?",
+    "steam_message": "Send {text!q} to {friend}?",
     "session_mode": "Switch to {to}? This closes every open app and game.",
     "network": "May I {action} {network}?",
     "bluetooth": "Pair this PC with {device}?",

@@ -33,6 +33,7 @@ MESSAGES = {
                 "I still didn't hear anything. Could you say it again, a bit closer to the mic?"),
     "unclear": ("Sorry, could you say that again?",
                 "I still didn't get that. Could you try saying it a bit differently?"),
+    "answer": ("Sorry, was that a yes or a no?", "I still didn't get that. Yes or no?"),
     "wake_only": ("Yes?", "I'm listening. What should I do?"),
 }
 MAX_RETRIES = 2
@@ -142,7 +143,10 @@ def fold_loops(text: str) -> str:
     return " ".join(out_t)
 
 
-def classify(text: str, via_wake: bool, quality: dict | None = None) -> Verdict:
+_ANSWER = re.compile(r"\b(yes|yeah|yep|ok|okay|right|alright|please)\b", re.I)
+
+
+def classify(text: str, via_wake: bool, quality: dict | None = None, answering: bool = False) -> Verdict:
     """text = whisper's cleaned transcript (repeated sentences already folded by stt.dedupe);
     quality = stt.last_quality (whisper's confidence and its raw output)."""
     quality = quality or {}
@@ -157,6 +161,8 @@ def classify(text: str, via_wake: bool, quality: dict | None = None) -> Verdict:
         text = fold_loops(raw if looping(raw) else text)
     body = strip_all_wake(text) if via_wake else wake.STRIP.sub("", text, count=1).strip()
     content = [w for w in _words(body) if w not in _FILLER]
+    if not content and answering and _ANSWER.search(body):
+        return Verdict("ok", body, "answer")  # "yes" and "okay" are only filler while nothing was asked
     if not content:
         return Verdict("wake_only" if via_wake or wake.STRIP.search(text) else "silence", "", "only wake words")
     logprob = quality.get("avg_logprob")

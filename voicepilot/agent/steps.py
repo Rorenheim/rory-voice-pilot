@@ -798,6 +798,13 @@ def _carry_out(job: Run, tools: list, by_name: dict, background: str) -> tuple[b
             controls = ("ask_user",)  # words are not deeds
             problem = "Nothing has been done yet, saying so does not do it. Plan the step that does what was asked."
             continue
+        if name == "answer" and "answer" in controls and _ASKS_LEAVE.search(str(args.get("text") or "")) \
+                and not any(o["ok"] and not _is_read(o) for o in job.outcomes):
+            job.close(step, False, "nothing is waiting for a yes")
+            job.drop_pending()
+            controls = ("ask_user",)
+            problem = "Don't ask for permission. Plan the step itself; the user is asked for their OK automatically where it is needed."
+            continue
         if name == "answer":
             job.close(step, True, str(args.get("text") or ""))
             job.reply = str(args.get("text") or "").strip()
@@ -872,6 +879,7 @@ def _one_question(text: str) -> str:
     return whole[0].strip() if whole else "What exactly do you mean?"
 
 
+_ASKS_LEAVE = re.compile(r"^\W*(?:may i|shall i|should i|do you want me to|would you like me to)\b.*\?", re.I | re.S)
 MAX_QUESTIONS = 2  # per request; after that Rory does what it thinks is meant
 
 

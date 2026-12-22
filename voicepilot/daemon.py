@@ -29,7 +29,7 @@ from voicepilot.voice.wake import WakeWord
 log = logging.getLogger("voicepilot")
 
 
-ANSWER_WAIT_S = 8.0         # how long the microphone stays open for the answer to a question
+ANSWER_WAIT_S = 12.0        # how long the microphone stays open for the answer to a question
 WAITING_SHOWN_S = 30.0      # how long the pill shows an open question when nobody answers
 
 
@@ -329,7 +329,7 @@ class Pilot:
         """After a question the microphone opens for the answer, and after every other spoken command for the next one, no
         wake word needed. (This runs at the end of the task's own thread, so self.busy is still true here and says
         nothing.)"""
-        asked = asks or str(trace.get("result") or "").rstrip().endswith("?") or bool(trace.get("listen_again"))
+        asked = asks or bool(re.search(r"\?\W*(\([^)]*\))?\W*$", str(trace.get("result") or ""))) or bool(trace.get("listen_again"))
         if not self.enabled() or self.capture.active or self.tasks.current is not task:
             return
         if not asked:
@@ -402,11 +402,14 @@ class Pilot:
         if raw is None:
             raw, quality = stt.hear(wav, use_gpu())
         trace.update(stt_raw=raw, stt_model=stt.model_name())
-        verdict = recovery.classify(raw, via_wake, quality)
-        if recovery.unsure(verdict, quality):
+        from voicepilot.agent import entry
+
+        waiting = entry.anything_waiting()
+        verdict = recovery.classify(raw, via_wake, quality, answering=bool(waiting))
+        if recovery.unsure(verdict, quality) or waiting and verdict.kind != "ok":
             again = stt.second_opinion(wav)
             if again is not None:
-                other = recovery.classify(again[0], via_wake, again[1])
+                other = recovery.classify(again[0], via_wake, again[1], answering=bool(waiting))
                 trace.update(stt_second=again[0])
                 if other.kind == "ok":
                     verdict = other
@@ -418,7 +421,8 @@ class Pilot:
         task.token.check()
         trace.update(heard=verdict.kind, heard_why=verdict.reason)
         if verdict.kind != "ok":
-            return self._not_understood(task, trace, verdict.kind)
+            yes_no = waiting and waiting.get("kind") != "question" and trace.get("source") == "followup"
+            return self._not_understood(task, trace, "answer" if yes_no else verdict.kind)
         self._retries = 0
         text = verdict.text
         from voicepilot.agent import conversation
