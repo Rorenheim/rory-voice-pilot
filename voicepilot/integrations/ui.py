@@ -207,7 +207,7 @@ def _still_there(obs, label: str, at: tuple[float, float]) -> bool:
      traits=("screen",))
 def ui_click(target: str, expect: str = "", button: str = "left") -> dict:
     from voicepilot.control.uinput import devices
-    from voicepilot.perceive import ocr
+    from voicepilot.perceive import fresh, ocr
 
     before = _observe()
     options = _candidates(before, target)
@@ -216,6 +216,12 @@ def ui_click(target: str, expect: str = "", button: str = "left") -> dict:
                 "elements": _elements(before, 40)}
     tried = []
     for fx, fy, label in options[:3]:
+        before, at = fresh.aim(before, (fx, fy), _observe, lambda new, label=label: next(
+            ((x, y) for x, y, found in _candidates(new, target) if found == label), None))
+        if at is None:
+            tried.append({"clicked": "", "wanted": label, "changed": False, "reason": "it was gone before the click"})
+            continue
+        fx, fy = at
         devices.click(fx, fy, button if button in ("left", "right", "middle") else "left")
         time.sleep(0.9)
         after = _observe()

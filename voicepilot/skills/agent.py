@@ -28,7 +28,7 @@ from voicepilot.core import config, llm
 from voicepilot.core.progress import current as current_progress
 from voicepilot.core.tasks import Cancelled, current_token
 from voicepilot.control.uinput import devices
-from voicepilot.perceive import ocr, screen
+from voicepilot.perceive import fresh, ocr, screen
 from voicepilot.skills import games
 
 log = logging.getLogger("voicepilot")
@@ -238,6 +238,7 @@ class Observation:
     def __init__(self):
         from PIL import Image
 
+        self.taken = time.monotonic()
         path = os.path.join(config.RUNTIME_DIR, "rory-agent.png")
         screen.save(path)
         with Image.open(path) as img:
@@ -301,6 +302,12 @@ class Observation:
         buffer = io.BytesIO()
         image.save(buffer, "PNG", optimize=False)
         return base64.b64encode(buffer.getvalue()).decode("ascii")
+
+
+def _again(new: Observation, word, was: tuple) -> tuple | None:
+    """Where a target is on a newer look. A place without words can't be found again."""
+    hit = ocr.find(new.words, word.text, near=was) if word is not None else None
+    return (hit.cx, hit.cy) if hit is not None else None
 
 
 def _windows() -> str:
@@ -709,6 +716,15 @@ def _loop(goal, game, pause_first, hints, researched, see_always):
                 history.append(f'{action} "{label}" -> BLOCKED, not allowed')
                 continue
             show(f"Clicking “{label}”")
+            last_point = point
+            _new, point = fresh.aim(obs, point, Observation, lambda new, was=point: _again(new, word, was))
+            if point is None and word is None and any("the screen changed first" in h for h in history[-2:]):
+                point = last_point  # always moving there (a video): this place was chosen on a newer look
+            if point is None:
+                last_point = None
+                history.append(f'{action} "{label}" -> not clicked: the screen changed first')
+                look_next = True
+                continue
             last_point = point
             if action == "double_click":
                 devices.click(*point)

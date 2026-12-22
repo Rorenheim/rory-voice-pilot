@@ -18,6 +18,7 @@ from voicepilot.core import llm
 from voicepilot.core.progress import current as current_progress
 from voicepilot.core.tasks import current_token
 from voicepilot.perceive import controls as see
+from voicepilot.perceive import fresh
 from voicepilot.perceive.controls import ACTED, Control, norm
 
 log = logging.getLogger("voicepilot")
@@ -158,9 +159,18 @@ def _wait() -> None:
     current_token().sleep(agent.SETTLE_S)
 
 
+def _moved(new, c: Control, at: tuple):
+    """Where `at` on a control is on a newer look."""
+    now = see.same(new.usable, c)
+    return (at[0] + now.x - c.x, at[1] + now.y - c.y) if now is not None else None
+
+
 def _press(before, c: Control, x: float | None = None, y: float | None = None):
     """Press it and look again: (the new look, did the screen answer)."""
     at = (c.x if x is None else x, c.y if y is None else y)
+    before, at = fresh.aim(before, at, _look, lambda new: _moved(new, c, at))
+    if at is None:
+        return before, False
     _devices().click(*at)
     _wait()
     after = _look()

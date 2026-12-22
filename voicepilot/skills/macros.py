@@ -432,6 +432,7 @@ def _click(step: dict, token) -> str:
     it did in the recording. "" when that worked."""
     from voicepilot.control.uinput import devices
     from voicepilot.perceive import controls as see
+    from voicepilot.perceive import fresh
     from voicepilot.skills import operate
 
     name = step.get("anchor") or ""
@@ -459,11 +460,15 @@ def _click(step: dict, token) -> str:
         done = operate.run(goal)
         return "" if done and done[0] else f"I can't find “{name}” on the screen"
     for _attempt in range(2):
+        obs, where = fresh.aim(obs, where, _look, lambda new: _locate(step, new))
+        if where is None:
+            return f"“{name}” is gone from the screen"
         devices.click(*where, button=step.get("button") or "left")
         token.sleep(MIN_GAP_S)
         if not step.get("expect") or _appeared(step["expect"], obs, token):
             return ""
-        where = _locate(step, _look()) or where
+        obs = _look()
+        where = _locate(step, obs) or where
     return f"“{name}” didn't open what it did when you showed me"
 
 
