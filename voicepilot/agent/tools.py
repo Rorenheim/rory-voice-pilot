@@ -48,7 +48,7 @@ class Tool:
     service: str = ""                                 # what it runs on, as named in core/health.py
     # What the planner may do with it, said here once instead of in patterns that look for words in a request:
     if_asked: str | dict = ""                         # "The user ...": when it may be used at all; {action: when} for some actions
-    traits: tuple = ()                                # screen, opens, shows, looks, on_game (see agent/steps.py)
+    traits: tuple = ()                                # screen, opens, shows, looks, on_game (agent/steps.py), silent (agent/proof.py)
     wish: str = ""                                    # the argument that takes the request in the user's own words
     leave_out: object = None                          # () -> {argument: choices that don't exist right now}
     open: object = None                               # (args, the words for this step) -> what the user still has to say (agent/gaps.py)

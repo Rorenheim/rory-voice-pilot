@@ -364,6 +364,8 @@ def _game_close(game=""):
 @cap("game_info", "games", "Facts about a game: will it run (ProtonDB), how long to beat, patch notes, status.",
      {"game": S, "question": S}, ["game"])
 def _game_info(game, question=""):
+    if re.search(r"achiev|troph|play ?time|hours played|last played|my progress", question or "", re.I):
+        return failed("game_info knows only what the web says about a game; game_progress has the user's achievements and hours")
     return call("game_facts", game=game, question=question)
 
 
@@ -630,7 +632,7 @@ def _steam_invite(friend):
 
 
 @cap("controller", "steam", "The gamepad: list = which are connected and their battery, turn_off, identify (it rumbles).",
-     {"action": enum("list", "turn_off", "identify")}, ["action"], "reversible", reads=("list",))
+     {"action": enum("list", "turn_off", "identify")}, ["action"], "reversible", reads=("list",), traits=("silent",))
 def _controller(action):
     if action != "list":
         return call(f"steam_{action}_controller")
@@ -645,7 +647,7 @@ def _controller(action):
 @cap("media", "audio", "Music or video that is playing in any player (Spotify, browser, VLC, Steam music): play, pause, next, "
      "previous, seek (seconds, negative = back), louder, quieter, or playing = what is on now. player = only that one.",
      {"action": enum("play", "pause", "next", "previous", "seek", "louder", "quieter", "shuffle_on", "shuffle_off", "playing"),
-      "player": S, "seconds": I}, ["action"], "reversible", reads=("playing",), open=needs.pause)
+      "player": S, "seconds": I}, ["action"], "reversible", reads=("playing",), traits=("silent",), open=needs.pause)
 def _media(action, player="", seconds=0):
     steam = "steam" in str(player).lower()
     if not steam and not action.startswith("shuffle"):
@@ -1050,7 +1052,7 @@ def _network(action, network=""):
 
 
 @cap("session_mode", "system", "Switch the PC to Game Mode or to the desktop (closes all apps).",
-     {"to": enum("game_mode", "desktop")}, ["to"], "sensitive",
+     {"to": enum("game_mode", "desktop")}, ["to"], "sensitive", traits=("silent",),
      if_asked="wants to switch the whole PC between Game Mode and the desktop")
 def _session_mode(to):
     return call("session_switch", to=to)
@@ -1073,7 +1075,7 @@ def _performance():
      "'downloads finished'); empty = now. status = is a sleep timer set, cancel_timer = call it off. "
      "gpu_limit = read the graphics card's power limit, set_gpu_limit = change it (watts).",
      {"action": enum("sleep", "restart", "shutdown", "status", "cancel_timer", "gpu_limit", "set_gpu_limit"), "when": S,
-      "watts": I}, ["action"], "reversible", reads=("status", "gpu_limit"),
+      "watts": I}, ["action"], "reversible", reads=("status", "gpu_limit"), traits=("silent",),
      asks=("sleep", "restart", "shutdown", "set_gpu_limit"),
      if_asked={"sleep": "wants the PC to go to sleep, now or later", "restart": "wants the PC restarted", "shutdown": "wants the PC turned off",
                "set_gpu_limit": "wants the graphics card's power limit changed"}, tidy=_power_time)

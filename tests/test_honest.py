@@ -9,7 +9,8 @@ from voicepilot.core import llm
 
 def job(*outcomes, kind="do", wants=True, **more):
     run = steps.Run("why is there no sound", 1, mock.Mock(), None)
-    run.kind, run.wants = kind, wants
+    run.kind = kind
+    run._wants_change = lambda _words: wants
     run.outcomes = [{"tool": t, "args": a, "result": r, "ok": r.get("ok", True)} for t, a, r in outcomes]
     for k, v in more.items():
         setattr(run, k, v)
@@ -40,7 +41,7 @@ class HonestTest(unittest.TestCase):
 
     def test_a_real_change_is_not_doubted(self):
         run = job(PAGE, ("audio_mute", {"mute": False}, {"ok": True, "verified": True}))
-        self.assertFalse(run.only_shown())
+        self.assertEqual(run.unproven(), [])
         self.assertTrue(steps._finish(run)[0])
 
     def test_a_found_fault_is_offered_to_be_fixed(self):

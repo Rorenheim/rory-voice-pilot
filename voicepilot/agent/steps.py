@@ -26,7 +26,7 @@ import re
 import time
 
 from voicepilot import memory
-from voicepilot.agent import context, gaps, priority, say, scenes, schemas, state, store
+from voicepilot.agent import context, gaps, priority, proof, say, scenes, schemas, state, store
 from voicepilot.agent import engine as E
 from voicepilot.agent import tools as registry
 from voicepilot.core import llm, outcome
@@ -383,6 +383,9 @@ def _kind_of(steps: list) -> str:
     return "both" if any(reads) else "do"
 
 
+FOR = "for_words"
+
+
 def _plan_in_cloud(tools: list, controls: tuple, user: str) -> dict | None:
     """Cloud models plan with their own tool calls: several calls in one turn are the steps, in order. One schema
     holding every tool, which keeps a small local model on the rails, is more than their APIs accept.
@@ -391,6 +394,10 @@ def _plan_in_cloud(tools: list, controls: tuple, user: str) -> dict | None:
         "type": "object", "properties": t.params or {}, "required": t.required or []}} for t in tools]
     what = {"decide_next": "Stop here and plan again once the results of the calls before this one are known.",
             "answer": "Reply without doing anything.", "ask_user": "Ask for a detail you cannot do without. One question of at most 14 words."}
+    for s in specs:  # which part of the request a call serves, so that no part is called done without its own proof
+        s["parameters"]["properties"] = {**s["parameters"]["properties"], FOR: {
+            "type": "string", "description": "The part of the request this call is for, in the user's own words."}}
+        s["parameters"]["required"] = [*s["parameters"]["required"], FOR]
     specs += [{"name": n, "description": what[n], "parameters": {
         "type": "object", "properties": CONTROL[n][0], "required": CONTROL[n][1]}} for n in controls]
     rules = PROMPT[PROMPT.index("The request is spoken"):PROMPT.index("Examples:")]
@@ -401,10 +408,20 @@ def _plan_in_cloud(tools: list, controls: tuple, user: str) -> dict | None:
     out = llm.in_cloud([{"role": "system", "content": system}, {"role": "user", "content": user}], specs, num_predict=1500)
     if out is None:
         return None
-    steps = [{"tool": c["name"], "args": c["arguments"]} for c in out["tool_calls"]]
+    steps, parts = [], []
+    for c in out["tool_calls"]:
+        args = dict(c["arguments"] or {})
+        words = " ".join(str(args.pop(FOR, "") or "").split())
+        if words and words not in parts:
+            parts.append(words)
+        steps.append({"tool": c["name"], "args": args, "part": parts.index(words) + 1 if words else None})
+    if len(parts) < 2:  # one part is the whole request, and that is better in the user's full words
+        parts = []
+        for s in steps:
+            s.pop("part")
     if not steps and out["content"] and "answer" in controls:
         steps = [{"tool": "answer", "args": {"text": out["content"]}}]
-    return {"parts": [], "steps": steps}
+    return {"parts": parts, "steps": steps}
 
 
 # ---- running ------------------------------------------------------------------------------
@@ -443,21 +460,36 @@ class Run:
         self.answers: list[str] = []            # what they answered
         self.nudged = False                     # asked the planner whether looking was enough
         self.offered = False                    # offered to fix what a look-up found
-        self.wants: bool | None = None          # see only_shown
+        self.wants: dict[str, bool] = {}        # see unproven
 
     def said(self) -> str:
         """The request, with what the user added when they were asked."""
         return self.request + "".join(f" ({a})" for a in self.answers)
 
-    def only_shown(self) -> bool:
-        """Everything that worked only looked something up or opened a page, though a change may have been wanted."""
-        did = [o for o in self.outcomes if o["ok"]]
-        if not did or self.seen or any(o["tool"] == "screen_task" for o in self.outcomes) \
-                or not all(_is_read(o) or _has(o["tool"], "opens") for o in did):
-            return False
-        if self.wants is None:
-            self.wants = gaps.wants_change(self.request)
-        return self.wants
+    def proofs(self) -> list[str]:
+        return [proof.of(o, _is_read(o), _has(o["tool"], "opens"), _has(o["tool"], "silent")) for o in self.outcomes]
+
+    def _wants_change(self, words: str) -> bool:
+        if words not in self.wants:
+            self.wants[words] = gaps.wants_change(words)
+        return self.wants[words]
+
+    def unproven(self) -> list[str]:
+        """The parts of the request (or all of it) that may have wanted a change, though everything that was done for
+        them only looked something up or opened a page."""
+        found = self.proofs()
+        did = [p for p in found if p]
+        if not did or self.seen or any(o["tool"] == "screen_task" for o in self.outcomes):
+            return []
+        if all(p in (proof.SHOWN, proof.ANSWERED) for p in did):
+            return [self.request] if self._wants_change(self.request) else []
+        return [p for p in proof.open_parts(self.parts, self.outcomes, found) if self._wants_change(p)] \
+            if len(self.parts) > 1 and self.kind != "both" else []
+
+    def nothing_new(self) -> bool:
+        """It was all like that before, and the user did not name the value: maybe something else was meant."""
+        did = [(o, p) for o, p in zip(self.outcomes, self.proofs()) if p and p != proof.ANSWERED]
+        return bool(did) and all(p == proof.ALREADY for _o, p in did) and not any(proof.named(o, self.said()) for o, _p in did)
 
     # ---- steps as rows
     def add(self, steps: list) -> None:
@@ -640,10 +672,9 @@ def _carry_out(job: Run, tools: list, by_name: dict, background: str) -> tuple[b
                     problem = _screen_says(job)
                 if not problem and not rest and not job.offered and _offer(job):
                     continue
-                if not problem and not rest and not job.nudged and not job.reply and job.rounds < MAX_ROUNDS and job.only_shown():
-                    job.nudged = True
-                    problem = ("Nothing was changed yet: something was only looked up or opened. If the user wants something "
-                               "changed or fixed, plan the step that does it. If this was all they wanted, use answer.")
+                if not problem and not rest and not job.nudged and not job.reply and job.rounds < MAX_ROUNDS:
+                    problem = _no_proof(job)
+                    job.nudged = bool(problem)
                 if not problem and not rest:
                     if _try_on_screen(job, by_name):
                         continue
@@ -985,6 +1016,19 @@ def _still_open(job: Run) -> str:
     return ""
 
 
+def _no_proof(job: Run) -> str:
+    """What the planner is told when nothing shows that a part of the request was done."""
+    missing = job.unproven()
+    if missing:
+        where = "" if missing == [job.request] else f' for "{missing[0]}"'
+        return (f"Nothing was changed yet{where}: something was only looked up or opened. If the user wants something "
+                "changed or fixed, plan the step that does it. If this was all they wanted, use answer.")
+    if job.nothing_new():
+        return ("Nothing changed: it was already like that before. If another setting does what the user wants, plan that. "
+                "If this was what they meant, use answer.")
+    return ""
+
+
 def _offer(job: Run) -> bool:
     """What a look-up found wrong can be put right in one step: ask before doing it."""
     if job.answers or not job.outcomes or not all(o["ok"] and _is_read(o) for o in job.outcomes):
@@ -1076,6 +1120,7 @@ def _finish(job: Run) -> tuple[bool, str]:
     open_bad = [o for o in bad if not any(g["tool"] == o["tool"] and job.outcomes.index(g) > job.outcomes.index(o)
                                           for g in good) and not _covered(job, o)]
     question = job.kind == "ask"
+    proofs = job.proofs()
     acted = [o for o in good if not (_is_read(o) or question and _has(o["tool"], "shows"))]
     reads = [o for o in good if o not in acted]
     if not reads and len(acted) == 1 and _has(acted[0]["tool"], "shows") and not acted[0]["result"].get("message"):
@@ -1083,6 +1128,8 @@ def _finish(job: Run) -> tuple[bool, str]:
     sentences = []
     for o in acted:
         text = say.done(o["tool"], o["args"], o["result"])
+        if text != "Done." and proofs[job.outcomes.index(o)] == proof.ALREADY:
+            text = proof.was_already(text)
         if text == "Done." and (len(acted) > 1 or reads):
             continue
         if text and text not in sentences:
@@ -1104,9 +1151,12 @@ def _finish(job: Run) -> tuple[bool, str]:
     if job.dropped:
         sentences.append("I couldn't work out the rest of it.")
     ok = bool(good) and not open_bad and not job.dropped and not (reads and not acted and not question)
-    if ok and job.only_shown():
-        sentences.append("I haven't changed anything.")
+    missing = job.unproven() if ok else []
+    if missing:
+        sentences.append("I haven't changed anything." if missing == [job.request] else f"I haven't changed anything for \"{missing[0]}\".")
         ok = False
+    if ok and proof.UNSEEN in proofs and not any(p in (proof.CHANGED, proof.TOLD) for p in proofs):
+        ok = False  # the sentence says that it couldn't be checked
     if not acted and _CANNOT.match(sentences[0]):
         ok = False
     return ok, " ".join(sentences)
