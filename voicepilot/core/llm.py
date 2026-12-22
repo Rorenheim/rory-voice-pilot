@@ -19,6 +19,7 @@ import logging
 import math
 import re
 import threading
+import time
 import urllib.error
 import urllib.request
 
@@ -121,6 +122,21 @@ def constrained() -> bool:
 
 # ---- asking ------------------------------------------------------------------------------------------------
 _cloud_settings: dict = {}
+_seen_here: tuple[float, str, bool] = (0.0, "", False)
+
+
+def _here() -> bool:
+    """Whether the local model can answer. The many small choices (role "small": yes or no, which one, which control)
+    stay with it even when a cloud model plans: a cloud turn takes seconds, and it doesn't say how sure it is."""
+    global _seen_here
+    when, name, there = _seen_here
+    if name != current() or time.monotonic() - when > 60:
+        try:
+            there = current() in installed_models()
+        except Exception:  # noqa: BLE001 - not running: the cloud model answers these too
+            there = False
+        _seen_here = (time.monotonic(), current(), there)
+    return there
 
 
 def in_cloud(messages: list[dict], tools: list[dict] | None = None, schema: dict | None = None, num_predict: int = 700,
@@ -131,6 +147,8 @@ def in_cloud(messages: list[dict], tools: list[dict] | None = None, schema: dict
     from voicepilot import cloud
 
     pictures = any(m.get("images") for m in messages)
+    if role == "small" and cloud.active() and _here():
+        return None
     if not (cloud.takes(images=pictures) if pictures or role == "quick" else cloud.active()):
         return None
     if dict(cloud.settings()) != _cloud_settings:  # other settings, other chances
@@ -195,7 +213,7 @@ def json_call(messages: list[dict], schema: dict, num_predict: int = 500, local:
 LETTERS = "ABCDEFGHIJKLMNOP"
 
 
-def pick(system: str, user: str, n: int, role: str = "agent", timeout: float = 60) -> list[float]:
+def pick(system: str, user: str, n: int, role: str = "small", timeout: float = 60) -> list[float]:
     """Which of n lettered options (A, B, ...) the model picks, as a probability for each: how sure it is comes free
     with the answer. All zeros when it gave none of the letters."""
     letters = LETTERS[:n]

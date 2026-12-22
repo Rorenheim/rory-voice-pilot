@@ -97,7 +97,7 @@ def _said(pairs: list) -> list[bool]:
     try:
         data = llm.json_call([{"role": "system", "content": SAID}, {"role": "user", "content": lines}],
                              {"type": "object", "properties": {"said": {"type": "array", "items": {"type": "boolean"}, "minItems": n, "maxItems": n}},
-                              "required": ["said"], "additionalProperties": False}, num_predict=20 + 8 * n)
+                              "required": ["said"], "additionalProperties": False}, num_predict=20 + 8 * n, role="small")
     except Cancelled:
         raise
     except Exception:  # noqa: BLE001 - without an opinion the plan stands
@@ -128,6 +128,36 @@ def chosen(question: str, answer: str, names: list[str]) -> str:
     return names[best] if best < len(names) and chances[best] else ""
 
 
+WANT = "What does the user want from the PC?"
+WANTS = ("Something changed, fixed, started or stopped", "Only to be told something", "Only to see or open a page, menu or list")
+
+
+def wants_change(words: str) -> bool:
+    """Whether looking something up or opening a page may have been too little. Often wrong, so it only decides about
+    one more try and about telling the user that nothing was changed."""
+    try:
+        return llm.decide(f'The user said to a voice assistant on their gaming PC: "{words}"', WANT, list(WANTS))[0] >= 0.4
+    except Cancelled:
+        raise
+    except Exception:  # noqa: BLE001 - without an opinion the result stands
+        log.exception("gaps: could not tell what is wanted")
+        return False
+
+
+def offer(tool: str, result: dict) -> tuple | None:
+    """A look-up found what is wrong, and one step would fix it: (question, step)."""
+    if tool != "audio_state":
+        return None
+    now = next((s for s in (result.get("devices") or {}).get("sinks") or [] if s.get("default")), None)
+    if now is None:
+        return None
+    if now.get("muted"):
+        return "The sound is muted. Turn it back on?", ("audio_mute", {"mute": False})
+    if isinstance(now.get("volume"), (int, float)) and now["volume"] <= 5:
+        return f"The volume is at {int(now['volume'])}%. Turn it up to 30?", ("audio_volume", {"percent": 30})
+    return None
+
+
 WHERE = """An app is on the screen of a gaming PC and the user of a voice assistant says something. Decide where it has to be done.
 Words about a look, a theme, a sound, a button, a page, a list or a setting usually mean the app that is on the screen; volume of the PC,
 other apps, games, Steam and the TV are outside it. Answer with the letter only."""
@@ -141,7 +171,9 @@ def in_app(step: tuple, words: str, seen: dict) -> tuple:
     if t is None or step[0] in ("screen_task", "ui_type") or not words:
         return step
     if step[0] == "ui_click":  # a button nobody named is only the way there: the screen agent goes all of it
-        return step if tokens(step[1].get("target")) & tokens(words) else ("screen_task", {"goal": words})
+        named_it = tokens(step[1].get("target")) & tokens(words)
+        only_it = len(tokens(words) - tokens(step[1].get("target"))) <= 1      # "press Back", not "back to the main menu"
+        return step if named_it and only_it else ("screen_task", {"goal": words})
     app = seen["app"]
     rows = [(f"Outside the app: {E._doing(t, step[1])}", step), (f"Do or change it inside the app {app}", ("screen_task", {"goal": words})),
             (f"Only read something from the app {app}", ("ui_look", {"question": words}))]

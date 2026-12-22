@@ -73,6 +73,11 @@ def _pick(said, options):
     return hit if hit in options else None
 
 
+_IN_GAMES = re.compile(r"audio|volume|music|sound|voice|v-?sync|graphic|quality|resolution|fps|frame|blur|hdr|texture|shadow|"
+                       r"bright|gamma|subtitle|sensitiv|invert|bind|button|key|jump|vibrat|language|difficult|anti|fov|field of view|"
+                       r"window|fullscreen|crosshair|hud", re.I)
+
+
 class SimWorld:
     not_state: frozenset = frozenset()  # attributes that are no part of the PC's state
 
@@ -461,6 +466,8 @@ class SimWorld:
                 "10 hours."}
 
     def game_change(self, goal, game=""):
+        if not _IN_GAMES.search(goal):  # a game has no "performance: faster" and no "menu: open"
+            return {"ok": False, "message": f"I couldn't find {goal} in the game's menus."}
         self.game_settings.append(goal + (f" in {game}" if game else ""))
         return self._ok(None, goal, message=f"Changed in the game: {goal}.")
 

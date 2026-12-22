@@ -84,7 +84,7 @@ def _choose(goal: str, listed: list[Control], page: Page, hints: str = "") -> tu
         "required": ["step", "controls"]}
     lines = [f"{key}: {c.line()}" + (" - already opened" if norm(c.name) in page.opened else "") for key, c in ids.items()]
     said = f"Request: {goal}\nDone so far: {'; '.join(page.done) or 'nothing'}\n" + (f"{hints}\n" if hints else "") + "On the screen:\n" + "\n".join(lines)
-    data = llm.json_call([{"role": "system", "content": SYSTEM}, {"role": "user", "content": said}], schema, 160, timeout=60, role="agent") or {}
+    data = llm.json_call([{"role": "system", "content": SYSTEM}, {"role": "user", "content": said}], schema, 160, timeout=60, role="small") or {}
     found = [(ids[str(r.get("control"))], str(r.get("value") or "").strip()) for r in data.get("controls") or [] if str(r.get("control")) in ids]
     return str(data.get("step") or ""), found
 

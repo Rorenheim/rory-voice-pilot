@@ -441,10 +441,23 @@ class Run:
         self.on_screen = False                  # what no tool could do was handed to the screen agent
         self.seen: dict = {}                    # an app in front that Rory has no tools for, and what it shows
         self.answers: list[str] = []            # what they answered
+        self.nudged = False                     # asked the planner whether looking was enough
+        self.offered = False                    # offered to fix what a look-up found
+        self.wants: bool | None = None          # see only_shown
 
     def said(self) -> str:
         """The request, with what the user added when they were asked."""
         return self.request + "".join(f" ({a})" for a in self.answers)
+
+    def only_shown(self) -> bool:
+        """Everything that worked only looked something up or opened a page, though a change may have been wanted."""
+        did = [o for o in self.outcomes if o["ok"]]
+        if not did or self.seen or any(o["tool"] == "screen_task" for o in self.outcomes) \
+                or not all(_is_read(o) or _has(o["tool"], "opens") for o in did):
+            return False
+        if self.wants is None:
+            self.wants = gaps.wants_change(self.request)
+        return self.wants
 
     # ---- steps as rows
     def add(self, steps: list) -> None:
@@ -623,6 +636,12 @@ def _carry_out(job: Run, tools: list, by_name: dict, background: str) -> tuple[b
                 if not problem and not rest and not checked and any(_has(o["tool"], "screen") and o["ok"] for o in job.outcomes):
                     checked = True
                     problem = _screen_says(job)
+                if not problem and not rest and not job.offered and _offer(job):
+                    continue
+                if not problem and not rest and not job.nudged and not job.reply and job.rounds < MAX_ROUNDS and job.only_shown():
+                    job.nudged = True
+                    problem = ("Nothing was changed yet: something was only looked up or opened. If the user wants something "
+                               "changed or fixed, plan the step that does it. If this was all they wanted, use answer.")
                 if not problem and not rest:
                     if _try_on_screen(job, by_name):
                         continue
@@ -845,6 +864,8 @@ def _fill(job: Run, then: dict, question: str, said: dict, tools: list, backgrou
         return [] if no else None
     if no:
         return []
+    if then.get("how") == "offer":
+        return [(name, args)] if said.get("yes") else None
     if not text or then.get("how") == "planned" or not arg:
         return None
     if then.get("how") == "added":
@@ -959,6 +980,19 @@ def _still_open(job: Run) -> str:
     return ""
 
 
+def _offer(job: Run) -> bool:
+    """What a look-up found wrong can be put right in one step: ask before doing it."""
+    if job.answers or not job.outcomes or not all(o["ok"] and _is_read(o) for o in job.outcomes):
+        return False
+    found = next(filter(None, (gaps.offer(o["tool"], o["result"]) for o in job.outcomes)), None)
+    if not found:
+        return False
+    job.offered, job.reply = True, ""  # the question says what was found
+    question, (name, args) = found
+    job.add([("ask_user", {"question": question, "then": {"tool": name, "args": args, "how": "offer"}})])
+    return True
+
+
 def _screen_cannot(job: Run, o: dict) -> bool:
     """The TV itself can't do it. Another tool doesn't change that, and HDR instead of VRR is not what was asked."""
     return _is(o, outcome.UNAVAILABLE) and _has(o["tool"], "device") and job.snap.get("session") == "gamescope"
@@ -1044,12 +1078,12 @@ def _finish(job: Run) -> tuple[bool, str]:
     sentences = []
     for o in acted:
         text = say.done(o["tool"], o["args"], o["result"])
-        if text == "Done." and len(acted) > 1:
+        if text == "Done." and (len(acted) > 1 or reads):
             continue
         if text and text not in sentences:
             sentences.append(text)
     sentences += [s for s in dict.fromkeys(say.failed(o["tool"], o["args"], o["result"]) for o in open_bad[-3:])]
-    if reads and (question or not acted or job.kind == "both") and not open_bad:
+    if reads and (question or not acted or job.kind == "both" or not sentences) and not open_bad:
         told = _answer(job, reads if acted else None)
         if not acted and not question and _DEED.search(told):  # the words of the answer are the model's: nothing was done
             told = "I only looked that up. I didn't change anything."
@@ -1065,6 +1099,9 @@ def _finish(job: Run) -> tuple[bool, str]:
     if job.dropped:
         sentences.append("I couldn't work out the rest of it.")
     ok = bool(good) and not open_bad and not job.dropped and not (reads and not acted and not question)
+    if ok and job.only_shown():
+        sentences.append("I haven't changed anything.")
+        ok = False
     if not acted and _CANNOT.match(sentences[0]):
         ok = False
     return ok, " ".join(sentences)

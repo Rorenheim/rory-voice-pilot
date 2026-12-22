@@ -131,6 +131,11 @@ def main(argv=None) -> int:
         tasks = tasks[:a.limit]
     guard = Guard()
     with guard, using_model(a.model or None, a.cloud) as pace, mock.patch.object(config, "load", lambda: {**real(), **changes}):
+        if a.cloud and a.model:  # it makes the small choices: loaded before the guard notes how much memory is normal
+            from voicepilot.core import llm
+
+            llm.pick("Reply with a letter.", "A. yes\nB. no", 2)
+            guard.check()
         for _ in range(max(1, a.repeat)):
             for t in tasks:
                 r = run_task(t, pace)

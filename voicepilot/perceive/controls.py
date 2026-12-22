@@ -319,7 +319,7 @@ def name_icons(image, controls: list[Control], ask: bool = True) -> None:
             try:
                 data = llm.json_call([{"role": "system", "content": "The picture is one icon from an app. Say what it stands for."},
                                       {"role": "user", "content": "Which icon is this?", "images": [base64.b64encode(buffer.getvalue()).decode()]}],
-                                     schema, 20, role="eyes")
+                                     schema, 20, role="small")
             except Exception as error:  # noqa: BLE001 - an unnamed icon is only one path less
                 if type(error).__name__ == "Cancelled":
                     raise
