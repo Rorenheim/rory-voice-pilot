@@ -221,6 +221,9 @@ def settle(steps: list, words: list[str], tools: list, snap: dict, request: str)
         elif name == "display_tune" and text and "steam_setting" in names and settings_named(text) \
                 and not set(str(args.get("setting")).split("_")) & set(re.findall(r"[a-z]+", text.lower())):
             new = ("steam_setting", {"change": text})  # "turn on reduce motion" is not night mode
+        elif name == "game_profile" and args.get("action") == "list" and "display_state" in names \
+                and not re.search(r"\b(profiles?|always|every time|whenever|each time)\b", text or request, re.I):
+            new = ("display_state", {"about": "picture"})  # what is set now, not what a game always gets
         elif name in _ON_THE_WAY and page is not None and not _named(text, snap) == "game":
             new = ("steam_page", page[1])
         elif name in _ON_THE_WAY and _JUST_SETTINGS.search(text or ""):
