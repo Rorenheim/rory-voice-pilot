@@ -644,7 +644,7 @@ def _carry_out(job: Run, tools: list, by_name: dict, background: str) -> tuple[b
                 continue
             if not questioned and made["steps"]:
                 words = [_step_words(rest or job.request, made, n) for n in range(len(made["steps"]))]
-                problem = priority.objection(made["steps"], words, offered, snap, job.outcomes)
+                problem = priority.objection(made["steps"], words, offered, snap, job.outcomes, made["kind"])
                 if problem:  # asked once per task; the planner may keep its choice
                     questioned = True
                     continue
@@ -927,6 +927,10 @@ _CANNOT = re.compile(r"\W*(?:(?:i'?m )?sorry\W+(?:but )?)?i(?: can'?t| cannot| c
                      r"'?m (?:not able|unable)| am (?:not able|unable))\b", re.I)
 
 
+_DEED = re.compile(r"\bi(?:'ve| have)?(?: just| now| also)? (?:turned|set|changed|opened|closed|enabled|disabled|switched|started|stopped|"
+                   r"muted|unmuted|added|removed|deleted|sent|saved|moved|updated|adjusted|put)\b", re.I)
+
+
 def _finish(job: Run) -> tuple[bool, str]:
     good, bad = [], []
     for o in job.outcomes:
@@ -948,7 +952,10 @@ def _finish(job: Run) -> tuple[bool, str]:
             sentences.append(text)
     sentences += [s for s in dict.fromkeys(say.failed(o["tool"], o["args"], o["result"]) for o in open_bad[-3:])]
     if reads and (question or not acted or job.kind == "both") and not open_bad:
-        sentences.append(_answer(job, reads if acted else None))
+        told = _answer(job, reads if acted else None)
+        if not acted and not question and _DEED.search(told):  # the words of the answer are the model's: nothing was done
+            told = "I only looked that up. I didn't change anything."
+        sentences.append(told)
     if not sentences:
         reply = job.reply or "I couldn't work out how to do that."
         if _CANNOT.match(reply):

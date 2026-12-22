@@ -439,5 +439,18 @@ class AfterTheFirstTestRun(unittest.TestCase):
         self.assertIsNone(steps._CANNOT.match("I can open the store for you."))
 
 
+class NoFalseClaimTest(unittest.TestCase):
+    def test_a_look_up_is_not_a_deed(self):
+        job = steps.Run("turn the UI sounds off", 0, None, None)
+        job.outcomes = [{"tool": "steam_setting_value", "args": {}, "ok": True, "result": {"ok": True, "value": "on"}}]
+        with mock.patch.object(steps, "_answer", return_value="I turned off the UI sounds."):
+            ok, reply = steps._finish(job)
+            self.assertFalse(ok)
+            self.assertNotIn("turned off", reply)
+            job.kind = "ask"
+        with mock.patch.object(steps, "_answer", return_value="UI sounds are on."):
+            self.assertEqual(steps._finish(job), (True, "UI sounds are on."))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -191,11 +191,11 @@ def hint(text: str, tools: list, snap: dict, outcomes: list = ()) -> str:
     return line + "\n"
 
 
-def objection(steps: list, words: list[str], tools: list, snap: dict, outcomes: list = ()) -> str:
+def objection(steps: list, words: list[str], tools: list, snap: dict, outcomes: list = (), kind: str = "") -> str:
     """Why another tool fits a planned step clearly better, or "". Only steps done by hand are questioned: between two
     direct tools the planner knows better than a table."""
     for (name, args), text in zip(steps, words):
-        if name == "steam_setting_value" and _SETS.search(text) and any(t.name == "steam_setting" for t in tools):
+        if name == "steam_setting_value" and (_SETS.search(text) or kind == "do") and any(t.name == "steam_setting" for t in tools):
             log.info("priority: %s questioned, %r wants a change", name, text)
             return f'For "{text}" your last plan only told the value of {args.get("setting")}. steam_setting changes it.'
         if name not in _BY_HAND or not text:
