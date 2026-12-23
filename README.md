@@ -14,14 +14,14 @@ Rory works on the KDE Plasma desktop and in Steam's Game Mode (Gamescope), inclu
 
 | | |
 |---|---|
-| **Models** | `qwen3.5:4b` while gaming, `qwen3.5:9b` on the desktop, through Ollama |
-| **Tools** | 80 typed tools in 12 groups, extensible through a Python SDK and MCP |
+| **Models** | Local by default: `qwen3.5:4b` through Ollama, with `qwen3.5:9b` optional on the desktop. Claude, OpenAI, a ChatGPT plan or a compatible server [if you choose](#local-and-cloud) |
+| **Tools** | 86 typed tools in 12 groups, extensible through a Python SDK and MCP |
 | **Safety** | Per-tool permission classes, approval for sensitive actions, no purchases |
 | **Evaluation** | On a simulated PC: 95% of 213 short requests (4B); 86% (4B) and 90% (9B) of 42 harder ones. Measured before the newest tools were added. [Method and limits](#performance-and-evaluation) |
 | **Tests** | Over 320 unit tests that need no Steam, model or microphone |
 | **License** | Apache-2.0 (code), CC BY 4.0 (documentation) |
 
-**Contents:** [What it introduces](#what-this-project-introduces) · [Capabilities](#capabilities) · [How it works](#how-it-works) · [Requirements](#requirements) · [Install](#install) · [Models](#models) · [Evaluation](#performance-and-evaluation) · [Comparison](#how-it-compares-to-noca-and-skydive) · [Extending](#build-on-it) · [Safety](#safety) · [Dependencies and licenses](#dependencies-and-licenses)
+**Contents:** [What it introduces](#what-this-project-introduces) · [Capabilities](#capabilities) · [Architecture](#system-architecture) · [MCP](#where-mcp-fits) · [How it works](#how-it-works) · [Requirements](#requirements) · [Install](#install) · [Local and cloud models](#models) · [Evaluation](#performance-and-evaluation) · [Comparison](#how-it-compares-to-noca-and-skydive) · [Extending](#build-on-it) · [Safety](#safety) · [Dependencies and licenses](#dependencies-and-licenses)
 
 ## What this project introduces
 
@@ -45,6 +45,7 @@ Its parts are separate, so they can be reused on their own:
 - **Capability registry:** each action is a Python function with a name, a JSON schema and a permission class, and many read the real state back afterwards
 - **Voice pipeline:** wake word, push-to-talk, speech to text, speech output and interruption
 - **Planner and runner:** the model writes the steps; code validates, runs, retries and checks them
+- **MCP bridge:** Steam, Gamescope, the KDE desktop and services you add, behind the same tool registry ([Where MCP fits](#where-mcp-fits))
 - **Local HTTP API and panel:** one interface that opens in Decky, in Steam without Decky, or as its own app
 
 Rory is an independent project by Paul Kalaba (Rorenheim). In code and file paths it is called `voicepilot` or `voice-pilot`. It is not made or endorsed by Valve, NVIDIA, OpenAI, Anthropic or anyone else named here.
@@ -65,23 +66,185 @@ The full list with permission classes is generated from the code: [docs/tools.md
 
 ## How it works
 
-### From speech to action
+### System architecture
+
+Rory is one Python service that runs as your user. Front ends reach it through a local HTTP API, the model only ever sees the capability layer, and everything that touches the PC sits behind one tool registry.
 
 ```mermaid
-flowchart TD
-    A["Wake word, button, panel or HTTP API"] --> B["Record until speech ends<br/>(Silero VAD)"]
-    B --> C["Speech to text<br/>(whisper.cpp)"]
-    C --> D{"Handled directly<br/>by code?"}
-    D -- "stop, notes, reminders, help" --> R
-    D -- "everything else" --> E["Select the tools<br/>this request may use"]
-    E --> F["Plan: one model call,<br/>constrained by a JSON schema"]
-    F --> G["Check the plan<br/>against the request"]
-    G --> H["Run each step:<br/>validate, approve, execute, verify"]
-    H -- "step failed, look-up finished,<br/>or a part is missing" --> F
-    H --> R["Reply built from tool results<br/>(Kokoro voice and on-screen pill)"]
+flowchart TB
+    voice["Wake word and<br/>push-to-talk"]
+    panel["Panel<br/>Steam, Decky or app"]
+    cli["CLI or your<br/>own front end"]
+
+    subgraph service["Rory service"]
+        audio["Voice pipeline<br/>Vosk, Silero VAD, whisper.cpp"]
+        api["Local HTTP API<br/>127.0.0.1 with a token"]
+        daemon["Task manager<br/>one task at a time"]
+        entry["Entry<br/>what needs no planning"]
+        steps["Planner and runner<br/>plan, check, run, verify"]
+        store[("Task store<br/>SQLite")]
+        llm["Model gateway<br/>local or cloud, per call"]
+        caps["Capabilities and plugins<br/>what the model is offered"]
+        registry["Tool registry<br/>permissions, outcomes, read-back"]
+        native["Native integrations<br/>PipeWire, BlueZ, OCR, input"]
+        bridge["MCP bridge<br/>own and external servers"]
+    end
+
+    ollama["Ollama<br/>local, default"]
+    cloud["Cloud provider<br/>optional"]
+    pc["Steam, Gamescope,<br/>KDE desktop, audio,<br/>devices, browser"]
+    remote["Remote MCP<br/>services, optional"]
+
+    voice --> audio
+    panel --> api
+    cli --> api
+    audio --> daemon
+    api --> daemon
+    daemon --> entry
+    entry --> steps
+    steps <--> store
+    steps <--> llm
+    steps --> caps
+    caps --> registry
+    registry --> native
+    registry --> bridge
+    llm --> ollama
+    llm -.-> cloud
+    native --> pc
+    bridge --> pc
+    bridge -.-> remote
+
+    classDef mcp fill:#5b3fa8,stroke:#3d2a73,color:#ffffff
+    classDef core fill:#1f5f8b,stroke:#143f5c,color:#ffffff
+    classDef cloudy fill:#9a5b00,stroke:#6b3f00,color:#ffffff
+    class bridge,remote mcp
+    class steps,registry,llm,ollama core
+    class cloud cloudy
 ```
 
-Typed requests from the panel or API skip the audio stages. The wake word has two stages: Vosk listens continuously with a small grammar, and Whisper then confirms the phrase before Rory reacts.
+Dashed lines are optional connections that can leave the PC. Replies go back as Kokoro speech (for spoken requests) and on the progress pill (`hud/`), a small separate process.
+
+| Layer | Responsible for | Code |
+|---|---|---|
+| **Ways in** | Turning speech, a button or an API call into one text request | [voice/](voicepilot/voice), [api/](voicepilot/api), [panel/](voicepilot/panel) |
+| **Task manager** | One task at a time. A new command replaces the running one, "stop" cancels it | [daemon.py](voicepilot/daemon.py), [core/tasks.py](voicepilot/core/tasks.py) |
+| **Agent** | Planning, checking, approvals, retries, verification and the reply | [agent/](voicepilot/agent) |
+| **Model gateway** | Which model answers, where it runs, and falling back from cloud to local. See [Local and cloud](#local-and-cloud) | [core/llm.py](voicepilot/core/llm.py), [cloud/](voicepilot/cloud) |
+| **Capabilities** | One tool per thing a person would say. Picks the right backend for the desktop or Game Mode | [capabilities/](voicepilot/capabilities) |
+| **Tool registry** | One call path for every tool, with a permission class and one of five outcomes | [agent/tools.py](voicepilot/agent/tools.py), [core/outcome.py](voicepilot/core/outcome.py) |
+| **Backends** | MCP servers and native interfaces that do the work | [integrations/](voicepilot/integrations), [control/](voicepilot/control) |
+
+### Where MCP fits
+
+Rory uses the [Model Context Protocol](https://modelcontextprotocol.io) in both directions: it is a client of other MCP servers, and its own Steam and Gamescope servers can be used by other MCP clients. The [MCP bridge](voicepilot/integrations/mcp_bridge.py) puts the tools of all of them into the same registry, so they get the same argument checks, approvals and outcomes as a native tool.
+
+```mermaid
+flowchart LR
+    registry["Rory's<br/>tool registry"]
+    other["Any other<br/>MCP client"]
+
+    subgraph bridge["MCP bridge"]
+        direction TB
+        own["Own servers<br/>loaded in process"]
+        links["External servers<br/>supervised, reconnected"]
+    end
+
+    subgraph servers["MCP servers"]
+        direction TB
+        steam["rory-steam<br/>75 tools"]
+        gamescope["rory-gamescope<br/>36 tools"]
+        kwin["kwin-mcp<br/>KDE Plasma on Wayland"]
+        remote["Services you add<br/>mcp_servers.json"]
+    end
+
+    steamclient["Steam client"]
+    compositor["Gamescope"]
+    kde["KWin and the<br/>accessibility tree"]
+    online["Notes, home automation,<br/>issue trackers"]
+
+    registry --> own
+    registry --> links
+    own -- "direct call" --> steam
+    own -- "direct call" --> gamescope
+    links -- "stdio" --> kwin
+    links -- "Streamable HTTP" --> remote
+    other -. "stdio" .-> steam
+    other -. "stdio" .-> gamescope
+    steam -- "DevTools, port 8080" --> steamclient
+    gamescope -- "X properties,<br/>gamescopectl" --> compositor
+    kwin --> kde
+    remote --> online
+
+    classDef mcp fill:#5b3fa8,stroke:#3d2a73,color:#ffffff
+    class steam,gamescope,kwin,remote mcp
+```
+
+| Server | How Rory reaches it | What it is for | Permissions |
+|---|---|---|---|
+| **[Steam](voicepilot/integrations/steam_mcp/server.py)** (ours) | In process | Library, downloads, settings, friends, media, controllers, power | Set per tool in our code |
+| **[Gamescope](voicepilot/integrations/gamescope_mcp/server.py)** (ours) | In process | Game Mode display, scaling, HDR, frame limit, focus and input | Set per tool in our code |
+| **[kwin-mcp](https://pypi.org/project/kwin-mcp/)** (optional) | Child process over stdio, only while a KDE Wayland desktop is live | Finding named controls through the accessibility tree | Fixed list in the bridge. Unlisted tools are left out |
+| **[Your services](docs/connect-a-service.md)** (optional) | Streamable HTTP with OAuth 2.1, a bearer token or no sign-in | Whatever the service offers | Runs directly if the server marks the tool read-only. Otherwise it asks, unless you listed the tool as reversible |
+
+- **In process means no transport.** Rory calls the functions of its own two servers directly, so there is no child process to lose. The protocol is used when another client starts them.
+- **What the model sees.** Tools of the Steam, Gamescope and KWin servers stay internal and are called by capabilities. Tools of services you add are offered to the model directly, at most 8 per request.
+- **When a connection drops.** The bridge reconnects with growing pauses. A read is sent again, a change never is, because it may already have happened. A server that is down takes only its own tools away.
+
+To use one of our servers from another MCP client, let the client start it from the repository folder (or anywhere after `pip install -e .`):
+
+```bash
+python3 -m voicepilot.integrations.steam_mcp.server
+```
+
+```bash
+python3 -m voicepilot.integrations.gamescope_mcp.server
+```
+
+Started this way, Rory's own approval step is not in between. Each tool carries its permission class in its metadata, and asking before a sensitive one is up to the client.
+
+### From speech to action
+
+What happens to one spoken request:
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor U as You
+    participant V as Voice pipeline
+    participant A as Agent
+    participant M as Model
+    participant T as Tool registry
+    participant B as Backend (MCP or native)
+
+    U->>V: "Hey Rory, turn the volume down<br/>and open my Steam downloads"
+    V->>V: Confirm the wake word, record<br/>until speech ends, transcribe
+    V->>A: Text
+    alt Stop, notes, help, a taught command or a yes or no
+        A-->>U: Handled by code, no planning
+    else Everything else
+        A->>A: Select the tools this request may use
+        loop Until done, at most 5 planning rounds
+            A->>M: Request, state and a JSON schema of those tools
+            M-->>A: Plan: parts and ordered steps
+            A->>A: Drop steps nobody asked for
+            loop Each step
+                A->>A: Validate the arguments
+                opt Sensitive action
+                    A->>U: Ask for approval
+                    U-->>A: Yes or no
+                end
+                A->>T: Call the tool
+                T->>B: Run it
+                B-->>T: Result
+                T->>T: Read the state back where possible
+                T-->>A: Outcome
+            end
+        end
+        A-->>U: Reply built from the results
+    end
+```
+
+Another planning round happens only when a step failed, a look-up has to inform the next step, or part of the request is still open. Typed requests from the panel or API skip the audio stages. The wake word has two stages: Vosk listens continuously with a small grammar, and Whisper then confirms the phrase before Rory reacts.
 
 ### How tools are chosen and called
 
@@ -216,7 +379,7 @@ Piper's Linux release unpacked so that the binary is `models/piper/piper/piper`,
 
 ```bash
 ollama pull qwen3.5:4b      # intents, vision, agent while you game
-ollama pull qwen3.5:9b      # agent on the desktop when no game runs
+ollama pull qwen3.5:9b      # optional: bigger model on the desktop, switched on in Settings
 ```
 
 More on which model to pick in [docs/models.md](docs/models.md).
@@ -259,27 +422,91 @@ Config lives in `~/.config/voice-pilot/config.json`. Every setting and its defau
 
 ## Models
 
-Short version of [docs/models.md](docs/models.md):
+### Local and cloud
+
+Rory runs fully on your PC by default. You can hand the language model's work to a cloud provider, in part or almost entirely. Speech recognition, the wake word, OCR, speech output and every tool always run on your PC.
+
+| | **Local** (default) | **Hybrid** | **Cloud first** |
+|---|---|---|---|
+| **Settings** | `provider: ""` | a provider, `scope: agent` | a provider, `scope: all` |
+| **Planning, checks and answers** | Ollama | Cloud | Cloud |
+| **Screenshots** | Ollama | Cloud, or Ollama if `send_screenshots` is off | Same as hybrid |
+| **Quick text jobs**, such as matching a misheard game name | Ollama | Ollama | Cloud |
+| **Small choices**, such as yes or no | Ollama | Ollama if its model is installed, else cloud | Same as hybrid |
+| **Needs Ollama** | Yes | Yes | No, except to read screenshots you keep on the PC and as a fallback |
+| **Works offline** | Yes, apart from requests that need the internet | Through the local fallback | Only if a local model is installed |
+
+Every model call goes through one gateway ([core/llm.py](voicepilot/core/llm.py)), which decides per call where it runs:
+
+```mermaid
+flowchart TD
+    call["Model call from the agent"] --> ready{"Cloud provider<br/>picked and signed in?"}
+    ready -- "no" --> local
+    ready -- "yes" --> allowed{"Do your settings send<br/>this kind of call out?"}
+    allowed -- "no" --> local
+    allowed -- "yes" --> cloud["Cloud model<br/>Claude, OpenAI, Codex<br/>or a compatible server"]
+    cloud -- "failed, or monthly<br/>limit reached" --> fallback{"Local fallback on?"}
+    fallback -- "yes (default)" --> local["Local model<br/>Ollama, on GPU or CPU"]
+    fallback -- "no" --> error["The request fails<br/>and says why"]
+
+    classDef cloudy fill:#9a5b00,stroke:#6b3f00,color:#ffffff
+    classDef here fill:#1f5f8b,stroke:#143f5c,color:#ffffff
+    class cloud cloudy
+    class local here
+```
+
+After a failure, Rory stays on the local model and tries the cloud again after 2 seconds, then at growing intervals of up to an hour. Planning, validation, approvals and the reply rules are the same code in every mode. The one difference is how a plan is written: local models fill in a JSON schema, cloud models use tool calls.
+
+### Local models
 
 | Job | Default | Notes |
 |---|---|---|
-| Intents, vision, agent (in game) | `qwen3.5:4b` | One model shared by all three, so it loads once. About 4.3 GB of VRAM. |
-| Agent on the desktop (no game) | `qwen3.5:9b` | Bigger. Only used when no game runs and it fits in the free video memory. |
+| Planning, vision, quick jobs | `qwen3.5:4b` | One model shared by all three, so it loads once. About 4.3 GB of VRAM. |
+| Planning on the desktop (optional) | `qwen3.5:9b` | Off until you switch on "Bigger model on the desktop" (`bigger_model`). Then used when no game runs and it fits in the free video memory. |
 | Speech to text, fast | whisper.cpp `small.en` q5_1 | About 1 s per command on CPU. |
 | Speech to text, accurate | whisper.cpp `large-v3-turbo` q5_0 | About 3 to 4 s per command on CPU. |
 | Wake word | Vosk small English | Then Whisper confirms the phrase before Rory reacts. |
 | Voice activity | Silero VAD | Decides when you stopped talking. |
 | Speech out | Kokoro-82M, nine voices | English only. Runs on the CPU, about 0.2 to 0.4 s before a typical answer starts. Piper is the fallback. |
 
-Everything is English only right now.
+Everything is English only right now. Any other Ollama model can be used if it supports tool calling and structured output, and takes images if it reads the screen.
 
-**Cloud agent (optional).** If you'd rather not run the agent locally, you can point the main agent and the screenshot steps at Claude (with an Anthropic API key), at OpenAI (with an API key), or at your ChatGPT plan through the official Codex CLI. Quick commands stay on the local 4B model unless you send everything to the cloud, which also works without Ollama. Any other server with the OpenAI chat format works too (OpenRouter, LM Studio, vLLM). You can cap what it may spend per month and keep screenshots on your PC. Set it in the panel under Settings, or with `python -m voicepilot.cli cloud`. See [docs/models.md](docs/models.md#cloud-models).
+### Cloud providers
+
+Cloud is off until you turn it on.
+
+| Provider | Sign-in | Default model | Billing |
+|---|---|---|---|
+| `anthropic` | Anthropic API key | `claude-sonnet-5-6` | Per token |
+| `openai` | OpenAI API key | `gpt-6.3-astra` | Per token |
+| `codex` | ChatGPT plan, through the official Codex CLI | Chosen by Codex | Your plan's limits. Slowest, a few seconds extra per call |
+| `compatible` | Key if the server wants one | None, you name it | Depends on the server: OpenRouter, vLLM, or LM Studio on your own network |
+
+Set it up in the panel under Settings, or in a terminal:
+
+```bash
+pip install anthropic                             # only for Claude
+python3 -m voicepilot.cli cloud key anthropic     # asks for the key, doesn't show it
+python3 -m voicepilot.cli cloud use anthropic
+python3 -m voicepilot.cli cloud test              # two short calls, with timings
+```
+
+`python3 -m voicepilot.cli cloud use local` goes back to Ollama.
+
+**Privacy and cost**
+
+- **What is sent:** the request as text, and the context the model needs: relevant memories, tool results and text on the screen. Screenshots are sent too, unless you turn off `send_screenshots`.
+- **What is never sent to a cloud model:** your voice recordings. Only the transcript is.
+- **Keys** are stored in `~/.config/voice-pilot/cloud.json`, readable only by you. A key in the environment takes priority.
+- **Monthly limit:** `monthly_limit_usd` stops cloud calls once Rory's own estimate reaches it. Rory only knows Claude's prices, so with a limit set, OpenAI and compatible servers also need `price`, or they aren't used. A ChatGPT plan isn't counted.
+
+All settings and commands are in [docs/models.md](docs/models.md#cloud-models).
 
 ## Performance and evaluation
 
 The simulated-PC benchmark runs the real planner and runner with a real model against an in-memory PC. Each task checks the final state, that nothing unrequested changed, and that the reply is true.
 
-**Latest full run: 213 short requests, `qwen3.5:4b`, 76 tools (there are 80 now)**
+**Latest full run: 213 short requests, `qwen3.5:4b`, 76 tools (there are 86 now)**
 
 One action or one question each, covering 83 abilities in several wordings. The requests were committed before any model had run them, and this is the first run:
 
@@ -376,11 +603,11 @@ All guides are listed in [docs/](docs/README.md).
 voicepilot/
   voice/          microphone, wake word, VAD, speech to text, speech out, interrupt
   agent/          the planner and runner (steps.py), replies (say.py), approvals, verification, conversation
-  capabilities/   the 80 tools the model is offered
+  capabilities/   the 86 tools the model is offered
   sdk.py          the public way to add tools
   cloud/          optional cloud models, spending limit
   panel/          the panel in Steam without Decky, and as an app
-  integrations/   Steam MCP, Gamescope MCP, audio, Bluetooth, browser, display, controller layouts
+  integrations/   MCP bridge, Steam and Gamescope MCP servers, remote MCP services, audio, Bluetooth, browser, display, controller layouts
   skills/         the screen agent, and helpers for games, the desktop and the web
   control/        virtual input: uinput, libei
   perceive/       screenshots and OCR

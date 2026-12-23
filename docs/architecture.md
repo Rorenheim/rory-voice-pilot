@@ -1,6 +1,6 @@
 # Architecture
 
-This is how Rory is put together and why. File names are relative to `voicepilot/`.
+This is how Rory is put together and why. File names are relative to `voicepilot/`. Diagrams of the whole system and of the MCP servers are in the [README](../README.md#system-architecture).
 
 ## The goal that shapes everything
 
@@ -47,7 +47,7 @@ A cloud model plans with its own tool calls instead of the schema. Everything el
 
 Three layers:
 
-1. **Capabilities** (`capabilities/`): 80 tools, one per thing a person would say. These, and tools added through `voicepilot.sdk`, are the only ones the model is offered. Each declares a group, a JSON schema for its arguments and a permission (`read`, `reversible`, `sensitive`). A tool with several actions can list which only look (`reads`) and which must be approved (`asks`). Everything else the planner needs to know about a tool is declared with it too: when it may run (`if_asked`), what kind of tool it is (`traits`) and how to put its arguments right (`tidy`). [The list](tools.md) is written from the code.
+1. **Capabilities** (`capabilities/`): 86 tools, one per thing a person would say. These, and tools added through `voicepilot.sdk`, are the only ones the model is offered. Each declares a group, a JSON schema for its arguments and a permission (`read`, `reversible`, `sensitive`). A tool with several actions can list which only look (`reads`) and which must be approved (`asks`). Everything else the planner needs to know about a tool is declared with it too: when it may run (`if_asked`), what kind of tool it is (`traits`) and how to put its arguments right (`tidy`). [The list](tools.md) is written from the code.
 2. **Raw tools:** Steam, Gamescope, desktop, audio, notes. Capabilities call these depending on the session. A capability that can't work here says it is unavailable and why, and Rory explains it.
 3. **Backends:** two MCP servers I wrote (`integrations/steam_mcp`, `integrations/gamescope_mcp`), which run inside the service but also on their own for any MCP client; [kwin-mcp](https://pypi.org/project/kwin-mcp/) for the KDE desktop; PipeWire, BlueZ, NetworkManager, Chrome DevTools for the browser, evdev/uinput and libei for input.
 
